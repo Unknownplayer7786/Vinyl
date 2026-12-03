@@ -35,6 +35,8 @@ export class AudioEngine {
       const audio = document.createElement('audio');
       audio.preload = 'auto';
       audio.crossOrigin = 'anonymous';
+      audio.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;';
+      document.body.appendChild(audio);
       const deck: Deck = { audio, gain: null, source: null, url: null };
       audio.addEventListener('ended', () => { if (this.decks[this.active] === deck) this.emit({ type: 'ended' }); });
       audio.addEventListener('error', () => { if (this.decks[this.active] === deck) this.emit({ type: 'error', message: audio.error?.message || 'Audio error' }); });

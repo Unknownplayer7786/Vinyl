@@ -45,7 +45,7 @@ export class YouTubeEngine {
   constructor() {
     this.container = document.createElement('div');
     this.container.setAttribute('aria-hidden', 'true');
-    this.container.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;opacity:0.01;pointer-events:none;z-index:-1;';
+    this.container.style.cssText = 'position:fixed;right:0;bottom:0;width:320px;height:180px;opacity:0;pointer-events:none;z-index:-1;';
     document.body.appendChild(this.container);
   }
 

@@ -234,36 +234,33 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   const key = `stream:${videoId}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
-  // Piped
+  const attempts: Promise<ResolvedStream>[] = [];
   for (const base of ctx.pipedInstances) {
-    try {
-      const data = await fetchJSON(`${base.replace(/\/$/, '')}/streams/${videoId}`, 9000);
+    attempts.push((async () => {
+      const data = await fetchJSON(`${base.replace(/\/$/, '')}/streams/${videoId}`, 5000);
       const aud = (data.audioStreams || []).filter((a: any) => a.url);
-      if (aud.length) {
-        aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
-        const best = aud[0];
-        const r: ResolvedStream = { url: best.url, mime: best.mimeType || 'audio/mp4', bitrate: best.bitrate || 0, itag: best.itag, source: 'piped' };
-        cache.set(key, { at: Date.now(), data: r });
-        return r;
-      }
-    } catch { /* try next */ }
+      if (!aud.length) throw new Error('no audio');
+      aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+      const best = aud[0];
+      return { url: best.url, mime: best.mimeType || 'audio/mp4', bitrate: best.bitrate || 0, itag: best.itag, source: 'piped' } as ResolvedStream;
+    })());
   }
-  // Invidious
   for (const base of ctx.invidiousInstances) {
-    try {
-      const data = await fetchJSON(`${base.replace(/\/$/, '')}/api/v1/videos/${videoId}?local=true`, 9000);
+    attempts.push((async () => {
+      const data = await fetchJSON(`${base.replace(/\/$/, '')}/api/v1/videos/${videoId}?local=true`, 5000);
       const aud = (data.adaptiveFormats || []).filter((a: any) => (a.type || '').startsWith('audio') && a.url);
-      if (aud.length) {
-        aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
-        const best = aud[0];
-        const r: ResolvedStream = { url: best.url, mime: (best.type || 'audio/mp4').split(';')[0], bitrate: Number(best.bitrate) || 0, itag: best.itag, source: 'invidious' };
-        cache.set(key, { at: Date.now(), data: r });
-        return r;
-      }
-    } catch { /* try next */ }
+      if (!aud.length) throw new Error('no audio');
+      aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+      const best = aud[0];
+      return { url: best.url, mime: (best.type || 'audio/mp4').split(';')[0], bitrate: Number(best.bitrate) || 0, itag: best.itag, source: 'invidious' } as ResolvedStream;
+    })());
   }
-  cache.set(key, { at: Date.now(), data: null });
-  return null;
+  let result: ResolvedStream | null = null;
+  if (attempts.length) {
+    try { result = await Promise.any(attempts); } catch { result = null; }
+  }
+  cache.set(key, { at: Date.now(), data: result });
+  return result;
 }
 
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {

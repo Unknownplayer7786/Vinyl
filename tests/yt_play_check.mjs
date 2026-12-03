@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox','--autoplay-policy=no-user-gesture-required'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.goto('http://localhost:4173/#/search?q=rick%20astley%20never%20gonna', { waitUntil: 'domcontentloaded' });
+await page.waitForTimeout(4500);
+await page.locator('.track-row').first().click();
+await page.waitForTimeout(7000);
+console.log('PLAY_BTN_LABEL', await page.locator('.pb-center .play-btn').getAttribute('aria-label'));
+console.log('IFRAME_SRCS', await page.evaluate(()=>Array.from(document.querySelectorAll('iframe')).map(f=>f.src)));
+console.log('TIME', await page.locator('.pb-progress .time').first().textContent());
+await page.screenshot({ path: 'docs/screenshot-youtube.png' });
+await browser.close();

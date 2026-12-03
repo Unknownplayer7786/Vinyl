@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.goto('http://localhost:4173/', { waitUntil: 'networkidle' });
+await page.waitForTimeout(2500);
+await page.screenshot({ path: 'docs/screenshot-home.png' });
+await page.setViewportSize({ width: 390, height: 844 });
+await page.goto('http://localhost:4173/#/library', { waitUntil: 'domcontentloaded' });
+await page.waitForTimeout(1200);
+await page.screenshot({ path: 'docs/screenshot-library-mobile.png' });
+await browser.close();
+console.log('SHOTS_OK');

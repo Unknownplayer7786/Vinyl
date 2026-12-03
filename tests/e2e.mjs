@@ -29,12 +29,12 @@ console.log('FULL_PLAYER_OPEN', await page.locator('.full-player.open').count())
 await page.screenshot({ path: 'docs/screenshot-desktop.png', fullPage: false });
 
 // Lyrics tab
-await page.getByRole('button', { name: 'Lyrics', exact: true }).click();
+await page.locator('.fp-tab', { hasText: 'Lyrics' }).click();
 await page.waitForTimeout(1500);
 console.log('LYRICS_PANEL', (await page.locator('.fp-tab-body').textContent() || '').slice(0, 120));
 
 // Queue tab
-await page.getByRole('button', { name: 'Queue', exact: true }).click();
+await page.locator('.fp-tab', { hasText: 'Queue' }).click();
 await page.waitForTimeout(400);
 console.log('QUEUE_ITEMS', await page.locator('.queue-item').count());
 
