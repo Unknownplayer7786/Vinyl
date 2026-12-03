@@ -1,0 +1,43 @@
+import React, { createContext, useContext, useState, useCallback } from 'react';
+import type { Track } from '../lib/types';
+
+interface UIState {
+  fullPlayerOpen: boolean;
+  setFullPlayerOpen: (v: boolean) => void;
+  queueOpen: boolean;
+  setQueueOpen: (v: boolean) => void;
+  addToPlaylistTrack: Track | null;
+  setAddToPlaylistTrack: (t: Track | null) => void;
+  playlistEditorId: string | null;
+  setPlaylistEditorId: (id: string | null) => void;
+  playerTab: 'lyrics' | 'queue' | 'eq';
+  setPlayerTab: (t: 'lyrics' | 'queue' | 'eq') => void;
+  sidebarOpen: boolean;
+  setSidebarOpen: (v: boolean) => void;
+}
+
+const Ctx = createContext<UIState | null>(null);
+
+export function UIProvider({ children }: { children: React.ReactNode }) {
+  const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [addToPlaylistTrack, setAddToPlaylistTrack] = useState<Track | null>(null);
+  const [playlistEditorId, setPlaylistEditorId] = useState<string | null>(null);
+  const [playerTab, setPlayerTab] = useState<'lyrics' | 'queue' | 'eq'>('queue');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const value = {
+    fullPlayerOpen, setFullPlayerOpen,
+    queueOpen, setQueueOpen,
+    addToPlaylistTrack, setAddToPlaylistTrack,
+    playlistEditorId, setPlaylistEditorId,
+    playerTab, setPlayerTab,
+    sidebarOpen, setSidebarOpen,
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useUI(): UIState {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('useUI outside provider');
+  return v;
+}

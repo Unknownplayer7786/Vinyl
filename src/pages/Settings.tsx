@@ -1,0 +1,136 @@
+import React, { useRef, useState } from 'react';
+import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info } from 'lucide-react';
+import { useSettings, library } from '../state/library';
+import { player } from '../player/controller';
+import { COUNTRIES, SB_CATEGORIES } from '../lib/defaults';
+import { downloadBackup, parseBackup, clearFiles, storageEstimate } from '../lib/storage';
+import { clearApiCache } from '../lib/api';
+import { clearLyricsCache } from '../lib/lyrics';
+import { clearSbCache } from '../lib/sponsorblock';
+import { toast } from '../state/toast';
+import { navigate } from '../state/router';
+import type { ThemeMode } from '../lib/types';
+
+function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span className="slider" /></label>;
+}
+function Row({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }) {
+  return <div className="setting-row"><div><div className="setting-label">{label}</div>{desc && <div className="setting-desc">{desc}</div>}</div><div className="setting-control">{children}</div></div>;
+}
+function Range({ value, min, max, step, onChange, suffix }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; suffix?: string }) {
+  return <div className="range-with-value"><input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} style={{ width: 140 }} /><span>{value}{suffix}</span></div>;
+}
+
+export default function Settings() {
+  const s = useSettings();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [usage, setUsage] = useState(0);
+  React.useEffect(() => { storageEstimate().then((e) => setUsage(e.usage)); }, []);
+  const set = library.updateSettings.bind(library);
+
+  const importBackup = async (file: File) => {
+    try {
+      const text = await file.text();
+      const data = parseBackup(text);
+      library.importBackup(data);
+      toast('Backup restored', 'success');
+    } catch (e: any) { toast(e?.message || 'Invalid backup', 'error'); }
+  };
+
+  return (
+    <div style={{ maxWidth: 820 }}>
+      <div className="page-header"><div><h1 className="page-title">Settings</h1><div className="page-sub">Everything is stored locally in your browser.</div></div></div>
+
+      <div className="settings-section">
+        <h3><Palette size={17} /> Appearance</h3>
+        <Row label="Theme"><select className="select" value={s.theme} onChange={(e) => set({ theme: e.target.value as ThemeMode })}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></Row>
+        <Row label="Accent color"><input type="color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} /></Row>
+        <Row label="Dynamic theme" desc="Extract accent from the current artwork"><Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} /></Row>
+        <Row label="Pure black" desc="AMOLED-friendly dark mode"><Toggle checked={s.pureBlack} onChange={(v) => set({ pureBlack: v })} /></Row>
+        <Row label="Animations"><Toggle checked={s.animations} onChange={(v) => set({ animations: v })} /></Row>
+        <Row label="Blur / glass effects"><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>
+        <Row label="Compact mode"><Toggle checked={s.compact} onChange={(v) => set({ compact: v })} /></Row>
+        <Row label="Spinning vinyl in player" desc="Show artwork as a rotating record"><Toggle checked={s.hidePlayerThumbnail} onChange={(v) => set({ hidePlayerThumbnail: v })} /></Row>
+        <Row label="Show source / codec badge"><Toggle checked={s.showCodecInfo} onChange={(v) => set({ showCodecInfo: v })} /></Row>
+        <Row label="Swipe to change song"><Toggle checked={s.swipeToSong} onChange={(v) => set({ swipeToSong: v })} /></Row>
+      </div>
+
+      <div className="settings-section">
+        <h3><SlidersHorizontal size={17} /> Playback</h3>
+        <Row label="Crossfade" desc="Seconds of overlap between tracks"><Range value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
+        <Row label="Gapless playback"><Toggle checked={s.gapless} onChange={(v) => set({ gapless: v })} /></Row>
+        <Row label="Automix" desc="Keep the music going with related tracks"><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
+        <Row label="Loudness normalization"><Toggle checked={s.normalize} onChange={(v) => set({ normalize: v })} /></Row>
+        <Row label="Prefetch next track"><Toggle checked={s.prefetch} onChange={(v) => set({ prefetch: v })} /></Row>
+        <Row label="Default volume"><Range value={Math.round(s.volume * 100)} min={0} max={100} step={1} onChange={(v) => { set({ volume: v / 100 }); player.setVolume(v / 100); }} suffix="%" /></Row>
+        <Row label="Tempo"><Range value={s.tempo} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ tempo: v })} suffix="×" /></Row>
+        <Row label="Pitch"><Range value={s.pitch} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ pitch: v })} suffix="×" /></Row>
+        <Row label="Preserve pitch on tempo change"><Toggle checked={s.preservesPitch} onChange={(v) => set({ preservesPitch: v })} /></Row>
+        <div className="setting-desc" style={{ marginTop: 10 }}>The 5-band equalizer and sleep timer live in the player's “Audio lab” tab.</div>
+      </div>
+
+      <div className="settings-section">
+        <h3><Globe size={17} /> Content</h3>
+        <Row label="Country / region"><select className="select" value={s.country} onChange={(e) => set({ country: e.target.value })}>{COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></Row>
+        <Row label="Hide explicit content"><Toggle checked={s.hideExplicit} onChange={(v) => set({ hideExplicit: v })} /></Row>
+        <Row label="Safe search"><Toggle checked={s.safeSearch} onChange={(v) => set({ safeSearch: v })} /></Row>
+      </div>
+
+      <div className="settings-section">
+        <h3><Mic2 size={17} /> Lyrics</h3>
+        <Row label="Enable lyrics"><Toggle checked={s.lyricsEnabled} onChange={(v) => set({ lyricsEnabled: v })} /></Row>
+        <Row label="LRCLIB provider" desc="Synced and plain lyrics"><Toggle checked={s.lrclibEnabled} onChange={(v) => set({ lrclibEnabled: v })} /></Row>
+        <Row label="Translate lyrics"><Toggle checked={s.translationEnabled} onChange={(v) => set({ translationEnabled: v })} /></Row>
+        <Row label="Translation language"><select className="select" value={s.translationLang} onChange={(e) => set({ translationLang: e.target.value })}>{['en', 'es', 'fr', 'de', 'it', 'pt', 'ja', 'ko', 'zh', 'hi', 'ar', 'ru'].map((l) => <option key={l} value={l}>{l}</option>)}</select></Row>
+        <Row label="Romanization (Japanese)" desc="Show romaji under kana lines"><Toggle checked={s.romajiEnabled} onChange={(v) => set({ romajiEnabled: v })} /></Row>
+      </div>
+
+      <div className="settings-section">
+        <h3><Network size={17} /> Network & sources</h3>
+        <div className="form-field"><label>Piped instances (one per line)</label><textarea className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Invidious instances (one per line)</label><textarea className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>
+        <Row label="SponsorBlock" desc="Skip non-music segments in YouTube videos"><Toggle checked={s.sponsorblockEnabled} onChange={(v) => set({ sponsorblockEnabled: v })} /></Row>
+        {s.sponsorblockEnabled && (
+          <>
+            <div className="form-field"><label>API URL</label><input className="input" defaultValue={s.sponsorblockApiUrl} onBlur={(e) => set({ sponsorblockApiUrl: e.target.value.trim() })} /></div>
+            <div className="chips" style={{ marginBottom: 10 }}>
+              {SB_CATEGORIES.map((c) => {
+                const on = s.sponsorblockCategories.includes(c.id);
+                return <button key={c.id} className={`chip ${on ? 'active' : ''}`} onClick={() => set({ sponsorblockCategories: on ? s.sponsorblockCategories.filter((x) => x !== c.id) : [...s.sponsorblockCategories, c.id] })}>{c.label}</button>;
+              })}
+            </div>
+          </>
+        )}
+        <button className="btn secondary small" onClick={() => { clearApiCache(); clearLyricsCache(); clearSbCache(); toast('Network caches cleared', 'success'); }}>Clear network caches</button>
+      </div>
+
+      <div className="settings-section">
+        <h3><Plug size={17} /> Integrations</h3>
+        <Row label="ListenBrainz scrobbling"><Toggle checked={s.listenbrainzEnabled} onChange={(v) => set({ listenbrainzEnabled: v })} /></Row>
+        {s.listenbrainzEnabled && <div className="form-field"><label>User token</label><input className="input" type="password" defaultValue={s.listenbrainzToken} onBlur={(e) => set({ listenbrainzToken: e.target.value.trim() })} placeholder="ListenBrainz token" /></div>}
+        <Row label="Scrobble threshold" desc="Seconds before a play counts"><Range value={s.scrobbleThreshold} min={5} max={120} step={5} onChange={(v) => set({ scrobbleThreshold: v })} suffix="s" /></Row>
+        <div className="setting-desc">Spotify / Qobuz / Discord RPC require native credentials or a desktop bridge and are not available in the static web build. Use local files and the YouTube catalog instead.</div>
+      </div>
+
+      <div className="settings-section">
+        <h3><Database size={17} /> Storage & backup</h3>
+        <Row label="Browser storage used"><span className="badge">{(usage / 1048576).toFixed(1)} MB</span></Row>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+          <button className="btn secondary" onClick={() => { downloadBackup(library.exportBackup()); toast('Backup exported', 'success'); }}><Download size={15} /> Export backup</button>
+          <button className="btn secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import backup</button>
+          <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
+          <button className="btn ghost" onClick={async () => { await clearFiles(); toast('Offline audio cache cleared', 'success'); storageEstimate().then((e) => setUsage(e.usage)); }}><Trash2 size={15} /> Clear offline cache</button>
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3><Shield size={17} /> Reset</h3>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="btn danger" onClick={() => { if (confirm('Reset library, playlists, likes, history and stats? Settings are kept.')) { library.resetAll(); player.clearQueue(); toast('Library reset', 'info'); } }}><RotateCcw size={15} /> Reset library</button>
+          <button className="btn ghost" onClick={() => navigate('/about')}><Info size={15} /> About Vinyl</button>
+        </div>
+      </div>
+    </div>
+  );
+}

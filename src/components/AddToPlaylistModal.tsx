@@ -1,0 +1,48 @@
+import React, { useState } from 'react';
+import { X, Plus, ListMusic } from 'lucide-react';
+import { useUI } from '../state/ui';
+import { useLibrary, library } from '../state/library';
+import { toast } from '../state/toast';
+
+export default function AddToPlaylistModal() {
+  const ui = useUI();
+  const lib = useLibrary();
+  const [newName, setNewName] = useState('');
+  const track = ui.addToPlaylistTrack;
+  if (!track) return null;
+  const close = () => ui.setAddToPlaylistTrack(null);
+  const add = (id: string) => {
+    library.addToPlaylist(id, [track.id]);
+    toast(`Added to playlist`, 'success');
+    close();
+  };
+  const createAndAdd = () => {
+    if (!newName.trim()) return;
+    const p = library.createPlaylist(newName.trim(), '', [track.id]);
+    toast(`Created “${p.name}”`, 'success');
+    setNewName('');
+    close();
+  };
+  return (
+    <div className="modal-scrim" onClick={close}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <h3 style={{ margin: 0 }}>Add to playlist</h3>
+          <button className="icon-btn" onClick={close}><X size={18} /></button>
+        </div>
+        <div className="track-artist" style={{ marginBottom: 16 }}>{track.title} · {track.artist}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+          {lib.playlists.map((p) => (
+            <button key={p.id} className="ctx-item" onClick={() => add(p.id)}>
+              <ListMusic size={16} /> {p.name} <span style={{ marginLeft: 'auto', color: 'var(--faint)', fontSize: 12 }}>{p.trackIds.length}</span>
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+          <input className="input" placeholder="New playlist name" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && createAndAdd()} />
+          <button className="btn" onClick={createAndAdd}><Plus size={16} /> Create</button>
+        </div>
+      </div>
+    </div>
+  );
+}

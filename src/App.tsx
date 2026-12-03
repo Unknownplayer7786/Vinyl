@@ -1,0 +1,162 @@
+import React, { useEffect, useState } from 'react';
+import { useRoute, navigate } from './state/router';
+import { useLibrary, useSettings, library } from './state/library';
+import { usePlayer, player } from './player/controller';
+import { useUI } from './state/ui';
+import Sidebar from './components/Sidebar';
+import MobileNav from './components/MobileNav';
+import PlayerBar from './components/PlayerBar';
+import FullPlayer from './components/FullPlayer';
+import QueuePanel from './components/QueuePanel';
+import Toasts from './components/Toasts';
+import AddToPlaylistModal from './components/AddToPlaylistModal';
+import PlaylistEditor from './components/PlaylistEditor';
+import SearchBar from './components/SearchBar';
+import Home from './pages/Home';
+import Search from './pages/Search';
+import LibraryPage from './pages/Library';
+import PlaylistPage from './pages/PlaylistPage';
+import AlbumPage from './pages/AlbumPage';
+import ArtistPage from './pages/ArtistPage';
+import Stats from './pages/Stats';
+import Settings from './pages/Settings';
+import LocalFiles from './pages/LocalFiles';
+import Downloads from './pages/Downloads';
+import History from './pages/History';
+import About from './pages/About';
+import { importLocalFiles } from './lib/metadata';
+import { toast } from './state/toast';
+import { extractAccent } from './lib/color';
+import { Menu, ChevronLeft, ChevronRight } from 'lucide-react';
+
+function applyTheme() {
+  const s = library.getSnapshot().settings;
+  const root = document.documentElement;
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const dark = s.theme === 'dark' || (s.theme === 'system' && systemDark);
+  root.dataset.theme = dark ? 'dark' : 'light';
+  root.dataset.pureBlack = s.pureBlack && dark ? 'true' : 'false';
+  root.dataset.animations = s.animations ? 'true' : 'false';
+  root.dataset.blur = s.blur ? 'true' : 'false';
+  root.dataset.compact = s.compact ? 'true' : 'false';
+  root.style.setProperty('--accent', s.accent);
+}
+
+export default function App() {
+  const route = useRoute();
+  const lib = useLibrary();
+  const settings = useSettings();
+  const snap = usePlayer();
+  const ui = useUI();
+  const [dynamicAccent, setDynamicAccent] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  useEffect(() => { applyTheme(); }, [settings.theme, settings.pureBlack, settings.animations, settings.blur, settings.compact, settings.accent]);
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const fn = () => applyTheme();
+    mq.addEventListener('change', fn);
+    return () => mq.removeEventListener('change', fn);
+  }, []);
+
+  useEffect(() => {
+    if (!settings.dynamicTheme || !snap.current?.thumbnail) { setDynamicAccent(null); return; }
+    let cancelled = false;
+    extractAccent(snap.current.thumbnail).then((c) => { if (!cancelled && c) setDynamicAccent(c); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [snap.current?.id, settings.dynamicTheme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (dynamicAccent && settings.dynamicTheme) root.style.setProperty('--accent', dynamicAccent);
+    else root.style.setProperty('--accent', settings.accent);
+  }, [dynamicAccent, settings.accent, settings.dynamicTheme]);
+
+  // keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+      switch (e.key) {
+        case ' ': e.preventDefault(); player.toggle(); break;
+        case 'ArrowRight': if (e.shiftKey) player.next(); else player.seek(snap.time + 5); break;
+        case 'ArrowLeft': if (e.shiftKey) player.prev(); else player.seek(snap.time - 5); break;
+        case 'ArrowUp': e.preventDefault(); player.setVolume(Math.min(1, snap.volume + 0.05)); break;
+        case 'ArrowDown': e.preventDefault(); player.setVolume(Math.max(0, snap.volume - 0.05)); break;
+        case 'n': player.next(); break;
+        case 'p': player.prev(); break;
+        case 's': player.setShuffle(!snap.shuffle); break;
+        case 'r': player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off'); break;
+        case 'm': player.toggleMute(); break;
+        case 'l': ui.setFullPlayerOpen(true); ui.setPlayerTab('lyrics'); break;
+        case 'q': ui.setQueueOpen(!ui.queueOpen); break;
+        case '/': e.preventDefault(); (document.getElementById('global-search') as HTMLInputElement)?.focus(); break;
+        case 'Escape': ui.setFullPlayerOpen(false); ui.setQueueOpen(false); ui.setSidebarOpen(false); break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [snap.time, snap.volume, snap.shuffle, snap.repeat, ui]);
+
+  // drag & drop local files
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => { e.preventDefault(); setDragOver(true); };
+    const onDragLeave = () => setDragOver(false);
+    const onDrop = async (e: DragEvent) => {
+      e.preventDefault(); setDragOver(false);
+      if (!e.dataTransfer?.files?.length) return;
+      const tracks = await importLocalFiles(e.dataTransfer.files);
+      if (tracks.length) { library.addTracks(tracks); toast(`Imported ${tracks.length} local track(s)`, 'success'); player.playTracks(tracks); }
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => { window.removeEventListener('dragover', onDragOver); window.removeEventListener('dragleave', onDragLeave); window.removeEventListener('drop', onDrop); };
+  }, []);
+
+  let page: React.ReactNode;
+  const seg = route.path.split('/').filter(Boolean);
+  if (route.path === '/' || route.path === '/home') page = <Home />;
+  else if (seg[0] === 'search') page = <Search />;
+  else if (seg[0] === 'library') page = <LibraryPage />;
+  else if (seg[0] === 'playlist') page = <PlaylistPage id={route.params.id} />;
+  else if (seg[0] === 'album') page = <AlbumPage id={route.params.id} />;
+  else if (seg[0] === 'artist') page = <ArtistPage id={route.params.id} />;
+  else if (seg[0] === 'stats') page = <Stats />;
+  else if (seg[0] === 'settings') page = <Settings />;
+  else if (seg[0] === 'local') page = <LocalFiles />;
+  else if (seg[0] === 'downloads') page = <Downloads />;
+  else if (seg[0] === 'history') page = <History />;
+  else if (seg[0] === 'about') page = <About />;
+  else page = <Home />;
+
+  return (
+    <div className="app-shell">
+      <Sidebar />
+      <div className="main-col">
+        <header className="topbar">
+          <button className="icon-btn mobile-only" onClick={() => ui.setSidebarOpen(true)} aria-label="Menu"><Menu size={20} /></button>
+          <div className="nav-arrows desktop-only">
+            <button className="icon-btn" onClick={() => window.history.back()} aria-label="Back"><ChevronLeft size={20} /></button>
+            <button className="icon-btn" onClick={() => window.history.forward()} aria-label="Forward"><ChevronRight size={20} /></button>
+          </div>
+          <SearchBar />
+          <div className="topbar-right">
+            <button className="chip desktop-only" onClick={() => navigate('/local')}>Local files</button>
+            <button className="chip desktop-only" onClick={() => navigate('/stats')}>Stats</button>
+          </div>
+        </header>
+        <main className="content" id="main-content">{page}</main>
+      </div>
+      <PlayerBar />
+      <MobileNav />
+      <FullPlayer />
+      <QueuePanel />
+      <Toasts />
+      <AddToPlaylistModal />
+      <PlaylistEditor />
+      {dragOver && <div className="drop-overlay"><div>Drop audio files to import</div></div>}
+      {ui.sidebarOpen && <div className="sidebar-scrim mobile-only" onClick={() => ui.setSidebarOpen(false)} />}
+    </div>
+  );
+}

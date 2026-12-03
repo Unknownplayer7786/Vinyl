@@ -1,0 +1,45 @@
+# Vinyl ↔ YumaPlayer feature map
+
+Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and credential-gated features are mapped to the closest honest web equivalent.
+
+| YumaPlayer (Android) | Vinyl (Web) | Notes |
+| --- | --- | --- |
+| YouTube Music catalog search | ✅ Piped / Invidious search (songs, albums, artists, playlists, videos) | Public instances; configurable in Settings |
+| Spotify catalog / Daily Mixes | ⚠️ Not portable | Requires Spotify OAuth + native SDK; use YouTube catalog / local files |
+| Qobuz / QBDLX lossless FLAC | ⚠️ Local FLAC + direct streams | Browser cannot use Qobuz credentials; local FLAC playback supported |
+| Dual-deck continuous crossfade | ✅ Web Audio dual-deck crossfade + YouTube volume crossfade | True overlap for direct/local audio; volume fade for iframe |
+| Smart Automix / DJ transitions | ✅ Automix (related tracks) + crossfade | BPM / energy-cliff DSP not feasible in static web |
+| N+1 prefetching | ✅ Next-track stream prefetch | |
+| SponsorBlock | ✅ SponsorBlock API segment skipping | Configurable categories |
+| 5-band equalizer | ✅ Web Audio biquad EQ + presets | Applies to direct/local audio |
+| EBU R128 normalization | ✅ Dynamics compressor normalization | Web approximation |
+| Tempo / pitch | ✅ playbackRate + preservesPitch | |
+| Sleep timer | ✅ Countdown + end-of-track | |
+| 3-tier synced lyrics | ✅ LRCLIB synced + translation + Japanese romaji | Kugou / BetterLyrics / etc. not CORS-friendly |
+| Lyrics card sharing | ✅ Canvas export to PNG | |
+| Queue management | ✅ Drag reorder, play next, add, remove, persist | |
+| Shuffle / repeat | ✅ Shuffle, repeat off/all/one | |
+| Media notification / lock screen | ✅ Media Session API | |
+| Local audio engine | ✅ File import, ID3 tags, IndexedDB storage | |
+| Downloads / offline | ✅ IndexedDB audio cache | When direct stream available |
+| Playlists / likes / albums / artists | ✅ Local library | |
+| History / stats / year in music | ✅ Listening stats + period filters | |
+| Dynamic Monet theming | ✅ Artwork accent extraction | |
+| YDS design / fluid motion | ✅ Responsive CSS, glass, animations, reduced-motion | |
+| Draggable navigation island | ✅ Sidebar + mobile bottom nav | |
+| Unified player sheet | ✅ Full-screen player with swipe-down | |
+| Canvas video backdrops | ⚠️ Artwork gradient / blur backdrop | Video loops not bundled |
+| Discord RPC | ⚠️ Not portable | Desktop bridge required |
+| Last.fm / ListenBrainz | ✅ ListenBrainz optional | Last.fm needs API key/auth |
+| Together / listen party | ⚠️ Not portable | Needs realtime backend |
+| Music recognition | ⚠️ Not portable | Needs mic + recognition API |
+| AI translation / content filter | ✅ Optional translation; content filters | AI provider keys not bundled |
+| Backup / restore | ✅ JSON export / import | |
+| PWA / widgets | ✅ Installable PWA + offline shell | Android widgets not applicable |
+
+## Honest limitations
+
+- GitHub Pages is **static hosting**; there is no server to proxy YouTube's private API. Vinyl relies on public Piped / Invidious instances and the official YouTube IFrame fallback.
+- Public instances can be rate-limited or bot-blocked. Add your own instances or a CORS proxy in Settings → Network.
+- EQ / normalization / true crossfade apply to the Web Audio path (local, demo, direct streams). The YouTube IFrame path uses its own audio pipeline.
+- No telemetry, no accounts, no bundled credentials.

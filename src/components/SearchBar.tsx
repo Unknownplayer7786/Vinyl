@@ -1,0 +1,67 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Search, X, Clock, TrendingUp } from 'lucide-react';
+import { useRoute, navigate } from '../state/router';
+import { library } from '../state/library';
+import { suggestions } from '../lib/api';
+import { debounce } from '../lib/format';
+
+export default function SearchBar() {
+  const route = useRoute();
+  const [value, setValue] = useState(route.query.get('q') || '');
+  const [sugg, setSugg] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const lib = library.getSnapshot();
+
+  useEffect(() => { setValue(route.query.get('q') || ''); }, [route.query]);
+
+  const fetchSugg = useRef(debounce(async (q: string) => {
+    if (!q.trim()) { setSugg([]); return; }
+    const s = await suggestions(q);
+    setSugg(s.slice(0, 8));
+  }, 250)).current;
+
+  useEffect(() => { fetchSugg(value); }, [value]);
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, []);
+
+  const submit = (q: string) => {
+    if (!q.trim()) return;
+    library.addSearchHistory(q.trim());
+    setOpen(false);
+    navigate(`/search?q=${encodeURIComponent(q.trim())}`);
+  };
+
+  const history = lib.searchHistory.slice(0, 5);
+  const showDropdown = open && (sugg.length > 0 || (!value && history.length > 0));
+
+  return (
+    <div className="search-wrap" ref={ref}>
+      <Search size={17} className="search-icon" />
+      <input
+        id="global-search"
+        className="search-input"
+        placeholder="Search songs, albums, artists…"
+        value={value}
+        onChange={(e) => { setValue(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === 'Enter') submit(value); if (e.key === 'Escape') setOpen(false); }}
+      />
+      {value && <button className="search-clear icon-btn" style={{ width: 30, height: 30 }} onClick={() => { setValue(''); setSugg([]); }} aria-label="Clear"><X size={15} /></button>}
+      {showDropdown && (
+        <div className="suggestions">
+          {!value && history.map((h) => (
+            <button key={h} className="suggestion" onClick={() => submit(h)}><Clock size={15} /> {h}</button>
+          ))}
+          {sugg.map((s) => (
+            <button key={s} className="suggestion" onClick={() => submit(s)}><TrendingUp size={15} /> {s}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

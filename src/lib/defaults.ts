@@ -1,0 +1,88 @@
+import type { Settings } from './types';
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'dark',
+  accent: '#ff7a59',
+  dynamicTheme: true,
+  pureBlack: false,
+  animations: true,
+  blur: true,
+  compact: false,
+  defaultTab: 'home',
+  volume: 0.85,
+  crossfade: 6,
+  gapless: true,
+  automix: true,
+  normalize: true,
+  eq: { enabled: false, bands: [0, 0, 0, 0, 0], preamp: 0 },
+  tempo: 1,
+  pitch: 1,
+  preservesPitch: true,
+  sleepTimerMinutes: 0,
+  sleepEndOfTrack: false,
+  sponsorblockEnabled: false,
+  sponsorblockCategories: ['music_offtopic', 'sponsor', 'intro', 'outro', 'selfpromo', 'preview', 'filler', 'interaction', 'hook'],
+  sponsorblockApiUrl: 'https://sponsor.ajay.app',
+  country: 'US',
+  language: 'en',
+  hideExplicit: false,
+  safeSearch: false,
+  pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
+  invidiousInstances: ['https://yt.chocolatemoo53.com', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
+  customProxy: '',
+  lyricsEnabled: true,
+  lrclibEnabled: true,
+  translationEnabled: false,
+  translationLang: 'en',
+  romajiEnabled: true,
+  listenbrainzEnabled: false,
+  listenbrainzToken: '',
+  scrobbleThreshold: 30,
+  prefetch: true,
+  showCodecInfo: false,
+  swipeToSong: true,
+  hidePlayerThumbnail: false,
+  marquee: true,
+};
+
+export const EQ_FREQS = [60, 230, 910, 3600, 14000];
+export const EQ_PRESETS: Record<string, number[]> = {
+  Flat: [0, 0, 0, 0, 0],
+  'Bass Boost': [6, 4, 1, 0, 0],
+  'Treble Boost': [0, 0, 1, 4, 6],
+  Vocal: [-2, 0, 3, 4, 2],
+  'Electronic': [5, 2, 0, 3, 5],
+  Rock: [4, 2, -1, 3, 5],
+  Jazz: [3, 1, 0, 2, 3],
+  Classical: [2, 1, 0, 2, 3],
+  'Late Night': [-2, -1, 0, 1, 2],
+};
+
+export const SB_CATEGORIES = [
+  { id: 'music_offtopic', label: 'Music: non-music section' },
+  { id: 'sponsor', label: 'Sponsor' },
+  { id: 'intro', label: 'Intro' },
+  { id: 'outro', label: 'Outro' },
+  { id: 'selfpromo', label: 'Self promotion' },
+  { id: 'preview', label: 'Preview / recap' },
+  { id: 'filler', label: 'Filler' },
+  { id: 'interaction', label: 'Interaction reminder' },
+  { id: 'hook', label: 'Hook / greeting' },
+];
+
+export const MOODS = [
+  { id: 'workout', label: 'Workout', query: 'workout music', emoji: '💪' },
+  { id: 'chill', label: 'Chill', query: 'chill music', emoji: '🌙' },
+  { id: 'focus', label: 'Focus', query: 'focus music', emoji: '🎧' },
+  { id: 'party', label: 'Party', query: 'party music', emoji: '🎉' },
+  { id: 'romance', label: 'Romance', query: 'romantic music', emoji: '💖' },
+  { id: 'sleep', label: 'Sleep', query: 'sleep music', emoji: '😴' },
+  { id: 'jazz', label: 'Jazz', query: 'jazz music', emoji: '🎷' },
+  { id: 'rock', label: 'Rock', query: 'rock music', emoji: '🎸' },
+  { id: 'hiphop', label: 'Hip-hop', query: 'hip hop music', emoji: '🎤' },
+  { id: 'electronic', label: 'Electronic', query: 'electronic music', emoji: '🎛️' },
+  { id: 'classical', label: 'Classical', query: 'classical music', emoji: '🎻' },
+  { id: 'lofi', label: 'Lo-fi', query: 'lofi music', emoji: '☕' },
+];
+
+export const COUNTRIES = ['US', 'GB', 'IN', 'DE', 'FR', 'JP', 'KR', 'BR', 'CA', 'AU', 'MX', 'ES', 'IT', 'NL', 'SE', 'PL', 'TR', 'ID', 'PH', 'NG', 'ZA', 'AR', 'CO', 'CL', 'PE', 'EG', 'SA', 'AE', 'SG', 'MY', 'TH', 'VN', 'PK', 'BD', 'LK', 'NP'];

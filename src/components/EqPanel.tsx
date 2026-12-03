@@ -1,0 +1,70 @@
+import React, { useState } from 'react';
+import { SlidersHorizontal, Moon, Gauge } from 'lucide-react';
+import { useSettings, library } from '../state/library';
+import { player, usePlayer } from '../player/controller';
+import { EQ_FREQS, EQ_PRESETS } from '../lib/defaults';
+import { formatTime } from '../lib/format';
+
+function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span className="slider" /></label>;
+}
+
+export default function EqPanel() {
+  const settings = useSettings();
+  const snap = usePlayer();
+  const [sleepMin, setSleepMin] = useState(15);
+  const eq = settings.eq;
+  const setBand = (i: number, v: number) => {
+    const bands = eq.bands.slice(); bands[i] = v;
+    library.updateSettings({ eq: { ...eq, bands } });
+  };
+  const audioOnly = snap.engine === 'audio';
+  return (
+    <div className="eq">
+      {!audioOnly && <div className="badge" style={{ alignSelf: 'flex-start' }}>EQ / normalization apply to direct & local audio. YouTube iframe playback uses its own audio path.</div>}
+      <div className="toggle-row">
+        <div><div className="setting-label"><SlidersHorizontal size={15} style={{ verticalAlign: -2 }} /> 5-band equalizer</div><div className="setting-desc">Web Audio biquad filters</div></div>
+        <Toggle checked={eq.enabled} onChange={(v) => library.updateSettings({ eq: { ...eq, enabled: v } })} />
+      </div>
+      <div className="eq-bands">
+        {EQ_FREQS.map((f, i) => (
+          <div className="eq-band" key={f}>
+            <span className="gain">{eq.bands[i] > 0 ? '+' : ''}{eq.bands[i]}dB</span>
+            <input type="range" min={-12} max={12} step={0.5} value={eq.bands[i]} onChange={(e) => setBand(i, Number(e.target.value))} disabled={!eq.enabled} />
+            <span className="freq">{f >= 1000 ? `${f / 1000}k` : f}</span>
+          </div>
+        ))}
+      </div>
+      <div className="eq-presets">
+        {Object.entries(EQ_PRESETS).map(([name, bands]) => (
+          <button key={name} className="chip" onClick={() => library.updateSettings({ eq: { ...eq, enabled: true, bands } })}>{name}</button>
+        ))}
+      </div>
+      <div className="toggle-row">
+        <div><div className="setting-label">Loudness normalization</div><div className="setting-desc">Dynamic compression for consistent volume</div></div>
+        <Toggle checked={settings.normalize} onChange={(v) => library.updateSettings({ normalize: v })} />
+      </div>
+      <div className="form-field">
+        <label><Gauge size={13} style={{ verticalAlign: -2 }} /> Tempo · {settings.tempo.toFixed(2)}×</label>
+        <input type="range" min={0.5} max={1.5} step={0.01} value={settings.tempo} onChange={(e) => library.updateSettings({ tempo: Number(e.target.value) })} />
+      </div>
+      <div className="form-field">
+        <label>Pitch · {settings.pitch.toFixed(2)}×</label>
+        <input type="range" min={0.5} max={1.5} step={0.01} value={settings.pitch} onChange={(e) => library.updateSettings({ pitch: Number(e.target.value) })} />
+      </div>
+      <div className="toggle-row">
+        <div><div className="setting-label">Preserve pitch on tempo change</div></div>
+        <Toggle checked={settings.preservesPitch} onChange={(v) => library.updateSettings({ preservesPitch: v })} />
+      </div>
+      <div className="settings-section" style={{ margin: 0 }}>
+        <h3><Moon size={16} /> Sleep timer</h3>
+        {snap.sleepRemaining > 0 && <div className="badge accent" style={{ marginBottom: 10 }}>Stops in {formatTime(snap.sleepRemaining)}</div>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {[5, 15, 30, 45, 60].map((m) => <button key={m} className="chip" onClick={() => player.setSleepTimer(m)}>{m}m</button>)}
+          <button className="chip" onClick={() => player.setSleepTimer(0, true)}>End of track</button>
+          {(snap.sleepRemaining > 0 || snap.sleepEndOfTrack) && <button className="chip" onClick={() => player.cancelSleepTimer()}>Cancel</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
