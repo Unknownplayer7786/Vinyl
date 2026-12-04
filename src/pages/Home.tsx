@@ -11,9 +11,12 @@ import Section from '../components/Section';
 import TrackCard from '../components/TrackCard';
 import TrackRow from '../components/TrackRow';
 import { shuffleArray } from '../lib/format';
+import { useSuggestions, saveSuggestion } from '../lib/recommend';
+import SuggestionCard from '../components/SuggestionCard';
 
 export default function Home() {
   const lib = useLibrary();
+  const sug = useSuggestions();
   const [trend, setTrend] = useState<SearchResult[]>([]);
   const [loadingTrend, setLoadingTrend] = useState(true);
 
@@ -55,6 +58,16 @@ export default function Home() {
           </div>
         </div>
       </div>
+
+      {sug.suggestions.length > 0 && (
+        <Section title="Made for you" action={<button className="section-link" onClick={() => navigate('/foryou')}>See all</button>}>
+          <div className="suggestion-grid">
+            {sug.suggestions.slice(0, 4).map((s) => (
+              <SuggestionCard key={s.id} s={s} onPlay={() => player.playTracks(library.getTracks(s.trackIds))} onSave={() => saveSuggestion(s)} onOpen={() => navigate('/foryou')} />
+            ))}
+          </div>
+        </Section>
+      )}
 
       <Section title="Quick picks" action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> based on your listening</span>}>
         <div className="card-grid">

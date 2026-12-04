@@ -9,6 +9,7 @@ import { fileUrl, getFile, putFile } from '../lib/storage';
 import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorblock';
 import { clamp } from '../lib/format';
 import { loadJSON, saveJSON } from '../lib/storage';
+import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
 
 class PlayerController {
   private audio = new AudioEngine();
@@ -243,6 +244,7 @@ class PlayerController {
   async next(auto = false) {
     const { queue, index, shuffle, repeat } = this.state;
     if (!queue.length) return;
+    if (!auto) this.markQuickSkip();
     let nextIndex = index + 1;
     if (shuffle) {
       if (!this.shuffleSeed.length || this.shuffleSeed.length !== queue.length) this.shuffleSeed = this.makeShuffleOrder(queue.length, index);
@@ -285,7 +287,12 @@ class PlayerController {
     try {
       const rel = await relatedTracks(cur.videoId || '', `${cur.artist} ${cur.title}`);
       const existing = new Set(this.state.queue.map((t) => t.id));
-      const fresh = rel.filter((t) => !existing.has(t.id)).slice(0, 10);
+      const libSnap = library.getSnapshot();
+      const profile = buildTasteProfile(libSnap);
+      const recent = new Set(this.state.queue.slice(-30).map((t) => t.id));
+      const fresh = rel.filter((t) => !existing.has(t.id))
+        .map((t) => ({ t, s: scoreTrackForTaste(t, profile, { recentIds: recent, discovery: libSnap.settings.discoveryIntensity, hideExplicit: libSnap.settings.hideExplicit }) }))
+        .sort((a, b) => b.s - a.s).slice(0, 10).map((x) => x.t);
       if (fresh.length) {
         library.addTracks(fresh);
         this.set({ queue: [...this.state.queue, ...fresh] });
@@ -430,16 +437,29 @@ class PlayerController {
   }
   cancelSleepTimer() { this.set({ sleepRemaining: 0, sleepEndOfTrack: false }); }
 
-  private finishStats() {
+  private finishStats(skipped = false) {
     const cur = this.state.current;
     if (!cur) return;
     const seconds = this.playedSeconds || (Date.now() - this.playStartedAt) / 1000;
+    const duration = this.state.duration || cur.duration || 0;
     const s = library.getSnapshot().settings;
-    if (seconds >= Math.min(s.scrobbleThreshold, cur.duration || s.scrobbleThreshold)) {
-      library.recordPlay(cur, seconds);
+    const completed = duration > 0 ? clamp(seconds / duration, 0, 1) : (seconds >= s.scrobbleThreshold ? 1 : 0.5);
+    if (skipped) {
+      if (seconds >= 1) library.recordSkip(cur, seconds, duration);
+    } else if (seconds >= Math.min(s.scrobbleThreshold, duration || s.scrobbleThreshold)) {
+      library.recordPlay(cur, seconds, { duration, completed });
       this.scrobbleListen(cur, seconds);
     }
     this.playedSeconds = 0;
+    this.playStartedAt = Date.now();
+  }
+
+  private markQuickSkip() {
+    const cur = this.state.current;
+    const dur = this.state.duration || cur?.duration || 0;
+    if (!cur || dur <= 0) return;
+    const listened = this.playedSeconds;
+    if (listened > 0 && listened < Math.min(20, dur * 0.3) && this.state.time < dur * 0.6) this.finishStats(true);
   }
 
   private async scrobbleNowPlaying(track: Track) {

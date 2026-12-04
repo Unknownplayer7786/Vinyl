@@ -3,14 +3,17 @@
 ```
 src/
   lib/          types, defaults, storage (localStorage + IndexedDB), API clients,
-                lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, demo, color
+                lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, demo, color,
+                taste.ts (local taste engine), recommend.ts (For You mix generator),
+                sync.ts (background auto-sync / release radar), syncUtils.ts (pure diff helpers)
   player/       audio.ts (Web Audio dual-deck engine), youtube.ts (IFrame dual-deck),
                 controller.ts (queue, crossfade, automix, sleep, media session, stats)
   state/        library.ts (persistent library store), router.ts (hash router),
                 ui.tsx (panels/modals), toast.ts
   components/   Sidebar, MobileNav, SearchBar, PlayerBar, FullPlayer, QueuePanel,
-                LyricsPanel, EqPanel, TrackRow/Card/Menu, modals, toasts, visualizer
-  pages/        Home, Search, Library, Playlist, Album, Artist, Stats, Settings,
+                LyricsPanel, EqPanel, TrackRow/Card/Menu, modals, toasts, visualizer,
+                TasteProfileCard, SuggestionCard, DropsFeed
+  pages/        Home, Search, ForYou, Library, Playlist, Album, Artist, Stats, Settings,
                 LocalFiles, Downloads, History, About
   styles/       global.css (design tokens, responsive layout, themes)
 public/         manifest, service worker, icons
@@ -26,11 +29,24 @@ public/         manifest, service worker, icons
 3. `YouTubeEngine` keeps two hidden IFrame players and crossfades via `setVolume`.
 4. The controller polls time, drives SponsorBlock skips, crossfade triggers, sleep timer, Media Session position, and records listening stats.
 
+## Taste mapping & recommendations
+
+- `taste.ts` builds a `TasteProfile` from history (completed plays vs. quick skips), likes, and search queries, with exponential **half-life decay**. It infers genres from a 32-genre keyword taxonomy, tracks a 24-hour listening clock, and derives energy / novelty / completion / confidence plus personality tags.
+- `scoreTrackForTaste` / `rankTracks` score candidates by artist/genre affinity, novelty (discovery intensity), recency penalty, duration sanity and explicit filtering. `tasteMatch` maps a set of tracks to a 0–100 match score.
+- `recommend.ts` generates local mixes (time-of-day, per-artist Daily Mix, genre currents, back-in-rotation, Discover Weekly, starter/fresh) and enriches them with fresh catalog results, persisting them per day. `startSongRadio` builds a taste-weighted queue from a seed track.
+
+## Background auto-sync / release radar
+
+- `sync.ts` runs an interval loop plus on-start, on-focus and on-online triggers (all configurable). It auto-follows top taste artists that have a known channel id, then fetches fresh `channelTracks` / `playlistTracks` for followed artists and auto-sync-enabled mirrored playlists.
+- `syncUtils.ts` provides pure, unit-tested helpers: `diffNewTracks` (unseen ids vs. seen + baseline), `unionSeen`, `isBaselineRun` (first run seeds a baseline instead of flooding drops), and a concurrency-limited `mapLimit`.
+- New tracks become `Drop` entries (unread badges in the nav + For You feed) and are added to the library; auto-sync playlists also merge the new ids. Optional Notification API alerts. Sync state (`lastAt`, `nextAt`, `seen`, `error`) is persisted.
+
 ## Persistence
 
-- `localStorage`: settings, tracks metadata, playlists, likes, history, stats, queue, search history.
+- `localStorage`: settings, tracks metadata, playlists, likes, history, stats, queue, search history, **followed artists, drops, sync state, daily suggestions**.
 - `IndexedDB` (`idb-keyval`): local file blobs and offline audio cache.
 - Service worker caches the app shell for offline launch.
+- JSON backup/restore includes the taste-related state (following, drops, sync) so a profile can be moved between devices manually. There is no automatic cross-device sync.
 
 ## Routing
 

@@ -43,6 +43,15 @@ export const DEFAULT_SETTINGS: Settings = {
   swipeToSong: true,
   hidePlayerThumbnail: false,
   marquee: true,
+  personalization: true,
+  tasteHalfLifeDays: 21,
+  discoveryIntensity: 0.5,
+  autoSync: true,
+  syncIntervalMinutes: 60,
+  syncOnStart: true,
+  syncArtists: true,
+  syncPlaylists: true,
+  syncNotifications: false,
 };
 
 export const EQ_FREQS = [60, 230, 910, 3600, 14000];

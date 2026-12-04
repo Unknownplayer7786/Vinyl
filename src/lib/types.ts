@@ -30,6 +30,38 @@ export interface Playlist {
   updatedAt: number;
   cover?: string;
   tags?: string[];
+  // Remote mirroring / auto-sync
+  remoteId?: string;
+  remoteKind?: 'playlist' | 'album';
+  autoSync?: boolean;
+  lastSyncAt?: number;
+}
+
+export interface FollowedArtist {
+  id: string; // channel id
+  name: string;
+  thumbnail?: string;
+  addedAt: number;
+  auto?: boolean; // auto-followed from taste profile
+  lastSyncAt?: number;
+}
+
+export interface Drop {
+  id: string;
+  trackId: string;
+  sourceKind: 'artist' | 'playlist' | 'album';
+  sourceId: string;
+  sourceName: string;
+  at: number;
+  seen: boolean;
+}
+
+export interface SyncState {
+  lastAt: number;
+  running: boolean;
+  error: string | null;
+  nextAt: number;
+  seen: Record<string, string[]>; // sourceKey -> known track ids
 }
 
 export interface AlbumRef { id: string; title: string; artist: string; thumbnail?: string; year?: string; trackIds: string[]; }
@@ -49,8 +81,15 @@ export interface SearchResult {
 export interface LyricLine { time: number; text: string; translation?: string; romaji?: string; }
 export interface Lyrics { synced: LyricLine[]; plain: string; source: string; instrumental?: boolean; }
 
-export interface HistoryEntry { trackId: string; at: number; seconds: number; }
-export interface PlayStat { trackId: string; count: number; seconds: number; lastPlayed: number; }
+export interface HistoryEntry {
+  trackId: string;
+  at: number;
+  seconds: number;
+  duration?: number;
+  completed?: number; // 0..1 fraction of the track actually listened
+  skipped?: boolean; // manual early skip = negative taste signal
+}
+export interface PlayStat { trackId: string; count: number; seconds: number; lastPlayed: number; skips?: number; }
 
 export interface EqSettings { enabled: boolean; bands: number[]; preamp: number; }
 export interface Settings {
@@ -96,6 +135,17 @@ export interface Settings {
   swipeToSong: boolean;
   hidePlayerThumbnail: boolean;
   marquee: boolean;
+  // Taste mapping / personalization (single-user, local only)
+  personalization: boolean;
+  tasteHalfLifeDays: number;
+  discoveryIntensity: number; // 0..1 how much to favor new artists
+  // Auto-sync / release radar (local, no account)
+  autoSync: boolean;
+  syncIntervalMinutes: number;
+  syncOnStart: boolean;
+  syncArtists: boolean;
+  syncPlaylists: boolean;
+  syncNotifications: boolean;
 }
 
 export interface PlayerSnapshot {
@@ -129,4 +179,7 @@ export interface BackupData {
   history: HistoryEntry[];
   stats: PlayStat[];
   searchHistory: string[];
+  following?: FollowedArtist[];
+  drops?: Drop[];
+  sync?: SyncState;
 }

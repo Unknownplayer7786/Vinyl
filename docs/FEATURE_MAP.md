@@ -5,7 +5,10 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | YumaPlayer (Android) | Vinyl (Web) | Notes |
 | --- | --- | --- |
 | YouTube Music catalog search | ✅ Piped / Invidious search (songs, albums, artists, playlists, videos) | Public instances; configurable in Settings |
-| Spotify catalog / Daily Mixes | ⚠️ Not portable | Requires Spotify OAuth + native SDK; use YouTube catalog / local files |
+| Spotify catalog / Daily Mixes | ✅ Local taste-mapped Daily Mixes + Discover Weekly (For You) | Spotify OAuth not portable; mixes built from a local taste profile + YouTube catalog |
+| Personalized recommendations / taste | ✅ Local taste engine (genres, artists, energy, time-of-day, novelty, half-life decay) | No account; learned from plays/likes/skips/searches |
+| New-release radar / follow artists | ✅ Follow artists + background auto-sync → New drops feed | Diffs new uploads vs. seen; optional notifications |
+| Playlist sync (remote additions) | ✅ Mirror remote playlists with auto-sync | Pulls newly added tracks into the local playlist + drops feed |
 | Qobuz / QBDLX lossless FLAC | ⚠️ Local FLAC + direct streams | Browser cannot use Qobuz credentials; local FLAC playback supported |
 | Dual-deck continuous crossfade | ✅ Web Audio dual-deck crossfade + YouTube volume crossfade | True overlap for direct/local audio; volume fade for iframe |
 | Smart Automix / DJ transitions | ✅ Automix (related tracks) + crossfade | BPM / energy-cliff DSP not feasible in static web |
@@ -43,3 +46,5 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 - Public instances can be rate-limited or bot-blocked. Add your own instances or a CORS proxy in Settings → Network.
 - EQ / normalization / true crossfade apply to the Web Audio path (local, demo, direct streams). The YouTube IFrame path uses its own audio pipeline.
 - No telemetry, no accounts, no bundled credentials.
+- Taste mapping and auto-sync are **local to the browser/device**. There is intentionally no login or cross-device sync; use JSON backup/restore to move your profile between devices.
+- Auto-sync depends on the same public Piped / Invidious instances as search; when they are unreachable, sync reports a non-fatal error and retries on the next interval.

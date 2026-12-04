@@ -1,23 +1,27 @@
 import React from 'react';
-import { Home, Search, Library, ListMusic, Settings } from 'lucide-react';
+import { Home, Search, Library, Sparkles, Settings } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
-import { useUI } from '../state/ui';
+import { useLibrary } from '../state/library';
 
 export default function MobileNav() {
   const route = useRoute();
-  const ui = useUI();
+  const lib = useLibrary();
+  const unseen = lib.drops.filter((d) => !d.seen).length;
   const items = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/search', label: 'Search', icon: Search },
+    { path: '/foryou', label: 'For You', icon: Sparkles, badge: unseen },
     { path: '/library', label: 'Library', icon: Library },
-    { path: '/queue', label: 'Queue', icon: ListMusic, action: () => ui.setQueueOpen(true) },
     { path: '/settings', label: 'Settings', icon: Settings },
   ];
   return (
     <nav className="mobile-nav">
       {items.map((it) => (
-        <button key={it.label} className={route.path === it.path ? 'active' : ''} onClick={() => it.action ? it.action() : navigate(it.path)}>
-          <it.icon size={21} />
+        <button key={it.label} className={route.path === it.path ? 'active' : ''} onClick={() => navigate(it.path)}>
+          <span style={{ position: 'relative' }}>
+            <it.icon size={21} />
+            {!!it.badge && <span className="nav-badge mobile">{it.badge}</span>}
+          </span>
           <span>{it.label}</span>
         </button>
       ))}

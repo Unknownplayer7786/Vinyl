@@ -18,6 +18,8 @@ Search the YouTube catalog, stream, queue, sing along with synced lyrics, tune t
 Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlayer) Android music client (itself built on ArchiveTune / Metrolist / SimpMusic / InnerTune). It brings the core Yuma experience to any modern browser on **desktop and mobile**:
 
 - **Home & discovery** — quick picks, trending, moods & genres, recently played.
+- **For You (taste mapping)** — a local, account-free taste profile learns your artists, genres, energy, time-of-day habits and novelty from plays, likes, skips and searches, then builds personalized mixes (Daily Mix, genre currents, time-of-day, Discover Weekly, back-in-rotation) with a taste-match score. Start a taste-weighted **song radio** from any track.
+- **Release radar & auto-sync** — follow artists and mirror remote playlists; a background engine periodically checks for new uploads and new playlist tracks, surfaces them in a **New drops** feed with unread badges, and can notify you. Runs entirely in your browser — no server, no login.
 - **Search** — songs, albums, artists, playlists and videos via public Piped / Invidious instances, with suggestions and search history.
 - **Player** — dual-deck crossfade, gapless-ish playback, shuffle, repeat, automix, queue management (drag to reorder), sleep timer, Media Session / lock-screen controls, keyboard shortcuts.
 - **Audio lab** — 5-band Web Audio equalizer with presets, loudness normalization, tempo & pitch, preserve-pitch toggle.
@@ -26,7 +28,7 @@ Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlay
 - **Library** — playlists, liked songs, albums, artists, local files, offline downloads, listening history and stats.
 - **Local audio** — drag & drop or import MP3 / FLAC / WAV / OGG / M4A / OPUS; tags and cover art are read when available.
 - **Personalization** — dark / light / system theme, pure-black AMOLED mode, dynamic accent from artwork, blur / glass, compact mode, reduced-motion support.
-- **Privacy** — everything is stored locally (localStorage + IndexedDB). No account, no telemetry. Export / import JSON backups.
+- **Privacy** — everything is stored locally (localStorage + IndexedDB). No account, no telemetry, no cross-device sync. Export / import JSON backups (including your taste profile, follows and drops).
 - **PWA** — installable, offline app shell, responsive from 320px phones to ultrawide desktops.
 
 ## 🚀 Live demo
@@ -34,6 +36,17 @@ Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlay
 Hosted on GitHub Pages: **https://unknownplayer7786.github.io/Vinyl/**
 
 > The demo library uses royalty-free / CC audio from the MDN Web Audio examples so the player works even when public YouTube APIs are unavailable.
+
+## 🎯 Taste mapping & auto-sync (local, no account)
+
+Vinyl builds a **taste profile** entirely on your device:
+
+- Signals: completed plays, quick skips (negative), likes (strong positive), search queries, and listening time-of-day. Old listening fades with a configurable **half-life** (default 21 days).
+- The profile exposes top genres/artists, an energy/discovery/completion meter, a 24-hour listening clock, confidence, and personality tags.
+- **For You** generates mixes from the profile and enriches them with fresh catalog tracks, each labeled with a **% taste match**. Save any mix to your library or play it instantly.
+- **Release radar**: follow artists (manually or auto-followed from your top taste artists) and save remote playlists with **auto-sync**. A background loop (configurable interval, on-start, on-focus and on-online triggers) diffs new tracks against what you've already seen and adds them to a **New drops** feed. Optional desktop notifications.
+
+Everything lives in localStorage/IndexedDB. There is **no login, no server, and no cross-device sync** by design — this is a single-user, single-device personal player. Tune it all in **Settings → Personalization** and **Settings → Auto-sync & release radar**.
 
 ## 🧠 How playback works
 

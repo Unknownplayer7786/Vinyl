@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { Track, Playlist, HistoryEntry, PlayStat, Settings, BackupData } from '../lib/types';
+import type { Track, Playlist, HistoryEntry, PlayStat, Settings, BackupData, FollowedArtist, Drop, SyncState } from '../lib/types';
 import { loadJSON, saveJSON, loadSettings, saveSettings, buildBackup, parseBackup } from '../lib/storage';
 import { DEMO_TRACKS, demoPlaylist } from '../lib/demo';
 import { uid } from '../lib/format';
@@ -13,8 +13,13 @@ export interface LibraryState {
   stats: Record<string, PlayStat>;
   searchHistory: string[];
   settings: Settings;
+  following: FollowedArtist[];
+  drops: Drop[];
+  sync: SyncState;
   ready: boolean;
 }
+
+export const DEFAULT_SYNC: SyncState = { lastAt: 0, running: false, error: null, nextAt: 0, seen: {} };
 
 type Listener = () => void;
 
@@ -37,6 +42,9 @@ class LibraryStore {
       stats: loadJSON<Record<string, PlayStat>>('stats', {}),
       searchHistory: loadJSON<string[]>('searchHistory', []),
       settings,
+      following: loadJSON<FollowedArtist[]>('following', []),
+      drops: loadJSON<Drop[]>('drops', []),
+      sync: { ...DEFAULT_SYNC, ...loadJSON<Partial<SyncState>>('sync', {}), running: false },
       ready: true,
     };
     setApiContext({
@@ -69,6 +77,9 @@ class LibraryStore {
     saveJSON('history', this.state.history.slice(0, 1000));
     saveJSON('stats', this.state.stats);
     saveJSON('searchHistory', this.state.searchHistory.slice(0, 50));
+    saveJSON('following', this.state.following);
+    saveJSON('drops', this.state.drops.slice(0, 400));
+    saveJSON('sync', { ...this.state.sync, running: false });
     saveSettings(this.state.settings);
   }
 
@@ -101,8 +112,11 @@ class LibraryStore {
   }
 
   // ---- playlists ----
-  createPlaylist(name: string, description = '', trackIds: string[] = []): Playlist {
-    const p: Playlist = { id: `playlist:${uid()}`, name, description, trackIds, createdAt: Date.now(), updatedAt: Date.now() };
+  createPlaylist(name: string, description = '', trackIds: string[] = [], remote?: { remoteId: string; remoteKind: 'playlist' | 'album'; autoSync?: boolean }): Playlist {
+    const p: Playlist = {
+      id: `playlist:${uid()}`, name, description, trackIds, createdAt: Date.now(), updatedAt: Date.now(),
+      remoteId: remote?.remoteId, remoteKind: remote?.remoteKind, autoSync: remote?.autoSync ?? false,
+    };
     this.set({ playlists: [p, ...this.state.playlists] });
     return p;
   }
@@ -127,15 +141,37 @@ class LibraryStore {
   }
 
   // ---- history / stats ----
-  recordPlay(track: Track, seconds: number) {
+  recordPlay(track: Track, seconds: number, meta?: { duration?: number; completed?: number }) {
     if (seconds < 3) return;
-    const entry: HistoryEntry = { trackId: track.id, at: Date.now(), seconds };
+    const entry: HistoryEntry = {
+      trackId: track.id, at: Date.now(), seconds,
+      duration: meta?.duration, completed: meta?.completed, skipped: false,
+    };
     const prev = this.state.stats[track.id];
     const stat: PlayStat = {
       trackId: track.id,
       count: (prev?.count || 0) + 1,
       seconds: (prev?.seconds || 0) + seconds,
       lastPlayed: Date.now(),
+      skips: prev?.skips || 0,
+    };
+    this.set({
+      history: [entry, ...this.state.history].slice(0, 1000),
+      stats: { ...this.state.stats, [track.id]: stat },
+    });
+  }
+  recordSkip(track: Track, seconds: number, duration: number) {
+    const entry: HistoryEntry = {
+      trackId: track.id, at: Date.now(), seconds, duration,
+      completed: duration > 0 ? Math.min(1, seconds / duration) : 0, skipped: true,
+    };
+    const prev = this.state.stats[track.id];
+    const stat: PlayStat = {
+      trackId: track.id,
+      count: prev?.count || 0,
+      seconds: (prev?.seconds || 0) + seconds,
+      lastPlayed: Date.now(),
+      skips: (prev?.skips || 0) + 1,
     };
     this.set({
       history: [entry, ...this.state.history].slice(0, 1000),
@@ -144,6 +180,42 @@ class LibraryStore {
   }
   clearHistory() { this.set({ history: [] }); }
   clearStats() { this.set({ stats: {} }); }
+  resetTaste() { this.set({ history: [], stats: {} }); }
+
+  // ---- following / release radar ----
+  isFollowing(id: string) { return this.state.following.some((f) => f.id === id); }
+  followArtist(artist: { id: string; name: string; thumbnail?: string }, auto = false) {
+    if (this.isFollowing(artist.id)) return;
+    const f: FollowedArtist = { id: artist.id, name: artist.name, thumbnail: artist.thumbnail, addedAt: Date.now(), auto };
+    this.set({ following: [f, ...this.state.following].slice(0, 60) });
+  }
+  unfollowArtist(id: string) {
+    this.set({ following: this.state.following.filter((f) => f.id !== id) });
+  }
+  touchFollowed(id: string) {
+    this.set({ following: this.state.following.map((f) => f.id === id ? { ...f, lastSyncAt: Date.now() } : f) });
+  }
+  addDrops(items: Omit<Drop, 'id' | 'seen'>[]) {
+    if (!items.length) return;
+    const existing = new Set(this.state.drops.map((d) => `${d.sourceId}:${d.trackId}`));
+    const fresh = items.filter((d) => !existing.has(`${d.sourceId}:${d.trackId}`))
+      .map((d) => ({ ...d, id: uid('drop:'), seen: false }));
+    if (!fresh.length) return;
+    this.set({ drops: [...fresh, ...this.state.drops].slice(0, 400) });
+  }
+  markDropsSeen(ids?: string[]) {
+    const setIds = ids ? new Set(ids) : null;
+    this.set({ drops: this.state.drops.map((d) => (!setIds || setIds.has(d.id)) ? { ...d, seen: true } : d) });
+  }
+  clearDrops() { this.set({ drops: [] }); }
+  unseenDropCount() { return this.state.drops.filter((d) => !d.seen).length; }
+
+  // ---- sync state ----
+  setSync(patch: Partial<SyncState>) { this.set({ sync: { ...this.state.sync, ...patch } }); }
+  rememberSeen(sourceKey: string, ids: string[]) {
+    const seen = { ...this.state.sync.seen, [sourceKey]: ids.slice(0, 400) };
+    this.set({ sync: { ...this.state.sync, seen } });
+  }
 
   addSearchHistory(q: string) {
     if (!q.trim()) return;
@@ -175,6 +247,9 @@ class LibraryStore {
       history: this.state.history,
       stats: Object.values(this.state.stats),
       searchHistory: this.state.searchHistory,
+      following: this.state.following,
+      drops: this.state.drops,
+      sync: this.state.sync,
     });
   }
   importBackup(data: BackupData) {
@@ -190,6 +265,9 @@ class LibraryStore {
       stats,
       searchHistory: data.searchHistory || this.state.searchHistory,
       settings: { ...this.state.settings, ...(data.settings || {}) },
+      following: data.following || this.state.following,
+      drops: data.drops || this.state.drops,
+      sync: { ...DEFAULT_SYNC, ...(data.sync || this.state.sync), running: false },
     });
   }
   resetAll() {
@@ -202,6 +280,9 @@ class LibraryStore {
       history: [],
       stats: {},
       searchHistory: [],
+      following: [],
+      drops: [],
+      sync: { ...DEFAULT_SYNC },
     });
   }
 }

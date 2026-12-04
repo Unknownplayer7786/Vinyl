@@ -24,6 +24,8 @@ import LocalFiles from './pages/LocalFiles';
 import Downloads from './pages/Downloads';
 import History from './pages/History';
 import About from './pages/About';
+import ForYou from './pages/ForYou';
+import { initAutoSync } from './lib/sync';
 import { importLocalFiles } from './lib/metadata';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
@@ -52,6 +54,7 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false);
 
   useEffect(() => { applyTheme(); }, [settings.theme, settings.pureBlack, settings.animations, settings.blur, settings.compact, settings.accent]);
+  useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const fn = () => applyTheme();
@@ -128,6 +131,7 @@ export default function App() {
   else if (seg[0] === 'downloads') page = <Downloads />;
   else if (seg[0] === 'history') page = <History />;
   else if (seg[0] === 'about') page = <About />;
+  else if (seg[0] === 'foryou') page = <ForYou />;
   else page = <Home />;
 
   return (

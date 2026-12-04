@@ -40,9 +40,9 @@ async function fetchJSON(url: string, timeout = 9000): Promise<any> {
   } finally { clearTimeout(t); }
 }
 
-async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
+async function cached<T>(key: string, fn: () => Promise<T>, fresh = false): Promise<T> {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data as T;
+  if (!fresh && hit && Date.now() - hit.at < CACHE_TTL) return hit.data as T;
   const data = await fn();
   cache.set(key, { at: Date.now(), data });
   return data;
@@ -188,7 +188,7 @@ export async function trending(): Promise<SearchResult[]> {
   });
 }
 
-export async function playlistTracks(playlistId: string): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] }> {
+export async function playlistTracks(playlistId: string, fresh = false): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] }> {
   return cached(`pl:${playlistId}`, async () => {
     try {
       return await tryInstances(ctx.pipedInstances,
@@ -205,10 +205,10 @@ export async function playlistTracks(playlistId: string): Promise<{ title: strin
           return { title: data.title || 'Playlist', author: data.author || '', thumbnail: thumb(data.playlistThumbnail), tracks };
         });
     }
-  });
+  }, fresh);
 }
 
-export async function channelTracks(channelId: string): Promise<{ name: string; avatar?: string; description?: string; tracks: Track[] }> {
+export async function channelTracks(channelId: string, fresh = false): Promise<{ name: string; avatar?: string; description?: string; tracks: Track[] }> {
   return cached(`ch:${channelId}`, async () => {
     try {
       return await tryInstances(ctx.pipedInstances,
@@ -225,7 +225,7 @@ export async function channelTracks(channelId: string): Promise<{ name: string; 
           return { name: data.author || 'Artist', avatar: thumb(data.authorThumbnails), description: data.description, tracks };
         });
     }
-  });
+  }, fresh);
 }
 
 export interface ResolvedStream { url: string; mime: string; bitrate: number; itag?: number; source: string; }

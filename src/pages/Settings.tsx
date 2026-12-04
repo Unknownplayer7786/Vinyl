@@ -1,5 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info } from 'lucide-react';
+import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio } from 'lucide-react';
+import { syncNow, requestSyncNotifications } from '../lib/sync';
+import { refreshSuggestions } from '../lib/recommend';
+import { formatRelative } from '../lib/format';
+import { useLibrary } from '../state/library';
 import { useSettings, library } from '../state/library';
 import { player } from '../player/controller';
 import { COUNTRIES, SB_CATEGORIES } from '../lib/defaults';
@@ -23,6 +27,7 @@ function Range({ value, min, max, step, onChange, suffix }: { value: number; min
 
 export default function Settings() {
   const s = useSettings();
+  const lib = useLibrary();
   const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState(0);
   React.useEffect(() => { storageEstimate().then((e) => setUsage(e.usage)); }, []);
@@ -74,6 +79,36 @@ export default function Settings() {
         <Row label="Country / region"><select className="select" value={s.country} onChange={(e) => set({ country: e.target.value })}>{COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></Row>
         <Row label="Hide explicit content"><Toggle checked={s.hideExplicit} onChange={(v) => set({ hideExplicit: v })} /></Row>
         <Row label="Safe search"><Toggle checked={s.safeSearch} onChange={(v) => set({ safeSearch: v })} /></Row>
+      </div>
+
+      <div className="settings-section">
+        <h3><Sparkles size={17} /> Personalization</h3>
+        <Row label="Taste mapping" desc="Learn artists, genres, energy and listening habits locally — no account, nothing leaves this device"><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
+        <Row label="Taste memory" desc="Half-life: how fast old listening fades from your profile"><Range value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
+        <Row label="Discovery intensity" desc="How much mixes favor artists you haven't heard"><Range value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+          <button className="btn secondary small" onClick={() => navigate('/foryou')}><Sparkles size={14} /> Open For You</button>
+          <button className="btn ghost small" onClick={() => { if (confirm('Reset your taste profile? This clears listening history and play stats. Your library and likes are kept.')) { library.resetTaste(); refreshSuggestions(); toast('Taste profile reset', 'info'); } }}><RotateCcw size={14} /> Reset taste profile</button>
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3><Radio size={17} /> Auto-sync & release radar</h3>
+        <Row label="Background auto-sync" desc="Periodically check followed artists and mirrored playlists for new tracks"><Toggle checked={s.autoSync} onChange={(v) => set({ autoSync: v })} /></Row>
+        <Row label="Sync interval"><Range value={s.syncIntervalMinutes} min={5} max={360} step={5} onChange={(v) => set({ syncIntervalMinutes: v })} suffix=" min" /></Row>
+        <Row label="Sync on app start"><Toggle checked={s.syncOnStart} onChange={(v) => set({ syncOnStart: v })} /></Row>
+        <Row label="Followed artists" desc="New uploads from artists you follow (and top taste artists, auto-followed)"><Toggle checked={s.syncArtists} onChange={(v) => set({ syncArtists: v })} /></Row>
+        <Row label="Mirrored playlists" desc="New tracks added to remote playlists saved with auto-sync"><Toggle checked={s.syncPlaylists} onChange={(v) => set({ syncPlaylists: v })} /></Row>
+        <Row label="Desktop notifications" desc="Notify when new drops arrive (requires browser permission)"><Toggle checked={s.syncNotifications} onChange={async (v) => { if (v) { const ok = await requestSyncNotifications(); set({ syncNotifications: ok }); if (!ok) toast('Notifications blocked by the browser', 'error'); } else set({ syncNotifications: false }); }} /></Row>
+        <div className="setting-desc" style={{ marginTop: 8 }}>
+          {lib.sync.running ? 'Syncing now…' : lib.sync.lastAt ? `Last sync ${formatRelative(lib.sync.lastAt)} · ${lib.following.length} artists followed · ${lib.playlists.filter((p) => p.remoteId && p.autoSync).length} playlists mirrored` : 'No sync yet.'}
+          {lib.sync.error ? ` · ${lib.sync.error}` : ''}
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+          <button className="btn secondary small" onClick={() => syncNow()} disabled={lib.sync.running}><Radio size={14} /> {lib.sync.running ? 'Syncing…' : 'Sync now'}</button>
+          <button className="btn ghost small" onClick={() => navigate('/foryou')}>View drops</button>
+        </div>
+        <div className="setting-desc" style={{ marginTop: 10 }}>Sync runs entirely in your browser against public catalog instances. There is no server and no account — data stays on this device. Cross-device sync is intentionally not included.</div>
       </div>
 
       <div className="settings-section">

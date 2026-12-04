@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info } from 'lucide-react';
+import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles } from 'lucide-react';
 import { useLibrary } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
@@ -11,6 +11,7 @@ export default function Sidebar() {
   const items = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/search', label: 'Search', icon: Search },
+    { path: '/foryou', label: 'For You', icon: Sparkles },
     { path: '/library', label: 'Library', icon: Library },
     { path: '/stats', label: 'Stats', icon: BarChart3 },
     { path: '/settings', label: 'Settings', icon: Settings },
@@ -27,6 +28,7 @@ export default function Sidebar() {
         {items.map((it) => (
           <button key={it.path} className={`nav-item ${active(it.path) ? 'active' : ''}`} onClick={() => go(it.path)}>
             <it.icon size={19} /> {it.label}
+            {it.path === '/foryou' && lib.drops.some((d) => !d.seen) && <span className="nav-badge">{lib.drops.filter((d) => !d.seen).length}</span>}
           </button>
         ))}
       </nav>
