@@ -6,7 +6,7 @@ import { useSettings, library } from '../state/library';
 import { player } from '../player/controller';
 import { toast } from '../state/toast';
 
-export default function LyricsPanel({ track, time }: { track: Track | null; time: number }) {
+export default function LyricsPanel({ track, time, active: visible = true }: { track: Track | null; time: number; active?: boolean }) {
   const settings = useSettings();
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [loading, setLoading] = useState(false);
@@ -25,8 +25,17 @@ export default function LyricsPanel({ track, time }: { track: Track | null; time
   const active = lyrics ? activeLineIndex(lyrics.synced, time) : -1;
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [active]);
+    // scrollIntoView walks every ancestor, so a hidden player sheet would
+    // scroll the page behind it as the song advances. Scroll only the panel's
+    // own scroll container, and only while the panel is visible.
+    if (!visible) return;
+    const el = activeRef.current;
+    if (!el) return;
+    const box = el.closest('.fp-tab-body') as HTMLElement | null;
+    if (!box) return;
+    const target = el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2;
+    box.scrollTo({ top: Math.max(0, target), behavior: settings.animations ? 'smooth' : 'auto' });
+  }, [active, visible, settings.animations]);
 
   useEffect(() => {
     if (!lyrics || active < 0) return;

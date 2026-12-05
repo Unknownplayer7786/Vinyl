@@ -1,0 +1,343 @@
+{
+  "base": "http://localhost:4173",
+  "at": "2026-12-05T09:41:27.964Z",
+  "results": [
+    {
+      "name": "Home renders hero",
+      "status": "PASS",
+      "info": "hero visible"
+    },
+    {
+      "name": "No demo content anywhere",
+      "status": "PASS",
+      "info": "clean store + UI"
+    },
+    {
+      "name": "Real trending charts load",
+      "status": "PASS",
+      "info": "12 cards · I Want to Know What Love Is (1999 Remaster) / Guzarish"
+    },
+    {
+      "name": "Artwork has no letterbox bars",
+      "status": "PASS",
+      "info": "6 clean sources"
+    },
+    {
+      "name": "Duration chips render",
+      "status": "PASS",
+      "info": "12 chips"
+    },
+    {
+      "name": "Chart refresh button works",
+      "status": "PASS",
+      "info": "refreshed"
+    },
+    {
+      "name": "Play a chart track",
+      "status": "PASS",
+      "info": "I Want to Know What Love Is (1999 Remaster)"
+    },
+    {
+      "name": "YouTube engine reports playing",
+      "status": "PASS",
+      "info": "2 decks"
+    },
+    {
+      "name": "Playback time advances",
+      "status": "PASS",
+      "info": "0:04 → 0:08"
+    },
+    {
+      "name": "Pause / resume",
+      "status": "PASS",
+      "info": "both directions"
+    },
+    {
+      "name": "Next advances the queue",
+      "status": "PASS",
+      "info": "I Want to Know What Lo → Guzarish"
+    },
+    {
+      "name": "Previous restarts, then steps back",
+      "status": "PASS",
+      "info": "restart at 0:02, then back to I Want to Know What Lo"
+    },
+    {
+      "name": "Seek bar",
+      "status": "PASS",
+      "info": "at 0:31"
+    },
+    {
+      "name": "Shuffle & repeat toggles",
+      "status": "PASS",
+      "info": "both toggle"
+    },
+    {
+      "name": "Volume slider",
+      "status": "PASS",
+      "info": "set to 40%"
+    },
+    {
+      "name": "Like from player bar",
+      "status": "PASS",
+      "info": "liked persisted"
+    },
+    {
+      "name": "Sheet opens with backdrop recession",
+      "status": "PASS",
+      "info": "p=1"
+    },
+    {
+      "name": "Lyrics tab",
+      "status": "PASS",
+      "info": "LRCLIB · syncedI've gotta take a little timeA "
+    },
+    {
+      "name": "Queue tab lists tracks",
+      "status": "PASS",
+      "info": "60 tracks"
+    },
+    {
+      "name": "Audio lab (EQ) tab",
+      "status": "PASS",
+      "info": "7 bands"
+    },
+    {
+      "name": "Drag-to-dismiss sheet",
+      "status": "PASS",
+      "info": "dragged to p=0.09, dismissed"
+    },
+    {
+      "name": "Escape closes sheet",
+      "status": "PASS",
+      "info": "closed"
+    },
+    {
+      "name": "Queue side panel",
+      "status": "PASS",
+      "info": "opens + closes"
+    },
+    {
+      "name": "Search returns songs",
+      "status": "PASS",
+      "info": "20 results"
+    },
+    {
+      "name": "Search filter: videos",
+      "status": "PASS",
+      "info": "0 cards / 20 rows"
+    },
+    {
+      "name": "Search filter: albums",
+      "status": "PASS",
+      "info": "20 cards / 0 rows"
+    },
+    {
+      "name": "Search filter: artists",
+      "status": "PASS",
+      "info": "10 cards / 0 rows"
+    },
+    {
+      "name": "Search filter: playlists",
+      "status": "PASS",
+      "info": "20 cards / 0 rows"
+    },
+    {
+      "name": "Search suggestions dropdown",
+      "status": "PASS",
+      "info": "8 suggestions"
+    },
+    {
+      "name": "Search history saved",
+      "status": "PASS",
+      "info": "coldplay, daft punk"
+    },
+    {
+      "name": "Album page opens",
+      "status": "PASS",
+      "info": "20 album tracks"
+    },
+    {
+      "name": "Artist page opens",
+      "status": "PASS",
+      "info": "20 tracks"
+    },
+    {
+      "name": "Library tabs switch",
+      "status": "PASS",
+      "info": "6 tabs exercised"
+    },
+    {
+      "name": "Create playlist",
+      "status": "PASS",
+      "info": "created"
+    },
+    {
+      "name": "Add track to playlist via modal",
+      "status": "PASS",
+      "info": "1 track(s)"
+    },
+    {
+      "name": "Playlist page + delete",
+      "status": "PASS",
+      "info": "added, opened, deleted"
+    },
+    {
+      "name": "Liked songs page",
+      "status": "PASS",
+      "info": "1 liked"
+    },
+    {
+      "name": "For You renders taste UI",
+      "status": "PASS",
+      "info": "4 suggestion cards"
+    },
+    {
+      "name": "Save a suggestion to library",
+      "status": "PASS",
+      "info": "saved"
+    },
+    {
+      "name": "Song radio builds a queue",
+      "status": "PASS",
+      "info": "25 tracks queued"
+    },
+    {
+      "name": "Import a local audio file",
+      "status": "PASS",
+      "info": "1 local track(s)"
+    },
+    {
+      "name": "Local file plays through audio engine",
+      "status": "PASS",
+      "info": "audio element playing"
+    },
+    {
+      "name": "Downloads page renders",
+      "status": "PASS",
+      "info": "Downloads"
+    },
+    {
+      "name": "History page renders",
+      "status": "PASS",
+      "info": "History"
+    },
+    {
+      "name": "Stats page renders",
+      "status": "PASS",
+      "info": "Your stats"
+    },
+    {
+      "name": "About page renders",
+      "status": "PASS",
+      "info": "About Vinyl"
+    },
+    {
+      "name": "Account page renders",
+      "status": "PASS",
+      "info": "Cloud account"
+    },
+    {
+      "name": "History clears",
+      "status": "PASS",
+      "info": "cleared"
+    },
+    {
+      "name": "All settings sections present",
+      "status": "PASS",
+      "info": "11 sections"
+    },
+    {
+      "name": "Light theme applies",
+      "status": "PASS",
+      "info": "light + dark"
+    },
+    {
+      "name": "Pure black applies",
+      "status": "PASS",
+      "info": "on + off"
+    },
+    {
+      "name": "Animations toggle kills motion",
+      "status": "PASS",
+      "info": "off → transition 0s"
+    },
+    {
+      "name": "Blur toggle switches glass",
+      "status": "PASS",
+      "info": "on + off"
+    },
+    {
+      "name": "Compact mode",
+      "status": "PASS",
+      "info": "toggled (true)"
+    },
+    {
+      "name": "Accent colour change",
+      "status": "PASS",
+      "info": "applied + reverted"
+    },
+    {
+      "name": "Country change re-charts home",
+      "status": "PASS",
+      "info": "Trending now · IN · 49 cards"
+    },
+    {
+      "name": "EQ enable + preset",
+      "status": "PASS",
+      "info": "exercised"
+    },
+    {
+      "name": "Crossfade + volume ranges",
+      "status": "PASS",
+      "info": "persisted"
+    },
+    {
+      "name": "Space toggles playback",
+      "status": "PASS",
+      "info": "Pause → Play"
+    },
+    {
+      "name": "“/” focuses search",
+      "status": "PASS",
+      "info": "focused"
+    },
+    {
+      "name": "“q” opens queue, “l” opens lyrics sheet",
+      "status": "PASS",
+      "info": "both work"
+    },
+    {
+      "name": "No page errors",
+      "status": "PASS",
+      "info": "clean"
+    },
+    {
+      "name": "No app console errors",
+      "status": "PASS",
+      "info": "no uncaught errors"
+    },
+    {
+      "name": "No failed first-party requests",
+      "status": "PASS",
+      "info": "77 upstream API failures handled gracefully"
+    }
+  ],
+  "consoleErrors": [
+    "Access to fetch at 'https://api.piped.private.coffee/channels/UClYV6hHlupm_S_ObS1W-DYw' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
+    "Failed to load resource: net::ERR_FAILED",
+    "Access to fetch at 'https://pipedapi.ducks.party/channels/UClYV6hHlupm_S_ObS1W-DYw' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
+    "Failed to load resource: net::ERR_FAILED",
+    "Failed to load resource: the server responded with a status of 400 ()",
+    "Failed to load resource: the server responded with a status of 400 ()",
+    "Access to fetch at 'https://yt.chocolatemoo53.com/api/v1/playlists/playlist:lnr8wlee0wvi' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
+    "Failed to load resource: net::ERR_FAILED",
+    "Access to fetch at 'https://yewtu.be/api/v1/playlists/playlist:lnr8wlee0wvi' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
+    "Failed to load resource: net::ERR_FAILED",
+    "Failed to load resource: net::ERR_HTTP2_PROTOCOL_ERROR",
+    "Failed to load resource: the server responded with a status of 500 ()"
+  ],
+  "pageErrors": [],
+  "localFailures": [],
+  "upstreamCount": 77
+}

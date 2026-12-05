@@ -5,7 +5,7 @@ const TOKEN = process.env.GH_TOKEN || '';
 if (!TOKEN) { console.log('SKIP: GH_TOKEN not set'); process.exit(0); }
 
 const NOW = Date.now();
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
 
 function attach(page) {

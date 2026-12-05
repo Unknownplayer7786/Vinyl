@@ -12,12 +12,16 @@ export default function AddToPlaylistModal() {
   if (!track) return null;
   const close = () => ui.setAddToPlaylistTrack(null);
   const add = (id: string) => {
+    // The track may come straight from search results and not be in the
+    // library yet — store it, otherwise the playlist keeps a dangling id.
+    library.addTracks([track]);
     library.addToPlaylist(id, [track.id]);
     toast(`Added to playlist`, 'success');
     close();
   };
   const createAndAdd = () => {
     if (!newName.trim()) return;
+    library.addTracks([track]);
     const p = library.createPlaylist(newName.trim(), '', [track.id]);
     toast(`Created “${p.name}”`, 'success');
     setNewName('');

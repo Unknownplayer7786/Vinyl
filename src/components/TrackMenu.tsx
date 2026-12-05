@@ -36,7 +36,7 @@ export default function TrackMenu({ track, x, y, onClose, onRemove }: { track: T
       {item('Add to playlist', <FolderPlus size={15} />, () => ui.setAddToPlaylistTrack(track))}
       {track.source !== 'local' && item('Save offline', <Download size={15} />, () => player.downloadTrack(track))}
       <div className="ctx-sep" />
-      {track.channelId && item('Go to artist', <User size={15} />, () => navigate(`/artist/${track.channelId}`))}
+      {track.channelId && item('Go to artist', <User size={15} />, () => navigate(`/artist/${track.channelId}?name=${encodeURIComponent(track.artist)}`))}
       {track.channelId && item(library.isFollowing(track.channelId) ? 'Unfollow artist' : 'Follow artist', library.isFollowing(track.channelId) ? <UserCheck size={15} /> : <UserPlus size={15} />, () => {
         if (library.isFollowing(track.channelId!)) { library.unfollowArtist(track.channelId!); toast(`Unfollowed ${track.artist}`, 'info'); }
         else { library.followArtist({ id: track.channelId!, name: track.artist, thumbnail: track.thumbnail }); toast(`Following ${track.artist} — new releases will appear in For You`, 'success'); }

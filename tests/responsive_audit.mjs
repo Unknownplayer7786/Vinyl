@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 
 const BASE = process.env.BASE || 'http://localhost:4173';
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
 
 const viewports = [
   { name: 'phone-320', width: 320, height: 568 },
@@ -61,7 +61,8 @@ await phone.goto(BASE + '/#/account', { waitUntil: 'domcontentloaded' }); await 
 await phone.screenshot({ path: 'docs/screenshot-mobile-account.png' });
 // open full player on phone
 await phone.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' }); await phone.waitForTimeout(800);
-await phone.getByRole('button', { name: /Play demo library/i }).click(); await phone.waitForTimeout(2500);
+await phone.waitForSelector('.card', { timeout: 25000 });
+await phone.locator('.card').first().click(); await phone.waitForTimeout(8000);
 await phone.locator('.pb-left').first().click(); await phone.waitForTimeout(900);
 const fpOverflow = await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 console.log('FULL_PLAYER_PHONE_OVERFLOW', fpOverflow);

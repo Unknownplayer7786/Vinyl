@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library, useSettings } from '../state/library';
@@ -9,6 +9,7 @@ import QueuePanel from './QueuePanel';
 import EqPanel from './EqPanel';
 import Visualizer from './Visualizer';
 import TrackMenu from './TrackMenu';
+import Artwork from './Artwork';
 
 export default function FullPlayer() {
   const snap = usePlayer();
@@ -17,21 +18,58 @@ export default function FullPlayer() {
   const ui = useUI();
   const t = snap.current;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const touchY = useRef<number | null>(null);
+  const drag = useRef<{ startY: number; lastY: number; lastT: number; v: number; p: number } | null>(null);
+  // Keep the body mounted through the close transition, then unmount it: a
+  // closed sheet must not run lyrics timers, a long queue or a canvas loop.
+  const [renderBody, setRenderBody] = useState(ui.fullPlayerOpen);
+  useEffect(() => {
+    if (ui.fullPlayerOpen) { setRenderBody(true); return; }
+    const id = setTimeout(() => setRenderBody(false), 540);
+    return () => clearTimeout(id);
+  }, [ui.fullPlayerOpen]);
   const liked = t ? lib.liked.includes(t.id) : false;
   const RepeatIcon = snap.repeat === 'one' ? Repeat1 : Repeat;
+  const dur = snap.duration || t?.duration || 0;
+  const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
 
-  const onTouchStart = (e: React.TouchEvent) => { touchY.current = e.touches[0].clientY; };
-  const onTouchMove = (e: React.TouchEvent) => {
-    if (touchY.current == null) return;
-    const dy = e.touches[0].clientY - touchY.current;
-    if (dy > 90 && window.scrollY <= 0) { ui.setFullPlayerOpen(false); touchY.current = null; }
+  /* Drag the header down to dismiss. The gesture drives the same
+     --sheet-p value the open/close transition uses, so the sheet, the
+     scrim and the recessed app behind it all move together in real time. */
+  const setSheetP = (p: number) => {
+    document.documentElement.style.setProperty('--sheet-p', String(p));
+    if (drag.current) drag.current.p = p;
   };
+  const onDragStart = (e: React.PointerEvent) => {
+    if (!ui.fullPlayerOpen || e.button !== 0) return;
+    drag.current = { startY: e.clientY, lastY: e.clientY, lastT: performance.now(), v: 0, p: 1 };
+    document.documentElement.dataset.sheetDragging = 'true';
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+  const onDragMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - d.lastT);
+    d.v = (e.clientY - d.lastY) / dt;
+    d.lastY = e.clientY; d.lastT = now;
+    const dy = Math.max(0, e.clientY - d.startY);
+    setSheetP(Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.55))));
+  };
+  const onDragEnd = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    delete document.documentElement.dataset.sheetDragging;
+    if (d.p < 0.72 || d.v > 0.5) ui.setFullPlayerOpen(false);
+    else document.documentElement.style.setProperty('--sheet-p', '1');
+  };
+  const dragProps = { onPointerDown: onDragStart, onPointerMove: onDragMove, onPointerUp: onDragEnd, onPointerCancel: onDragEnd };
 
   return (
-    <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
+    <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} aria-hidden={!ui.fullPlayerOpen}>
       <div className="fp-bg" />
-      <div className="fp-header">
+      <div className="fp-grabber" {...dragProps} aria-hidden="true" />
+      <div className="fp-header" {...dragProps}>
         <button className="icon-btn" onClick={() => ui.setFullPlayerOpen(false)} aria-label="Close"><ChevronDown size={24} /></button>
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.5, color: 'var(--muted)', fontWeight: 700 }}>Now playing</div>
@@ -39,13 +77,13 @@ export default function FullPlayer() {
         </div>
         <button className="icon-btn" onClick={(e) => t && setMenu({ x: e.clientX, y: e.clientY })} aria-label="More"><MoreHorizontal size={22} /></button>
       </div>
-      <div className="fp-body">
+      {renderBody && <div className="fp-body">
         <div className="fp-left">
           <div className="fp-art-wrap">
             {settings.hidePlayerThumbnail ? (
-              <div className={`fp-vinyl ${snap.playing ? 'vinyl-spin' : ''}`}><img src={t?.thumbnail || './vinyl.svg'} alt="" /></div>
+              <div className={`fp-vinyl ${snap.playing ? 'vinyl-spin' : ''}`}><Artwork track={t} large /></div>
             ) : (
-              <img className="fp-art" src={t?.thumbnail || './vinyl.svg'} alt="" />
+              <Artwork className="fp-art" track={t} large />
             )}
           </div>
           <div className="fp-info">
@@ -55,8 +93,8 @@ export default function FullPlayer() {
           <Visualizer playing={snap.playing} />
           <div className="fp-progress">
             <span className="time">{formatTime(snap.time)}</span>
-            <input className="progress-range" type="range" min={0} max={snap.duration || t?.duration || 0} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} />
-            <span className="time">{formatTime(snap.duration || t?.duration || 0)}</span>
+            <input className="progress-range" style={{ ['--pct' as any]: pct }} type="range" min={0} max={dur} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} aria-label="Seek" />
+            <span className="time">{formatTime(dur)}</span>
           </div>
           <div className="fp-controls">
             <button className={`icon-btn ${snap.shuffle ? 'active' : ''}`} onClick={() => player.setShuffle(!snap.shuffle)} aria-label="Shuffle"><Shuffle size={20} /></button>
@@ -83,12 +121,12 @@ export default function FullPlayer() {
             ))}
           </div>
           <div className="fp-tab-body">
-            {ui.playerTab === 'lyrics' && <LyricsPanel track={t} time={snap.time} />}
+            {ui.playerTab === 'lyrics' && <LyricsPanel track={t} time={snap.time} active={ui.fullPlayerOpen} />}
             {ui.playerTab === 'queue' && <QueuePanel embedded />}
             {ui.playerTab === 'eq' && <EqPanel />}
           </div>
         </div>
-      </div>
+      </div>}
       {menu && t && <TrackMenu track={t} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </div>
   );

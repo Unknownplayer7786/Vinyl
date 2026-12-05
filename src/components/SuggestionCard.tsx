@@ -3,12 +3,14 @@ import { Play, BookmarkPlus, ListMusic, RefreshCw } from 'lucide-react';
 import type { Suggestion } from '../lib/recommend';
 import { plural } from '../lib/format';
 
-export default function SuggestionCard({ s, onPlay, onSave, onOpen, busy }: { s: Suggestion; onPlay: () => void; onSave: () => void; onOpen: () => void; busy?: boolean }) {
+export default function SuggestionCard({ s, onPlay, onSave, onOpen, busy, neutral }: { s: Suggestion; onPlay: () => void; onSave: () => void; onOpen: () => void; busy?: boolean; neutral?: boolean }) {
   return (
     <div className="suggestion-card" onClick={onOpen}>
       <div className="suggestion-art-wrap">
         <img className="suggestion-art" src={s.cover} alt="" />
-        <span className="match-badge" title="How closely this matches your taste">{s.match}% match</span>
+        <span className="match-badge" title={neutral ? 'Vinyl is still learning your taste — this mix is a starting point' : 'How closely this matches your taste'}>
+          {neutral ? 'Fresh mix' : `${s.match}% match`}
+        </span>
         <button className="card-play" onClick={(e) => { e.stopPropagation(); onPlay(); }} aria-label="Play"><Play size={20} fill="currentColor" /></button>
       </div>
       <div className="suggestion-title">{s.title}</div>

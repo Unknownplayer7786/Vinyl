@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Heart, ListMusic, Disc3, User, HardDrive, Download, Plus, Play, Shuffle } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useRoute, navigate } from '../state/router';
@@ -13,6 +13,10 @@ export default function LibraryPage() {
   const route = useRoute();
   const ui = useUI();
   const [tab, setTab] = useState(route.query.get('tab') || 'playlists');
+  // The page stays mounted across /library?tab=… navigations, so the tab has
+  // to follow the URL rather than only seeding state on first mount.
+  const urlTab = route.query.get('tab');
+  useEffect(() => { if (urlTab && urlTab !== tab) setTab(urlTab); }, [urlTab]);
   const likedTracks = library.getTracks(lib.liked);
   const localTracks = Object.values(lib.tracks).filter((t) => t.source === 'local');
   const offlineTracks = Object.values(lib.tracks).filter((t) => t.offline && t.source !== 'local');
@@ -59,14 +63,14 @@ export default function LibraryPage() {
       {tab === 'playlists' && (
         <div className="card-grid">
           <div className="card" onClick={() => setTab('liked')}>
-            <div className="card-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a' }}><Heart size={48} fill="currentColor" /></div>
+            <div className="card-art-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a' }}><Heart size={48} fill="currentColor" /></div>
             <div className="card-title">Liked songs</div><div className="card-sub">{plural(likedTracks.length, 'track')}</div>
           </div>
           {lib.playlists.map((p) => {
             const cover = p.cover || lib.tracks[p.trackIds[0]]?.thumbnail;
             return (
               <div key={p.id} className="card" onClick={() => navigate(`/playlist/${encodeURIComponent(p.id)}`)}>
-                <img className="card-art" src={cover || './vinyl.svg'} alt="" />
+                <div className="card-art-wrap"><img className="card-art" src={cover || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div>
                 <div className="card-title">{p.name}</div><div className="card-sub">{plural(p.trackIds.length, 'track')}</div>
               </div>
             );
@@ -89,7 +93,7 @@ export default function LibraryPage() {
       {tab === 'albums' && (
         albums.length ? <div className="card-grid">{albums.map((a) => (
           <div key={a.title + a.artist} className="card" onClick={() => player.playTracks(library.getTracks(a.ids))}>
-            <img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" /><div className="card-title">{a.title}</div><div className="card-sub">{a.artist}</div>
+            <div className="card-art-wrap"><img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.title}</div><div className="card-sub">{a.artist}</div>
           </div>
         ))}</div> : <div className="empty"><Disc3 size={36} /><div>Albums appear here as you save tracks with album metadata.</div></div>
       )}
@@ -97,7 +101,7 @@ export default function LibraryPage() {
       {tab === 'artists' && (
         artists.length ? <div className="card-grid">{artists.map((a) => (
           <div key={a.name} className="card" onClick={() => player.playTracks(library.getTracks(a.ids))}>
-            <img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" style={{ borderRadius: '50%' }} /><div className="card-title">{a.name}</div><div className="card-sub">{plural(a.ids.length, 'track')}</div>
+            <div className="card-art-wrap" style={{ borderRadius: '50%' }}><img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.name}</div><div className="card-sub">{plural(a.ids.length, 'track')}</div>
           </div>
         ))}</div> : <div className="empty"><User size={36} /><div>No artists yet.</div></div>
       )}

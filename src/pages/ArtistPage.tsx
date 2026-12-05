@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Play, Shuffle, ListPlus, User, Search, UserPlus, UserCheck } from 'lucide-react';
-import { channelTracks, search } from '../lib/api';
+import { channelTracks } from '../lib/api';
+import { useRoute } from '../state/router';
 import { library, useLibrary } from '../state/library';
 import { toast } from '../state/toast';
 import { player } from '../player/controller';
@@ -11,6 +12,8 @@ import { shuffleArray, plural } from '../lib/format';
 
 export default function ArtistPage({ id }: { id: string }) {
   const lib = useLibrary();
+  const route = useRoute();
+  const nameHint = route.query.get('name') || lib.following.find((f) => f.id === id)?.name || undefined;
   const [data, setData] = useState<{ name: string; avatar?: string; description?: string; tracks: Track[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [isChannel, setIsChannel] = useState(false);
@@ -18,16 +21,11 @@ export default function ArtistPage({ id }: { id: string }) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    channelTracks(id).then((r) => { if (!cancelled) { setData(r); setIsChannel(true); setLoading(false); library.addTracks(r.tracks); } })
-      .catch(async () => {
-        try {
-          const res = await search(id, 'songs');
-          const tracks = res.map((r) => r.track!).filter(Boolean);
-          if (!cancelled) { setData({ name: tracks[0]?.artist || id, tracks }); setIsChannel(false); setLoading(false); }
-        } catch { if (!cancelled) setLoading(false); }
-      });
+    channelTracks(id, false, nameHint)
+      .then((r) => { if (!cancelled) { setData(r); setIsChannel(true); setLoading(false); library.addTracks(r.tracks); } })
+      .catch(() => { if (!cancelled) { setData(null); setLoading(false); } });
     return () => { cancelled = true; };
-  }, [id]);
+  }, [id, nameHint]);
   const toggleFollow = () => {
     if (!data) return;
     if (following) { library.unfollowArtist(id); toast(`Unfollowed ${data.name}`, 'info'); }

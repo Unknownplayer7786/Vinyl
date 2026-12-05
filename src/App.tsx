@@ -28,6 +28,7 @@ import ForYou from './pages/ForYou';
 import Account from './pages/Account';
 import { initAutoSync } from './lib/sync';
 import { initCloudSync, useAccount } from './state/account';
+import { initHomeFeed } from './lib/feed';
 import { importLocalFiles } from './lib/metadata';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
@@ -55,10 +56,26 @@ export default function App() {
   const acc = useAccount();
   const [dynamicAccent, setDynamicAccent] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  // Hold the recession layer until the close transition has finished, so the
+  // app pays for an offscreen surface only while the sheet is actually moving.
+  const [sheetLayer, setSheetLayer] = useState(false);
+  useEffect(() => {
+    if (ui.fullPlayerOpen) { setSheetLayer(true); return; }
+    const id = setTimeout(() => setSheetLayer(false), 520);
+    return () => clearTimeout(id);
+  }, [ui.fullPlayerOpen]);
 
   useEffect(() => { applyTheme(); }, [settings.theme, settings.pureBlack, settings.animations, settings.blur, settings.compact, settings.accent]);
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => initCloudSync(), []);
+  useEffect(() => initHomeFeed(), []);
+  // Sheet progress drives the backdrop recession, the scrim and the sheet
+  // position from one interpolated value (also updated live while dragging).
+  useEffect(() => {
+    const root = document.documentElement;
+    delete root.dataset.sheetDragging;
+    root.style.setProperty('--sheet-p', ui.fullPlayerOpen ? '1' : '0');
+  }, [ui.fullPlayerOpen]);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const fn = () => applyTheme();
@@ -145,7 +162,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <div className="ambient-bg" aria-hidden="true"><span /><span /><span /></div>
-      <div className={`nav-layer ${ui.fullPlayerOpen ? 'receded' : ''}`}>
+      <div className={`nav-layer ${sheetLayer ? 'sheet-open' : ''}`}>
       <Sidebar />
       <div className="main-col">
         <header className="topbar">
@@ -172,7 +189,7 @@ export default function App() {
       <MobileNav />
       {ui.sidebarOpen && <div className="sidebar-scrim mobile-only" onClick={() => ui.setSidebarOpen(false)} />}
       </div>
-      {ui.fullPlayerOpen && <div className="sheet-scrim" onClick={() => ui.setFullPlayerOpen(false)} aria-hidden="true" />}
+      <div className={`sheet-scrim ${ui.fullPlayerOpen ? 'active' : ''}`} onClick={() => ui.setFullPlayerOpen(false)} aria-hidden="true" />
       <FullPlayer />
       <QueuePanel />
       <Toasts />

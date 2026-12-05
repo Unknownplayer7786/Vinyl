@@ -4,7 +4,7 @@ import { AudioEngine } from './audio';
 import { YouTubeEngine } from './youtube';
 import { library } from '../state/library';
 import { toast } from '../state/toast';
-import { resolveStream, relatedTracks } from '../lib/api';
+import { resolveStream, relatedTracks, directStreamsEnabled } from '../lib/api';
 import { fileUrl, getFile, putFile } from '../lib/storage';
 import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorblock';
 import { clamp } from '../lib/format';
@@ -113,7 +113,7 @@ class PlayerController {
   private async resolve(track: Track): Promise<{ url: string; mime: string; engine: 'audio' | 'youtube'; codec: string }> {
     const cached = this.resolvedCache.get(track.id);
     if (cached) return cached;
-    if (track.source === 'local' || track.source === 'demo') {
+    if (track.source === 'local') {
       let url = track.url || '';
       if (url.startsWith('idb:')) {
         const u = await fileUrl(url.slice(4));
@@ -137,11 +137,13 @@ class PlayerController {
       this.resolvedCache.set(track.id, r);
       return r;
     }
-    const stream = await resolveStream(track.videoId || '');
-    if (stream) {
-      const r = { url: stream.url, mime: stream.mime, engine: 'audio' as const, codec: `${stream.source} ${stream.bitrate ? Math.round(stream.bitrate / 1000) + 'kbps' : ''}`.trim() };
-      this.resolvedCache.set(track.id, r);
-      return r;
+    if (directStreamsEnabled()) {
+      const stream = await resolveStream(track.videoId || '');
+      if (stream) {
+        const r = { url: stream.url, mime: stream.mime, engine: 'audio' as const, codec: `${stream.source} ${stream.bitrate ? Math.round(stream.bitrate / 1000) + 'kbps' : ''}`.trim() };
+        this.resolvedCache.set(track.id, r);
+        return r;
+      }
     }
     const r = { url: '', mime: '', engine: 'youtube' as const, codec: 'YouTube iframe' };
     this.resolvedCache.set(track.id, r);

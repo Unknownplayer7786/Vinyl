@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import type { Track, Playlist, HistoryEntry, PlayStat, Settings, BackupData, FollowedArtist, Drop, SyncState } from '../lib/types';
 import { loadJSON, saveJSON, loadSettings, saveSettings, buildBackup, parseBackup } from '../lib/storage';
-import { DEMO_TRACKS, demoPlaylist } from '../lib/demo';
 import { uid } from '../lib/format';
 import { setApiContext } from '../lib/api';
+import { purgeDemo } from '../lib/purge';
 
 export interface LibraryState {
   tracks: Record<string, Track>;
@@ -33,26 +33,32 @@ class LibraryStore {
 
   constructor() {
     const settings = loadSettings();
-    const tracks = loadJSON<Record<string, Track>>('tracks', {});
-    for (const t of DEMO_TRACKS) if (!tracks[t.id]) tracks[t.id] = t;
-    let playlists = loadJSON<Playlist[]>('playlists', []);
-    if (!playlists.some((p) => p.id === 'playlist:demo')) playlists = [demoPlaylist(), ...playlists];
-    this.state = {
-      tracks,
-      playlists,
+    const purged = purgeDemo({
+      tracks: loadJSON<Record<string, Track>>('tracks', {}),
+      playlists: loadJSON<Playlist[]>('playlists', []),
       liked: loadJSON<string[]>('liked', []),
+      likedAt: loadJSON<Record<string, number>>('likedAt', {}),
       history: loadJSON<HistoryEntry[]>('history', []),
       stats: loadJSON<Record<string, PlayStat>>('stats', {}),
+      tombstones: loadJSON<Record<string, number>>('tombstones', {}),
+    });
+    this.state = {
+      tracks: purged.tracks,
+      playlists: purged.playlists,
+      liked: purged.liked,
+      history: purged.history,
+      stats: purged.stats,
       searchHistory: loadJSON<string[]>('searchHistory', []),
       settings,
       following: loadJSON<FollowedArtist[]>('following', []),
       drops: loadJSON<Drop[]>('drops', []),
       sync: { ...DEFAULT_SYNC, ...loadJSON<Partial<SyncState>>('sync', {}), running: false },
-      tombstones: loadJSON<Record<string, number>>('tombstones', {}),
-      likedAt: loadJSON<Record<string, number>>('likedAt', {}),
+      tombstones: purged.tombstones,
+      likedAt: purged.likedAt,
       settingsUpdatedAt: loadJSON<number>('settingsUpdatedAt', 0),
       ready: true,
     };
+    if (purged.changed) this.scheduleSave();
     setApiContext({
       pipedInstances: settings.pipedInstances,
       invidiousInstances: settings.invidiousInstances,
@@ -280,48 +286,64 @@ class LibraryStore {
     });
   }
   importBackup(data: BackupData) {
-    const tracks: Record<string, Track> = { ...this.state.tracks };
-    for (const t of data.tracks || []) tracks[t.id] = t;
-    const stats: Record<string, PlayStat> = { ...this.state.stats };
-    for (const s of data.stats || []) stats[s.trackId] = s;
-    this.set({
-      tracks,
+    const rawTracks: Record<string, Track> = { ...this.state.tracks };
+    for (const t of data.tracks || []) rawTracks[t.id] = t;
+    const rawStats: Record<string, PlayStat> = { ...this.state.stats };
+    for (const s of data.stats || []) rawStats[s.trackId] = s;
+    const purged = purgeDemo({
+      tracks: rawTracks,
       playlists: data.playlists || this.state.playlists,
       liked: data.liked || this.state.liked,
       likedAt: data.likedAt || this.state.likedAt,
       history: data.history || this.state.history,
-      stats,
+      stats: rawStats,
+      tombstones: { ...this.state.tombstones, ...(data.tombstones || {}) },
+    });
+    this.set({
+      tracks: purged.tracks,
+      playlists: purged.playlists,
+      liked: purged.liked,
+      likedAt: purged.likedAt,
+      history: purged.history,
+      stats: purged.stats,
       searchHistory: data.searchHistory || this.state.searchHistory,
       settings: { ...this.state.settings, ...(data.settings || {}) },
       following: data.following || this.state.following,
       drops: data.drops || this.state.drops,
       sync: { ...DEFAULT_SYNC, ...(data.sync || this.state.sync), running: false },
-      tombstones: { ...this.state.tombstones, ...(data.tombstones || {}) },
+      tombstones: purged.tombstones,
       settingsUpdatedAt: data.settingsUpdatedAt || this.state.settingsUpdatedAt,
     });
   }
   /** Apply an already-merged cloud snapshot exactly (used by cloud sync). */
   applyCloud(data: BackupData) {
-    const tracks: Record<string, Track> = {};
-    for (const t of data.tracks || []) tracks[t.id] = t;
-    for (const t of DEMO_TRACKS) if (!tracks[t.id]) tracks[t.id] = t;
-    const stats: Record<string, PlayStat> = {};
-    for (const s of data.stats || []) stats[s.trackId] = s;
-    let playlists = data.playlists || [];
-    if (!playlists.some((p) => p.id === 'playlist:demo')) playlists = [demoPlaylist(), ...playlists];
-    this.set({
-      tracks,
-      playlists,
+    const rawTracks: Record<string, Track> = {};
+    for (const t of data.tracks || []) rawTracks[t.id] = t;
+    const rawStats: Record<string, PlayStat> = {};
+    for (const s of data.stats || []) rawStats[s.trackId] = s;
+    // An older device may still push demo content — strip it and tombstone it.
+    const purged = purgeDemo({
+      tracks: rawTracks,
+      playlists: data.playlists || [],
       liked: data.liked || [],
       likedAt: data.likedAt || {},
       history: data.history || [],
-      stats,
+      stats: rawStats,
+      tombstones: data.tombstones || {},
+    });
+    this.set({
+      tracks: purged.tracks,
+      playlists: purged.playlists,
+      liked: purged.liked,
+      likedAt: purged.likedAt,
+      history: purged.history,
+      stats: purged.stats,
       searchHistory: data.searchHistory || [],
       settings: { ...this.state.settings, ...(data.settings || {}) },
       following: data.following || [],
       drops: data.drops || [],
       sync: { ...DEFAULT_SYNC, ...(data.sync || {}), running: false },
-      tombstones: data.tombstones || {},
+      tombstones: purged.tombstones,
       settingsUpdatedAt: data.settingsUpdatedAt || this.state.settingsUpdatedAt,
     });
     setApiContext({
@@ -339,13 +361,9 @@ class LibraryStore {
     for (const p of this.state.playlists) tombstones[`playlist:${p.id}`] = now;
     for (const id of this.state.liked) tombstones[`like:${id}`] = now;
     for (const f of this.state.following) tombstones[`follow:${f.id}`] = now;
-    const tracks: Record<string, Track> = {};
-    for (const t of DEMO_TRACKS) { tracks[t.id] = t; delete tombstones[`track:${t.id}`]; }
-    const demo = demoPlaylist();
-    delete tombstones[`playlist:${demo.id}`];
     this.set({
-      tracks,
-      playlists: [demo],
+      tracks: {},
+      playlists: [],
       liked: [],
       likedAt: {},
       history: [],

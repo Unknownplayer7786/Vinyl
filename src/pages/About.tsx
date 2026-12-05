@@ -27,7 +27,7 @@ export default function About() {
         <h3><Heart size={17} /> Credits</h3>
         <p style={{ color: 'var(--muted)', lineHeight: 1.7 }}>
           Inspired by <strong>YumaPlayer</strong> (MuwMx), which builds on ArchiveTune, Metrolist, SimpMusic and InnerTune.
-          Demo audio courtesy of the MDN Web Audio examples. Lyrics by LRCLIB. Icons by Lucide.
+          Music and artwork from the YouTube catalogue via Piped. Lyrics by LRCLIB. Icons by Lucide.
         </p>
         <p style={{ color: 'var(--muted)', lineHeight: 1.7 }}>
           Licensed under GPL-3.0, consistent with the upstream project.

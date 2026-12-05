@@ -80,7 +80,7 @@ export default function ForYou() {
         ) : sug.suggestions.length ? (
           <div className="suggestion-grid">
             {sug.suggestions.map((s) => (
-              <SuggestionCard key={s.id} s={s} busy={sug.enriching && !s.remote} onPlay={() => playSuggestion(s)} onSave={() => saveSuggestion(s)} onOpen={() => setPreview(s)} />
+              <SuggestionCard key={s.id} s={s} busy={sug.enriching && !s.remote} neutral={profile.confidence < 0.15} onPlay={() => playSuggestion(s)} onSave={() => saveSuggestion(s)} onOpen={() => setPreview(s)} />
             ))}
           </div>
         ) : (

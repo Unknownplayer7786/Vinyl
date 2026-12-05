@@ -1,5 +1,6 @@
 import type { SearchFilter, SearchResult, Track } from './types';
 import { cleanTitle, guessArtist } from './format';
+import { chartQueriesFor, isChartSong, interleaveTracks } from './charts';
 
 export interface ApiContext {
   pipedInstances: string[];
@@ -48,14 +49,38 @@ async function cached<T>(key: string, fn: () => Promise<T>, fresh = false): Prom
   return data;
 }
 
+/* Instance health: public hosts fail often and some are not CORS-enabled at
+   all. Retrying every dead host on every call wasted seconds and filled the
+   console. Two consecutive failures park a host for ten minutes; a success
+   clears it immediately. If everything is parked we still try, so a recovering
+   network is never locked out. */
+const COOLDOWN_MS = 10 * 60 * 1000;
+const instanceHealth = new Map<string, { fails: number; until: number }>();
+
+function available(base: string): boolean {
+  const h = instanceHealth.get(base);
+  return !h || h.until <= Date.now();
+}
+function noteFailure(base: string) {
+  const h = instanceHealth.get(base) || { fails: 0, until: 0 };
+  h.fails += 1;
+  if (h.fails >= 2) h.until = Date.now() + COOLDOWN_MS;
+  instanceHealth.set(base, h);
+}
+function noteSuccess(base: string) { instanceHealth.delete(base); }
+export function resetInstanceHealth() { instanceHealth.clear(); }
+
 async function tryInstances<T>(bases: string[], path: (base: string) => string, parse: (data: any, base: string) => T): Promise<T> {
   let lastErr: any;
-  for (const base of bases) {
-    if (!base) continue;
+  const clean = bases.filter(Boolean).map((b) => b.replace(/\/$/, ''));
+  const ready = clean.filter(available);
+  for (const base of ready.length ? ready : clean) {
     try {
-      const data = await fetchJSON(path(base.replace(/\/$/, '')));
-      return parse(data, base);
-    } catch (e) { lastErr = e; }
+      const data = await fetchJSON(path(base));
+      const parsed = parse(data, base);
+      noteSuccess(base);
+      return parsed;
+    } catch (e) { lastErr = e; noteFailure(base); }
   }
   throw lastErr || new Error('No instances available');
 }
@@ -78,6 +103,15 @@ function thumb(t: any): string | undefined {
   if (typeof t === 'string') return t;
   if (Array.isArray(t)) return t[t.length - 1]?.url || t[0]?.url;
   return t.url;
+}
+
+/**
+ * Instance thumbnail proxies die often. For YouTube videos the canonical
+ * i.ytimg.com URL is always available, so prefer it — artwork then never
+ * depends on a third-party proxy being alive.
+ */
+export function ytThumb(videoId: string, quality: 'hq' | 'mq' | 'maxres' = 'hq'): string {
+  return `https://i.ytimg.com/vi/${videoId}/${quality === 'maxres' ? 'maxresdefault' : quality === 'mq' ? 'mqdefault' : 'hqdefault'}.jpg`;
 }
 
 export function pipedItemToResult(item: any, kindHint?: SearchResult['kind']): SearchResult | null {
@@ -110,7 +144,7 @@ export function pipedItemToResult(item: any, kindHint?: SearchResult['kind']): S
     title: t || cleanTitle(title),
     artist,
     duration: item.duration > 0 ? item.duration : 0,
-    thumbnail,
+    thumbnail: ytThumb(id),
     source: 'youtube',
     videoId: id,
     channelId: item.uploaderUrl ? channelIdFromUrl(item.uploaderUrl) : undefined,
@@ -121,7 +155,7 @@ export function pipedItemToResult(item: any, kindHint?: SearchResult['kind']): S
     id,
     title: track.title,
     subtitle: artist,
-    thumbnail,
+    thumbnail: track.thumbnail,
     duration: track.duration,
     track,
   };
@@ -134,7 +168,7 @@ function invidiousItemToResult(item: any): SearchResult | null {
   const track: Track = {
     id: `yt:${id}`, title, artist,
     duration: item.lengthSeconds || 0,
-    thumbnail: thumb(item.videoThumbnails),
+    thumbnail: ytThumb(id),
     source: 'youtube', videoId: id,
   };
   return { kind: 'song', id, title, subtitle: artist, thumbnail: track.thumbnail, duration: track.duration, track };
@@ -188,47 +222,125 @@ export async function trending(): Promise<SearchResult[]> {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Real music charts                                                   */
+/*                                                                     */
+/* Piped's /trending returns general YouTube videos (vlogs, news),     */
+/* which is useless for a music player. YouTube Music's `music_songs`  */
+/* search *is* a live popularity chart, so we build the trending feed  */
+/* from region-aware chart queries and merge them.                     */
+/* ------------------------------------------------------------------ */
+
+export async function musicCharts(country: string, force = false): Promise<Track[]> {
+  const region = (country || 'US').toUpperCase();
+  return cached(`charts:${region}`, async () => {
+    const queries = chartQueriesFor(region);
+    const settled = await Promise.allSettled(queries.map((q) => search(q, 'songs')));
+    const lists: Track[][] = [];
+    for (const r of settled) {
+      if (r.status !== 'fulfilled') continue;
+      const tracks = r.value.map((x) => x.track).filter((t): t is Track => !!t && isChartSong(t));
+      if (tracks.length) lists.push(tracks);
+    }
+    const merged = interleaveTracks(lists).slice(0, 30);
+    if (merged.length >= 6) return merged;
+    // Last resort: the region's general trending feed, filtered down to music.
+    try {
+      const general = await trending();
+      const fallback = general.map((x) => x.track).filter((t): t is Track => !!t && isChartSong(t));
+      return interleaveTracks([merged, fallback]).slice(0, 30);
+    } catch {
+      return merged;
+    }
+  }, force);
+}
+
+/** "Album – Random Access Memories" → "Random Access Memories" */
+function cleanCollectionTitle(name: string): string {
+  return (name || '').replace(/^\s*(album|single|ep)\s*[–—-]\s*/i, '').trim();
+}
+
+/**
+ * YouTube Music album ids (OLAK5uy_…) resolve to a name but an empty
+ * relatedStreams list on Piped, which used to leave album pages blank.
+ * When that happens, rebuild the tracklist from a songs search on the
+ * collection title + author.
+ */
+async function fillEmptyCollection(title: string, author: string, tracks: Track[]): Promise<Track[]> {
+  if (tracks.length) return tracks;
+  const name = cleanCollectionTitle(title);
+  if (!name) return tracks;
+  try {
+    const res = await search(`${name} ${author}`.trim(), 'songs');
+    return res.map((r) => r.track).filter((t): t is Track => !!t);
+  } catch { return tracks; }
+}
+
 export async function playlistTracks(playlistId: string, fresh = false): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] }> {
   return cached(`pl:${playlistId}`, async () => {
+    let out: { title: string; author: string; thumbnail?: string; tracks: Track[] };
     try {
-      return await tryInstances(ctx.pipedInstances,
+      out = await tryInstances(ctx.pipedInstances,
         (b) => `${b}/playlists/${playlistId}`,
         (data) => {
           const tracks = (data.relatedStreams || []).map((i: any) => pipedItemToResult(i, 'song')?.track).filter(Boolean) as Track[];
           return { title: data.name || 'Playlist', author: data.uploader || '', thumbnail: thumb(data.thumbnailUrl || data.thumbnail), tracks };
         });
     } catch {
-      return await tryInstances(ctx.invidiousInstances,
+      out = await tryInstances(ctx.invidiousInstances,
         (b) => `${b}/api/v1/playlists/${playlistId}`,
         (data) => {
           const tracks = (data.videos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
           return { title: data.title || 'Playlist', author: data.author || '', thumbnail: thumb(data.playlistThumbnail), tracks };
         });
     }
+    out.tracks = await fillEmptyCollection(out.title, out.author, out.tracks);
+    if (!out.thumbnail && out.tracks[0]?.videoId) out.thumbnail = ytThumb(out.tracks[0].videoId);
+    return out;
   }, fresh);
 }
 
-export async function channelTracks(channelId: string, fresh = false): Promise<{ name: string; avatar?: string; description?: string; tracks: Track[] }> {
+export async function channelTracks(channelId: string, fresh = false, nameHint?: string): Promise<{ name: string; avatar?: string; description?: string; tracks: Track[] }> {
   return cached(`ch:${channelId}`, async () => {
+    let out: { name: string; avatar?: string; description?: string; tracks: Track[] } | null = null;
     try {
-      return await tryInstances(ctx.pipedInstances,
+      out = await tryInstances(ctx.pipedInstances,
         (b) => `${b}/channels/${channelId}`,
         (data) => {
           const tracks = (data.relatedStreams || []).map((i: any) => pipedItemToResult(i, 'song')?.track).filter(Boolean) as Track[];
-          return { name: data.name || 'Artist', avatar: thumb(data.avatarUrl), description: data.description, tracks };
+          return { name: data.name || nameHint || 'Artist', avatar: thumb(data.avatarUrl), description: data.description, tracks };
         });
-    } catch {
-      return await tryInstances(ctx.invidiousInstances,
-        (b) => `${b}/api/v1/channels/${channelId}`,
-        (data) => {
-          const tracks = (data.latestVideos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
-          return { name: data.author || 'Artist', avatar: thumb(data.authorThumbnails), description: data.description, tracks };
-        });
+    } catch { out = null; }
+    // Channel endpoints are the flakiest part of the public API. Fall back to
+    // a songs search on the artist's *name* — never on the opaque channel id,
+    // which would return unrelated tracks under a wrong artist name.
+    if ((!out || !out.tracks.length) && nameHint) {
+      try {
+        const res = await search(nameHint, 'songs');
+        const tracks = res.map((r) => r.track).filter((t): t is Track => !!t);
+        if (tracks.length) return { name: nameHint, avatar: out?.avatar, description: out?.description, tracks };
+      } catch { /* keep whatever we have */ }
     }
+    if (out) return out;
+    throw new Error('Artist unavailable');
   }, fresh);
 }
 
 export interface ResolvedStream { url: string; mime: string; bitrate: number; itag?: number; source: string; }
+
+/**
+ * Public Piped/Invidious instances no longer expose usable audio URLs, and
+ * the Invidious ones are not CORS-enabled — probing them on every play only
+ * added seconds of latency and console errors before falling back to the
+ * YouTube player anyway. Direct extraction is therefore opt-in: it runs when
+ * the user has configured a proxy or their own instances.
+ */
+export function directStreamsEnabled(): boolean {
+  const defaults = ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'];
+  if (ctx.customProxy.trim()) return true;
+  const custom = ctx.pipedInstances.filter((i) => i && !defaults.includes(i.replace(/\/$/, '')));
+  return custom.length > 0;
+}
 
 export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
   const key = `stream:${videoId}`;
@@ -275,4 +387,4 @@ export async function relatedTracks(videoId: string, fallbackQuery: string): Pro
   return res.map((r) => r.track!).filter(Boolean);
 }
 
-export function clearApiCache() { cache.clear(); }
+export function clearApiCache() { cache.clear(); resetInstanceHealth(); }

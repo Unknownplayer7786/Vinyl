@@ -1,73 +1,103 @@
-# Vinyl UI — Yuma Design System (YDS 2.2) port
+# Vinyl design language
 
-Vinyl's interface is a web port of the **Yuma Design System** used by YumaPlayer
-(`docs/design/YDS.md` upstream). The goal is the same character: *segmented glass
-geometry, accented matte icon badges, breathable whitespace, and tactile
-micro-interactions* — calm, deep, and music-first.
+Vinyl's interface descends from the **Yuma Design System** (YDS 2.2) used by
+YumaPlayer, adapted for the web where a browser compositor — not Android's
+RenderNode — pays for every effect. The character is the same: segmented glass
+geometry, round premium tiles, matte accent badges, and spring-eased motion.
+Where a strict YDS rule fights the browser or the user's experience, the web
+adaptation wins and the deviation is recorded below.
 
-## Token mapping
+## Three surface classes
 
-| YDS token | Android | Vinyl CSS |
+| Class | Material | Used for |
 | --- | --- | --- |
-| `SegmentInner` | 5dp | `--r-inner: 5px` |
-| `Small` | 12dp | `--r-small: 12px` |
-| `Medium` (buttons, chips) | 16dp | `--r-medium: 16px` |
-| `SegmentOuter` (cards, group edges) | 22dp | `--r-outer: 22px` |
-| `SheetList` | 24dp | `--r-sheet-list: 24px` |
-| `Sheet` (modal sheets) | 28dp | `--r-sheet: 28px` |
-| `Max / Pill` (FAB, badges) | 32dp / circle | `--r-pill: 32px` |
-| `SegmentGap` | 1.5dp | `--seg-gap: 1.5px` |
-| `Section` spacing | 12dp | `.settings-section { margin-bottom: 12px }` |
-| `GlassBorderThickness` | 0.5dp | 1px hairline (`--hairline`) |
-| `glassBackground` (dark) | `onSurface` @ 8% | `--glass: rgba(255,255,255,.075)` |
-| `glassBackground` (light) | white @ 65% | `--glass: rgba(255,255,255,.65)` |
-| `glassBorder` | `primary` @ 10–14% | `--glass-border: color-mix(accent 12%)` |
-| `cardBackgroundOpaque` | `#1C1C1E` | `--card-opaque: #1c1c1e` |
-| `PressScale` | 0.96 | `--press: 0.96` |
-| `pressSpring` (damping 0.6) | spring | `--spring: cubic-bezier(.34,1.4,.64,1)` |
-| Stack easing | `CubicBezierEasing(.2,0,0,1)` | `--ease-stack` @ 350ms |
-| `BackdropRecessionScale` | 0.92 | `.nav-layer.receded { scale(.92) }` |
-| `BackdropMaxCornerRadius` | 28dp | `.nav-layer.receded { radius: var(--r-sheet) }` |
-| `ScrimMaxAlpha` | 0.5 | `.sheet-scrim { rgba(0,0,0,.5) }` |
-| `NavigationBarCornerRadius` | 28dp | floating capsule `--r-pill` |
-| `BlurRadiusDefault` | 24 | `--blur-overlay: 24px` |
+| **Solid** | Opaque tonal container (`--card-opaque`) | Modals, context menus |
+| **Glass** | Layered translucent gradient over a tonal tint, hairline border, specular top edge, two-layer shadow | Tiles, rails, segmented rows, hero |
+| **Haze** | Glass + backdrop blur (30px, saturate 1.6) | Player bar, nav capsule, queue, toasts, scrims |
 
-## Surface hierarchy (strict)
+Glass is a *material*, not just an alpha value:
 
-YDS separates three surface classes, and Vinyl follows the same rule:
+```css
+background: var(--glass-fill), var(--glass-tint);   /* gradient over tonal tint */
+border: 1px solid var(--glass-hairline);
+box-shadow: var(--glass-specular), var(--glass-shadow);
+/* specular = inset 0 1px 0 rgba(255,255,255,.18), inset 0 -1px 0 rgba(0,0,0,.22) */
+```
 
-1. **Solid surfaces** — opaque tonal containers for main content (`--card-opaque` on modals).
-2. **Static translucent glass** — `--glass` fill + hairline outline, **no backdrop blur**.
-   Used for tiles, segmented settings rows, and cards.
-3. **Backdrop-blur glass** — blur + tonal overlay, **reserved for floating overlays only**:
-   the bottom player bar, the floating navigation capsule, context menus, the queue panel and toasts.
+The tint sits at 58% alpha in dark mode (70% white in light, 66% near-black in
+pure black) so panels read as substantial objects rather than a wash. Hover
+raises the gradient, lights the border with the dynamic accent, and lifts the
+tile 6px with a deeper shadow.
 
-## Segmented settings rows
+**Deviation from YDS:** YDS forbids backdrop blur outside floating overlays.
+On the web the ambient canvas gives content something to refract, so tiles get
+a light 10px blur on desktop. It is dropped on phones (≤900px) to hold 60fps.
 
-Each preference row is an **independent glass card**, not a row inside one shared container.
-Dividers are eliminated entirely; separation comes from `--seg-gap` and geometry.
-Corner radii are position-aware:
+## Geometry
 
-- first row after the group header → `22px 22px 5px 5px`
-- middle rows → `5px`
-- last row → `5px 5px 22px 22px`
-- a lone row → `22px` all round
+| Token | Value | Use |
+| --- | --- | --- |
+| `--r-inner` | 6px | joints between segmented rows |
+| `--r-small` | 12px | inputs, thumbnails, small buttons |
+| `--r-medium` | 16px | buttons, artwork, track rows |
+| `--r-outer` | 22px | tiles, group edges, floating player card |
+| `--r-sheet-list` | 24px | player tab panel |
+| `--r-sheet` | 30px | sheets, modals, hero |
+| `--r-pill` | 999px | chips, badges, FABs, nav capsule |
+| `--seg-gap` | 2px | gap between segmented rows |
 
-Group headers carry a **42px matte squircle icon badge** tinted with the dynamic accent.
+Segmented settings rows are independent glass cards with position-aware
+corners (22 outer → 6 inner joints) and **no divider lines**. Group headers
+carry a 42px matte squircle badge tinted by the accent.
 
 ## Motion
 
-- **Tactile press:** every interactive surface scales to `0.96` on `:active` with a spring curve.
-- **Stacked navigation:** detail routes slide/scale in over 350ms with `--ease-stack`; root tabs crossfade in 250ms.
-- **Sheet backdrop recession:** opening the player sheet scales the whole navigation layer to `0.92`,
-  rounds it to 28px, dims it, and drops a 50% scrim — the sheet is inset from the top so the recessed
-  app stays visible behind it, exactly like Yuma's player sheet depth.
-- **Fluid tabs:** the active tab in the floating capsule grows an accent pill behind its icon.
-- **Ambient canvas:** three slow-drifting accent-tinted blooms sit behind the whole app, driven by the
-  artwork-derived dynamic accent.
-- Everything honours the **Animations** toggle and `prefers-reduced-motion` (all motion resolves instantly).
+- **Press:** every interactive surface scales to `0.96` on `:active` with
+  `cubic-bezier(.34,1.46,.64,1)` — a spring with a little overshoot on release.
+- **Entrance:** tiles stagger in (`tile-in`, 45ms apart) on transform/opacity only.
+- **Routes:** detail pages slide+scale over 380ms `cubic-bezier(.2,0,0,1)`;
+  root tabs crossfade in 280ms.
+- **Sheet:** one registered custom property drives everything —
 
-## Accessibility
+  ```css
+  @property --sheet-p { syntax: '<number>'; inherits: true; initial-value: 0; }
+  html { transition: --sheet-p .5s cubic-bezier(.16,.84,.24,1); }
+  ```
 
-Touch targets stay ≥44px on phones (48px for primary actions, 68–72px for preference rows),
-inputs are 16px to prevent iOS focus zoom, and the layout is verified overflow-free from 320px to ultrawide.
+  `--sheet-p` positions the sheet, scales the app behind it to `1 − .08p`,
+  rounds that app to `30px × p`, and fades the scrim to `.5p`. Because it is a
+  registered property it interpolates natively; because it is a single value a
+  drag can write it directly (with the transition disabled) and the sheet,
+  scrim and recession all track the finger together. Release past 28% — or
+  flick faster than 0.5px/ms — dismisses.
+- **Fluid tabs:** the active tab grows an accent pill behind its icon.
+- **Ambient canvas:** three accent-tinted blooms drift on transform only.
+
+Everything resolves instantly under the **Animations** toggle or
+`prefers-reduced-motion`.
+
+## Performance rules (learned the hard way)
+
+These are not optional — each one fixed a measured failure:
+
+1. **No permanent `filter` on the layer containing the app.** It forced a
+   full-app render pass every frame. Dimming is the scrim's job.
+2. **No backdrop blur inside a scaled ancestor.** Chromium re-samples the
+   backdrop through the transform for every glass layer at once; with the
+   sheet open this crashed the renderer. Blur is disabled inside
+   `.nav-layer.sheet-open` — invisible anyway behind a dimmed, scaled app.
+3. **No full-screen `mix-blend-mode` grain.** Grain is limited to the hero.
+4. **Never read `getComputedStyle` inside a rAF loop.** The visualizer resolves
+   the accent once per run; reading it per frame forced 60 style recalcs a
+   second and crashed the renderer during capture.
+5. **No idle animation loops.** The visualizer draws one static frame when
+   paused or when the engine has no analyser.
+6. `will-change` is applied only while the sheet is open.
+
+## Artwork
+
+YouTube's `hqdefault.jpg` is a 4:3 frame with black letterbox bars, which looks
+broken in a square tile. `Artwork.tsx` prefers `mqdefault` (tiles) or
+`maxresdefault` (large), falls back to `hqdefault` with a 4/3 CSS crop, then to
+the Vinyl mark. Sources are always `i.ytimg.com`, never an instance proxy, so
+artwork survives a Piped outage.

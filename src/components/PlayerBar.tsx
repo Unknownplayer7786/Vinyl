@@ -4,6 +4,7 @@ import { usePlayer, player } from '../player/controller';
 import { useLibrary, library } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
+import Artwork from './Artwork';
 
 export default function PlayerBar() {
   const snap = usePlayer();
@@ -18,7 +19,7 @@ export default function PlayerBar() {
     <div className="player-bar glass">
       <div className="pb-mobile-progress" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
       <div className="pb-left" onClick={() => t && ui.setFullPlayerOpen(true)}>
-        {t ? <img className="pb-art" src={t.thumbnail || './vinyl.svg'} alt="" /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
+        {t ? <Artwork className="pb-art" track={t} /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
         <div className="pb-meta">
           <div className="pb-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="pb-artist">{t ? t.artist : 'Pick a song to start'}</div>
@@ -37,7 +38,7 @@ export default function PlayerBar() {
         </div>
         <div className="pb-progress">
           <span className="time">{formatTime(snap.time)}</span>
-          <input className="progress-range" type="range" min={0} max={snap.duration || t?.duration || 0} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} />
+          <input className="progress-range" style={{ ['--pct' as any]: pct }} type="range" min={0} max={dur} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} aria-label="Seek" />
           <span className="time">{formatTime(snap.duration || t?.duration || 0)}</span>
         </div>
       </div>
@@ -47,7 +48,7 @@ export default function PlayerBar() {
         <button className={`icon-btn ${ui.queueOpen ? 'active' : ''}`} onClick={() => ui.setQueueOpen(!ui.queueOpen)} aria-label="Queue"><ListMusic size={18} /></button>
         <div className="volume-wrap desktop-only">
           <button className="icon-btn" onClick={() => player.toggleMute()} aria-label="Mute">{snap.muted || snap.volume === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
-          <input className="volume-range" type="range" min={0} max={1} step={0.01} value={snap.muted ? 0 : snap.volume} onChange={(e) => player.setVolume(Number(e.target.value))} />
+          <input className="volume-range" style={{ ['--pct' as any]: (snap.muted ? 0 : snap.volume) * 100 }} type="range" min={0} max={1} step={0.01} value={snap.muted ? 0 : snap.volume} onChange={(e) => player.setVolume(Number(e.target.value))} aria-label="Volume" />
         </div>
         <button className="icon-btn mobile-only" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'}>{snap.playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}</button>
         <button className="icon-btn mobile-only" onClick={() => player.next()} aria-label="Next"><SkipForward size={22} fill="currentColor" /></button>

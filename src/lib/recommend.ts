@@ -3,7 +3,7 @@ import type { Track } from './types';
 import { library, type LibraryState } from '../state/library';
 import { player } from '../player/controller';
 import { toast } from '../state/toast';
-import { search, trending, relatedTracks } from './api';
+import { search, trending, relatedTracks, musicCharts } from './api';
 import { loadJSON, saveJSON } from './storage';
 import { uid, clamp } from './format';
 import {
@@ -151,14 +151,13 @@ export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState):
 
   // Warm-up / fresh picks when there is little history
   if (profile.confidence < 0.25 || out.length < 3) {
-    const demo = pool.filter((t) => t.source === 'demo');
     const starter = makeSuggestion('starter', 'starter', 'Starter groove',
       'A gentle intro while Vinyl learns your taste. Play, like and skip to teach it.',
-      demo.length >= 3 ? demo : pool, profile, lib, 25);
+      pool, profile, lib, 25);
     if (starter) out.push(starter);
     const fresh = makeSuggestion('fresh', 'fresh', 'Fresh finds',
       'Trending and new releases to explore.',
-      demo.length >= 3 ? demo : pool.slice(0, 10), profile, lib, 140);
+      pool.slice(0, 12), profile, lib, 140);
     if (fresh) out.push(fresh);
   }
 
@@ -248,6 +247,15 @@ export async function ensureSuggestions(force = false): Promise<void> {
 
   ensuring = (async () => {
     set({ loading: true });
+    // Cold start: a brand-new library has too few tracks to build mixes from.
+    // Seed the pool with real regional charts (never sample audio) so For You
+    // has something meaningful on the very first visit.
+    if (Object.keys(library.getSnapshot().tracks).length < 10) {
+      try {
+        const charts = await musicCharts(library.getSnapshot().settings.country);
+        if (charts.length) library.addTracks(charts);
+      } catch { /* offline: fall through to whatever is local */ }
+    }
     const profile = buildTasteProfile(library.getSnapshot());
     const local = buildLocalSuggestions(profile, library.getSnapshot());
     set({ suggestions: local, generatedAt: Date.now(), loading: false });

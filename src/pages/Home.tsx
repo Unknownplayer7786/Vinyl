@@ -1,60 +1,109 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Play, Shuffle, Sparkles, TrendingUp, Clock } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Play, Shuffle, Sparkles, TrendingUp, Clock, RefreshCw, Cloud, CloudOff, Search as SearchIcon } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
+import { useAccount } from '../state/account';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
-import { trending } from '../lib/api';
-import type { SearchResult, Track } from '../lib/types';
-import { DEMO_TRACKS } from '../lib/demo';
+import type { Track } from '../lib/types';
 import { MOODS } from '../lib/defaults';
 import Section from '../components/Section';
 import TrackCard from '../components/TrackCard';
 import TrackRow from '../components/TrackRow';
 import { shuffleArray } from '../lib/format';
 import { useSuggestions, saveSuggestion } from '../lib/recommend';
-import SuggestionCard from '../components/SuggestionCard';
+import SuggestionCard, { SuggestionSkeleton } from '../components/SuggestionCard';
+import { useHomeFeed, refreshHomeFeed } from '../lib/feed';
+import { toast } from '../state/toast';
+
+function CardSkeletons({ n = 6 }: { n?: number }) {
+  return (
+    <div className="card-grid">
+      {Array.from({ length: n }).map((_, i) => (
+        <div className="card skeleton-card" key={i}>
+          <div className="card-art skeleton" />
+          <div className="skeleton-line skeleton" style={{ width: '78%' }} />
+          <div className="skeleton-line skeleton" style={{ width: '52%' }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Rail({ tracks, onPlay }: { tracks: Track[]; onPlay: (i: number) => void }) {
+  return (
+    <div className="rail">
+      {tracks.map((t, i) => (
+        <div className="rail-item" key={t.id} style={{ ['--i' as any]: Math.min(i, 11) }}>
+          <TrackCard track={t} onPlay={() => onPlay(i)} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function Home() {
   const lib = useLibrary();
+  const acc = useAccount();
   const sug = useSuggestions();
-  const [trend, setTrend] = useState<SearchResult[]>([]);
-  const [loadingTrend, setLoadingTrend] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    trending().then((r) => { if (!cancelled) { setTrend(r.slice(0, 12)); setLoadingTrend(false); } }).catch(() => setLoadingTrend(false));
-    return () => { cancelled = true; };
-  }, [lib.settings.country]);
+  const feed = useHomeFeed();
 
   const quickPicks = useMemo(() => {
     const ids: string[] = [];
     for (const h of lib.history) if (!ids.includes(h.trackId)) ids.push(h.trackId);
     for (const id of lib.liked) if (!ids.includes(id)) ids.push(id);
-    let tracks = library.getTracks(ids).slice(0, 8);
-    if (tracks.length < 4) tracks = [...tracks, ...DEMO_TRACKS.filter((t) => !tracks.some((x) => x.id === t.id))].slice(0, 8);
-    return shuffleArray(tracks);
+    const tracks = library.getTracks(ids).slice(0, 12);
+    return shuffleArray(tracks).slice(0, 8);
   }, [lib.history, lib.liked]);
 
   const recent = useMemo(() => {
     const seen = new Set<string>();
-    return lib.history.filter((h) => { if (seen.has(h.trackId)) return false; seen.add(h.trackId); return true; }).slice(0, 6).map((h) => lib.tracks[h.trackId]).filter(Boolean) as Track[];
-  }, [lib.history]);
+    return lib.history
+      .filter((h) => { if (seen.has(h.trackId)) return false; seen.add(h.trackId); return true; })
+      .slice(0, 6)
+      .map((h) => lib.tracks[h.trackId])
+      .filter(Boolean) as Track[];
+  }, [lib.history, lib.tracks]);
 
-  const demoTracks = library.getTracks(DEMO_TRACKS.map((t) => t.id));
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const dailyMix = feed.rows.find((r) => r.id === 'daily') || feed.rows[0];
+  const heroTracks = dailyMix?.tracks?.length ? dailyMix.tracks : feed.trending;
+  const signedIn = !!acc.token;
+  const tasteLine = feed.personalized
+    ? `Tuned to your taste${feed.topArtist ? ` · ${feed.topArtist}` : ''}${feed.topGenre ? ` · ${feed.topGenre}` : ''}`
+    : 'Live charts, real artwork, and a player that learns what you love.';
+
+  const playHero = () => {
+    if (!heroTracks.length) { toast('Charts are still loading — try again in a moment', 'info'); return; }
+    player.playTracks(heroTracks);
+  };
+  const shuffleHero = () => {
+    if (!heroTracks.length) { toast('Charts are still loading — try again in a moment', 'info'); return; }
+    player.setShuffle(true);
+    player.playTracks(shuffleArray(heroTracks));
+  };
 
   return (
-    <div>
+    <div className="home">
       <div className="hero">
         <img className="hero-art vinyl-spin" src="./vinyl.svg" alt="Vinyl" />
-        <div>
+        <div className="hero-body">
           <h1>{greeting}</h1>
-          <p>Your music, your library, your vibe. Search the YouTube catalog, play local files, and keep everything in sync — right in the browser.</p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button className="btn" onClick={() => player.playTracks(demoTracks)}><Play size={17} fill="currentColor" /> Play demo library</button>
-            <button className="btn secondary" onClick={() => player.playTracks(shuffleArray(demoTracks))}><Shuffle size={16} /> Shuffle</button>
-            <button className="btn ghost" onClick={() => navigate('/search')}>Search music</button>
+          <p>{tasteLine}</p>
+          <div className="hero-actions">
+            <button className="btn" onClick={playHero} disabled={!heroTracks.length}>
+              <Play size={17} fill="currentColor" /> {dailyMix ? 'Play your mix' : 'Play trending'}
+            </button>
+            <button className="btn secondary" onClick={shuffleHero} disabled={!heroTracks.length}><Shuffle size={16} /> Shuffle</button>
+            <button className="btn ghost" onClick={() => navigate('/search')}><SearchIcon size={16} /> Search music</button>
+          </div>
+          <div className="hero-meta">
+            {signedIn ? (
+              <span className="taste-pill synced"><Cloud size={13} /> {feed.personalized ? `Personalized from ${acc.login}’s cloud library` : `Synced as ${acc.login}`}</span>
+            ) : (
+              <button className="taste-pill" onClick={() => navigate('/account')}><CloudOff size={13} /> Connect cloud to carry your taste across devices</button>
+            )}
+            {feed.confidence > 0 && <span className="taste-pill quiet">{Math.round(feed.confidence * 100)}% taste confidence</span>}
           </div>
         </div>
       </div>
@@ -63,27 +112,55 @@ export default function Home() {
         <Section title="Made for you" action={<button className="section-link" onClick={() => navigate('/foryou')}>See all</button>}>
           <div className="suggestion-grid">
             {sug.suggestions.slice(0, 4).map((s) => (
-              <SuggestionCard key={s.id} s={s} onPlay={() => player.playTracks(library.getTracks(s.trackIds))} onSave={() => saveSuggestion(s)} onOpen={() => navigate('/foryou')} />
+              <SuggestionCard key={s.id} s={s} busy={sug.enriching && !s.remote} neutral={feed.confidence < 0.15}
+                onPlay={() => player.playTracks(library.getTracks(s.trackIds))}
+                onSave={() => saveSuggestion(s)} onOpen={() => navigate('/foryou')} />
             ))}
           </div>
         </Section>
       )}
+      {sug.loading && sug.suggestions.length === 0 && (
+        <Section title="Made for you"><div className="suggestion-grid">{[0, 1, 2, 3].map((i) => <SuggestionSkeleton key={i} />)}</div></Section>
+      )}
 
-      <Section title="Quick picks" action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> based on your listening</span>}>
-        <div className="card-grid">
-          {quickPicks.map((t) => <TrackCard key={t.id} track={t} onPlay={() => player.playTracks(quickPicks, quickPicks.indexOf(t))} />)}
-        </div>
-      </Section>
+      {feed.rows.map((row) => (
+        <Section key={row.id} title={row.title} action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> {row.tracks.length} tracks</span>}>
+          <div className="row-sub">{row.subtitle}</div>
+          <Rail tracks={row.tracks} onPlay={(i) => player.playTracks(row.tracks, i)} />
+        </Section>
+      ))}
 
-      <Section title={`Trending ${lib.settings.country ? `· ${lib.settings.country}` : ''}`} action={<button className="section-link" onClick={() => navigate('/search?type=songs')}>See all</button>}>
-        {loadingTrend ? <div className="loading-wrap"><div className="spinner" /> Loading trending…</div> : trend.length ? (
+      <Section
+        title={`Trending now${lib.settings.country ? ` · ${lib.settings.country}` : ''}`}
+        action={
+          <div className="section-actions">
+            <button className="icon-btn" onClick={() => { refreshHomeFeed(true); toast('Refreshing charts and your mixes', 'info'); }} aria-label="Refresh charts" title="Refresh charts">
+              <RefreshCw size={16} className={feed.trendingLoading ? 'spin' : ''} />
+            </button>
+            <button className="section-link" onClick={() => navigate('/search?type=songs')}>See all</button>
+          </div>
+        }
+      >
+        {feed.trendingLoading && !feed.trending.length ? <CardSkeletons n={8} /> : feed.trending.length ? (
           <div className="card-grid">
-            {trend.map((r) => r.track && <TrackCard key={r.id} track={r.track} onPlay={() => player.playTracks(trend.map((x) => x.track!).filter(Boolean), trend.indexOf(r))} />)}
+            {feed.trending.slice(0, 12).map((t, i) => (
+              <TrackCard key={t.id} track={t} onPlay={() => player.playTracks(feed.trending, i)} />
+            ))}
           </div>
         ) : (
-          <div className="empty"><TrendingUp size={34} /><div>Trending is unavailable right now. Try the demo library or search.</div></div>
+          <div className="empty">
+            <TrendingUp size={34} />
+            <div>{feed.trendingError || 'Charts are unavailable right now.'}</div>
+            <button className="btn secondary small" onClick={() => refreshHomeFeed(true)}><RefreshCw size={15} /> Try again</button>
+          </div>
         )}
       </Section>
+
+      {quickPicks.length > 0 && (
+        <Section title="Quick picks" action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> from your listening</span>}>
+          <Rail tracks={quickPicks} onPlay={(i) => player.playTracks(quickPicks, i)} />
+        </Section>
+      )}
 
       {recent.length > 0 && (
         <Section title="Recently played" action={<button className="section-link" onClick={() => navigate('/history')}>History</button>}>
@@ -91,6 +168,16 @@ export default function Home() {
             {recent.map((t, i) => <TrackRow key={t.id} track={t} index={i} onPlay={() => player.playTracks(recent, i)} />)}
           </div>
         </Section>
+      )}
+
+      {!quickPicks.length && !recent.length && !feed.rowsLoading && (
+        <div className="hint-card">
+          <Clock size={18} />
+          <div>
+            <strong>Your home screen learns as you listen.</strong>
+            <span>Play, like or skip a few tracks and this page rebuilds itself around your taste{signedIn ? ' — on every device you sync.' : '.'}</span>
+          </div>
+        </div>
       )}
 
       <Section title="Moods & genres">

@@ -3,6 +3,7 @@ import { Play, BellRing, CheckCheck, Trash2, Radio } from 'lucide-react';
 import type { Drop, Track } from '../lib/types';
 import { player } from '../player/controller';
 import { formatRelative, plural } from '../lib/format';
+import Artwork from './Artwork';
 
 export default function DropsFeed({ drops, tracks, onMarkSeen, onClear }: { drops: Drop[]; tracks: Record<string, Track>; onMarkSeen: () => void; onClear: () => void }) {
   const items = drops.map((d) => ({ d, t: tracks[d.trackId] })).filter((x) => x.t).slice(0, 40);
@@ -19,7 +20,7 @@ export default function DropsFeed({ drops, tracks, onMarkSeen, onClear }: { drop
       </div>
       {items.length ? items.map(({ d, t }) => (
         <div key={d.id} className={`drop-row ${d.seen ? '' : 'unseen'}`} onClick={() => player.playTrack(t!)}>
-          <img src={t!.thumbnail || './vinyl.svg'} alt="" />
+          <Artwork track={t} />
           <div className="drop-meta">
             <div className="drop-track">{t!.title}</div>
             <div className="drop-sub">{t!.artist} · <Radio size={11} style={{ verticalAlign: -1 }} /> {d.sourceName} · {formatRelative(d.at)}</div>

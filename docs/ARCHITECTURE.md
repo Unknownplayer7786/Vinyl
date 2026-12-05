@@ -59,3 +59,44 @@ public/         manifest, service worker, icons
 ## Routing
 
 Hash-based (`#/search?q=…`) so GitHub Pages project sites work without server rewrites. Assets use relative paths (`base: './'`).
+
+## Home feed (`src/lib/feed.ts`)
+
+The home screen has two live sources and no placeholders:
+
+- **Trending** — `musicCharts(country)` merges region-aware YouTube Music
+  `music_songs` searches (a real popularity chart), filters out non-songs
+  (shorts, reactions, tutorials, hour-long loops), and dedupes by *song* rather
+  than by upload, so a label copy and a topic-channel copy share one slot.
+  Piped's `/trending` is only a last resort because it returns general videos.
+- **For-you rows** — built from the taste profile: "Because you play ‹artist›",
+  "‹genre› for you", "Your daily mix", each ranked by the taste engine.
+
+The store subscribes to both the library and the account. A cheap signature
+(region, personalization flags, login, `lastPullAt`, like/history counts, top
+play stats) is recomputed 700ms after any change; when it differs the feed
+rebuilds. That is what makes the home screen re-personalize the moment a cloud
+pull lands from another device.
+
+## Demo removal (`src/lib/purge.ts`)
+
+Older builds shipped eight MDN sample clips and a "Vinyl Demo Library"
+playlist. `purgeDemo` strips them from tracks, playlists, likes, history and
+stats on load, on backup import and on every cloud apply — and tombstones each
+removal so the deletion propagates to other devices instead of returning on
+the next pull. It is idempotent and a no-op on a clean library.
+
+## API resilience (`src/lib/api.ts`)
+
+- **Instance health:** two consecutive failures park a host for ten minutes; a
+  success clears it. If every host is parked the list is still tried, so a
+  recovering network is never locked out.
+- **Collection fallbacks:** YouTube Music album ids resolve to a name with an
+  empty track list on Piped, and channel endpoints are the flakiest part of the
+  API. Both fall back to a songs search on the *title/artist name* — never on
+  an opaque id, which would return unrelated tracks under a wrong name.
+- **Direct stream extraction is opt-in.** Public instances no longer expose
+  usable audio URLs and the Invidious ones are not CORS-enabled, so probing them
+  on every play added latency and console errors before falling back to the
+  YouTube player anyway. Extraction runs only when a custom proxy or custom
+  instances are configured; otherwise the YouTube engine starts immediately.

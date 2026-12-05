@@ -44,7 +44,7 @@ export default function PlaylistEditor() {
         <div className="form-field"><label>Name</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
         <div className="form-field"><label>Description</label><textarea className="textarea" value={desc} onChange={(e) => setDesc(e.target.value)} /></div>
         <div className="modal-actions">
-          {existing && existing.id !== 'playlist:demo' && <button className="btn danger" onClick={del}><Trash2 size={15} /> Delete</button>}
+          {existing && <button className="btn danger" onClick={del}><Trash2 size={15} /> Delete</button>}
           <button className="btn secondary" onClick={close}>Cancel</button>
           <button className="btn" onClick={save}>Save</button>
         </div>

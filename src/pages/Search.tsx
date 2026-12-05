@@ -10,6 +10,7 @@ import TrackCard from '../components/TrackCard';
 import Section from '../components/Section';
 import { MOODS } from '../lib/defaults';
 import { formatTime } from '../lib/format';
+import Artwork from '../components/Artwork';
 
 const FILTERS: { id: SearchFilter; label: string; icon: any }[] = [
   { id: 'songs', label: 'Songs', icon: Music2 },
@@ -86,8 +87,14 @@ export default function Search() {
         ) : (
           <div className="card-grid">
             {results.map((r) => (
-              <div key={r.id} className="card" onClick={() => navigate(`/${r.kind}/${encodeURIComponent(r.id)}`)}>
-                <img className="card-art" src={r.thumbnail || './vinyl.svg'} alt="" loading="lazy" style={r.kind === 'artist' ? { borderRadius: '50%' } : undefined} />
+              <div key={r.id} className="card" role="button" tabIndex={0}
+                onClick={() => navigate(`/${r.kind}/${encodeURIComponent(r.id)}${r.kind === 'artist' ? `?name=${encodeURIComponent(r.title)}` : ''}`)}
+                onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/${r.kind}/${encodeURIComponent(r.id)}${r.kind === 'artist' ? `?name=${encodeURIComponent(r.title)}` : ''}`); }}>
+                <div className="card-art-wrap" style={r.kind === 'artist' ? { borderRadius: '50%' } : undefined}>
+                  {r.track ? <Artwork className="card-art" track={r.track} />
+                    : <img className="card-art" src={r.thumbnail || './vinyl.svg'} alt="" loading="lazy"
+                        onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />}
+                </div>
                 <div className="card-title">{r.title}</div>
                 <div className="card-sub">{r.subtitle}</div>
               </div>

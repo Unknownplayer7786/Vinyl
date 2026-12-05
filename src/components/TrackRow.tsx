@@ -5,6 +5,7 @@ import { player, usePlayer } from '../player/controller';
 import { library, useLibrary } from '../state/library';
 import { formatTime } from '../lib/format';
 import TrackMenu from './TrackMenu';
+import Artwork from './Artwork';
 
 export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: { track: Track; index: number; onPlay?: () => void; onRemove?: () => void; showAlbum?: boolean }) {
   const snap = usePlayer();
@@ -17,7 +18,7 @@ export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: 
     <>
       <div className={`track-row ${isCurrent ? 'playing' : ''}`} onClick={play} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
         <div className="num">{isCurrent && snap.playing ? <Volume2 size={15} /> : index + 1}</div>
-        <img className="track-thumb" src={track.thumbnail || './vinyl.svg'} alt="" loading="lazy" />
+        <Artwork className="track-thumb" track={track} />
         <div className="track-meta">
           <div className="track-title">{track.title} {track.explicit && <span className="badge" style={{ marginLeft: 6 }}>E</span>}</div>
           <div className="track-artist">{track.artist}{showAlbum && track.album ? ` · ${track.album}` : ''}{track.offline ? ' · offline' : ''}</div>

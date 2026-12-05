@@ -30,7 +30,8 @@ Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlay
 - **Personalization** — dark / light / system theme, pure-black AMOLED mode, dynamic accent from artwork, blur / glass, compact mode, reduced-motion support.
 - **Cloud account (free forever)** — optionally connect your GitHub account and your taste profile, playlists, likes, follows and history sync to a **private repo you own** (`vinyl-cloud`). Works on any device, merges changes automatically, propagates deletions. **No third-party cloud, no servers to host, no trials or free-tier limits** — just GitHub's free API.
 - **Privacy** — local-first (localStorage + IndexedDB), no telemetry. Cloud sync is opt-in and uses only your own private GitHub repo. Export / import JSON backups anytime.
-- **Yuma Design System UI** — segmented glass geometry, round premium tiles, matte accent icon badges, spring-press tactility, a floating glass navigation capsule, an artwork-driven ambient canvas, and Yuma's signature player-sheet depth (the app scales back and rounds behind the sheet). See [`docs/DESIGN.md`](docs/DESIGN.md).
+- **Real music, no samples** — the home screen is a live regional chart feed (37 markets) plus mixes built from your own listening. Nothing is pre-seeded: no demo tracks, no demo playlist.
+- **Glass UI with depth** — layered glass material with specular edges, round premium tiles, spring-press tactility, a floating glass nav capsule, and a player sheet you can drag away while the app scales back and rounds behind it. See [`docs/DESIGN.md`](docs/DESIGN.md).
 - **Fully responsive** — tuned for phones, tablets and desktops: large touch targets, bottom-sheet modals, a slim mini-player progress bar, no horizontal overflow from 320px to ultrawide, and 16px inputs to prevent iOS zoom.
 - **PWA** — installable, offline app shell, responsive from 320px phones to ultrawide desktops.
 

@@ -1,8 +1,12 @@
+// Functional end-to-end test. Visual capture lives in tests/design_shots.mjs
+// and tests/responsive_audit.mjs; this container's headless GPU stack reports
+// command-buffer failures, so raster-heavy captures are kept out of the
+// functional path.
 import { chromium } from 'playwright';
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const errors = [];
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream'] });
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream'] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
@@ -11,9 +15,10 @@ await page.goto(BASE, { waitUntil: 'networkidle' });
 await page.waitForSelector('.hero', { timeout: 15000 });
 console.log('TITLE', await page.title());
 
-// Play demo library
-await page.getByRole('button', { name: /Play demo library/i }).click();
-await page.waitForTimeout(3500);
+// Play a real trending track
+await page.waitForSelector('.card', { timeout: 25000 });
+await page.locator('.card').first().click();
+await page.waitForTimeout(9000);
 const pbTitle = await page.locator('.pb-title').first().textContent();
 console.log('NOW_PLAYING', pbTitle);
 const playing = await page.evaluate(() => {
@@ -24,9 +29,9 @@ console.log('AUDIO', JSON.stringify(playing));
 
 // Open full player
 await page.locator('.pb-left').first().click();
-await page.waitForTimeout(800);
+await page.waitForSelector('.full-player.open', { timeout: 10000 });
+await page.waitForTimeout(700);
 console.log('FULL_PLAYER_OPEN', await page.locator('.full-player.open').count());
-await page.screenshot({ path: 'docs/screenshot-desktop.png', fullPage: false });
 
 // Lyrics tab
 await page.locator('.fp-tab', { hasText: 'Lyrics' }).click();
@@ -35,14 +40,17 @@ console.log('LYRICS_PANEL', (await page.locator('.fp-tab-body').textContent() ||
 
 // Queue tab
 await page.locator('.fp-tab', { hasText: 'Queue' }).click();
-await page.waitForTimeout(400);
+await page.waitForTimeout(1400);
 console.log('QUEUE_ITEMS', await page.locator('.queue-item').count());
 
 // Close full player, mobile viewport
 await page.keyboard.press('Escape');
+// Let the sheet's close transition finish before re-laying out at a new size;
+// resizing mid-transition stresses this container's software rasteriser.
+await page.waitForSelector('.full-player:not(.open)', { timeout: 10000 });
+await page.waitForTimeout(1000);
 await page.setViewportSize({ width: 390, height: 844 });
-await page.waitForTimeout(600);
-await page.screenshot({ path: 'docs/screenshot-mobile.png', fullPage: false });
+await page.waitForTimeout(900);
 console.log('MOBILE_NAV_VISIBLE', await page.locator('.mobile-nav').isVisible());
 
 // Search page (network may fail; just ensure it renders)
@@ -57,5 +65,5 @@ console.log('SETTINGS_SECTIONS', await page.locator('.settings-section').count()
 
 console.log('CONSOLE_ERRORS', JSON.stringify(errors.slice(0, 12)));
 await browser.close();
-if (!pbTitle || pbTitle === 'Nothing playing') { console.error('FAIL: demo playback did not start'); process.exit(1); }
+if (!pbTitle || pbTitle === 'Nothing playing') { console.error('FAIL: chart playback did not start'); process.exit(1); }
 console.log('E2E_OK');

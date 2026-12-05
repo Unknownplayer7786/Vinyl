@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const errors = [];
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
@@ -11,7 +11,6 @@ page.on('pageerror', (e) => errors.push(String(e)));
 const NOW = Date.now();
 const DAY = 86400000;
 const seedTracks = {
-  'demo:outfoxing': { id: 'demo:outfoxing', title: 'Outfoxing', artist: 'MDN Demo', duration: 156, source: 'demo', url: 'https://mdn.github.io/webaudio-examples/audio-basics/outfoxing.mp3' },
   'yt1': { id: 'yt1', title: 'Blinding Lights', artist: 'The Weeknd', duration: 202, source: 'youtube', videoId: 'J7p4bzqLvCw', channelId: 'UCF_fIMm2V1s7yXrZ7lWvI8g', addedAt: NOW - DAY },
   'yt2': { id: 'yt2', title: 'Instant Crush', artist: 'Daft Punk', duration: 337, source: 'youtube', videoId: 'khnokW3Mw24', channelId: 'UC_kRDKYrUlrbtrSiyu5Tflg', addedAt: NOW - DAY },
 };

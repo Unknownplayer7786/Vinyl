@@ -3,6 +3,7 @@ import { X, Trash2, GripVertical, Play } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
+import Artwork from './Artwork';
 
 export default function QueuePanel({ embedded }: { embedded?: boolean }) {
   const snap = usePlayer();
@@ -26,7 +27,7 @@ export default function QueuePanel({ embedded }: { embedded?: boolean }) {
           style={overIdx === i && dragIdx !== i ? { boxShadow: 'inset 0 2px 0 var(--accent)' } : undefined}
         >
           <GripVertical size={15} style={{ color: 'var(--faint)' }} />
-          <img src={t.thumbnail || './vinyl.svg'} alt="" />
+          <Artwork track={t} />
           <div style={{ minWidth: 0 }}>
             <div className="track-title">{t.title}</div>
             <div className="track-artist">{t.artist}</div>

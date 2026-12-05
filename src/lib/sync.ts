@@ -31,7 +31,7 @@ export function ensureAutoFollows(profile: TasteProfile, max = 8): number {
 }
 
 async function syncArtist(f: FollowedArtist, hideExplicit: boolean): Promise<number> {
-  const data = await channelTracks(f.id, true);
+  const data = await channelTracks(f.id, true, f.name);
   const lib = library.getSnapshot();
   const key = sourceKey('artist', f.id);
   const seen = lib.sync.seen[key] || [];

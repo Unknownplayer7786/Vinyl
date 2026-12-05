@@ -1,4 +1,4 @@
-export type SourceKind = 'youtube' | 'local' | 'demo';
+export type SourceKind = 'youtube' | 'local';
 export type EngineKind = 'audio' | 'youtube' | 'none';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type ThemeMode = 'dark' | 'light' | 'system';
