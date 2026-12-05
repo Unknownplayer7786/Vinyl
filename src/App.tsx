@@ -139,8 +139,13 @@ export default function App() {
   else if (seg[0] === 'account') page = <Account />;
   else page = <Home />;
 
+  const rootTabs = ['/', '/home', '/search', '/foryou', '/library', '/settings', '/account', '/stats'];
+  const pageMotion = rootTabs.includes(route.path) ? 'page-fade' : 'page-slide';
+
   return (
     <div className="app-shell">
+      <div className="ambient-bg" aria-hidden="true"><span /><span /><span /></div>
+      <div className={`nav-layer ${ui.fullPlayerOpen ? 'receded' : ''}`}>
       <Sidebar />
       <div className="main-col">
         <header className="topbar">
@@ -159,17 +164,21 @@ export default function App() {
             </button>
           </div>
         </header>
-        <main className="content" id="main-content">{page}</main>
+        <main className="content" id="main-content">
+          <div key={route.path} className={pageMotion}>{page}</div>
+        </main>
       </div>
       <PlayerBar />
       <MobileNav />
+      {ui.sidebarOpen && <div className="sidebar-scrim mobile-only" onClick={() => ui.setSidebarOpen(false)} />}
+      </div>
+      {ui.fullPlayerOpen && <div className="sheet-scrim" onClick={() => ui.setFullPlayerOpen(false)} aria-hidden="true" />}
       <FullPlayer />
       <QueuePanel />
       <Toasts />
       <AddToPlaylistModal />
       <PlaylistEditor />
       {dragOver && <div className="drop-overlay"><div>Drop audio files to import</div></div>}
-      {ui.sidebarOpen && <div className="sidebar-scrim mobile-only" onClick={() => ui.setSidebarOpen(false)} />}
     </div>
   );
 }

@@ -27,8 +27,9 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Downloads / offline | ✅ IndexedDB audio cache | When direct stream available |
 | Playlists / likes / albums / artists | ✅ Local library | |
 | History / stats / year in music | ✅ Listening stats + period filters | |
-| Dynamic Monet theming | ✅ Artwork accent extraction | |
-| YDS design / fluid motion | ✅ Responsive CSS, glass, animations, reduced-motion | |
+| YDS design / fluid motion | ✅ Full YDS 2.2 port: segmented glass, 22/5dp radii, 0.96 spring press, floating nav capsule, sheet backdrop recession | See `docs/DESIGN.md` for the token mapping |
+| Dynamic Monet theming | ✅ Artwork accent extraction + ambient canvas | |
+
 | Draggable navigation island | ✅ Sidebar + mobile bottom nav | |
 | Unified player sheet | ✅ Full-screen player with swipe-down | |
 | Canvas video backdrops | ⚠️ Artwork gradient / blur backdrop | Video loops not bundled |

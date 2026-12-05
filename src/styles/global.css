@@ -549,3 +549,197 @@ html, body { overflow-x: hidden; }
   .fp-controls { gap: 6px; }
   .fp-controls .icon-btn { width: 40px; height: 40px; }
 }
+
+/* =====================================================================
+   YUMA DESIGN SYSTEM (YDS 2.2) — ported to the web
+   Segmented glass geometry · matte accent badges · spring tactility
+   Radii: 5 inner / 12 small / 16 medium / 22 outer / 24 sheet-list / 28 sheet / 32 pill
+   ===================================================================== */
+:root {
+  --r-inner: 5px;
+  --r-small: 12px;
+  --r-medium: 16px;
+  --r-outer: 22px;
+  --r-sheet-list: 24px;
+  --r-sheet: 28px;
+  --r-pill: 32px;
+  --seg-gap: 1.5px;
+  --glass: rgba(255, 255, 255, 0.075);
+  --glass-strong: rgba(255, 255, 255, 0.11);
+  --glass-border: color-mix(in srgb, var(--accent) 12%, transparent);
+  --hairline: rgba(255, 255, 255, 0.07);
+  --card-opaque: #1c1c1e;
+  --ease-stack: cubic-bezier(0.2, 0, 0, 1);
+  --ease-sheet: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --press: 0.96;
+  --blur-overlay: 24px;
+}
+[data-theme="light"] {
+  --glass: rgba(255, 255, 255, 0.65);
+  --glass-strong: rgba(255, 255, 255, 0.78);
+  --hairline: rgba(30, 20, 50, 0.07);
+  --card-opaque: #ffffff;
+}
+[data-pure-black="true"] { --glass: rgba(255, 255, 255, 0.06); --glass-strong: rgba(255, 255, 255, 0.1); --card-opaque: #0d0d11; }
+
+/* ---------- Ambient canvas (artwork-driven, behind everything) ---------- */
+.ambient-bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.ambient-bg span { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .32; }
+.ambient-bg span:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -14vw; background: var(--accent); animation: drift1 26s ease-in-out infinite; }
+.ambient-bg span:nth-child(2) { width: 38vw; height: 38vw; right: -8vw; top: 24vh; background: color-mix(in srgb, var(--accent) 60%, #7c5cff); opacity: .22; animation: drift2 32s ease-in-out infinite; }
+.ambient-bg span:nth-child(3) { width: 34vw; height: 34vw; left: 26vw; bottom: -16vw; background: color-mix(in srgb, var(--accent) 70%, #ff9d5c); opacity: .18; animation: drift1 38s ease-in-out infinite reverse; }
+@keyframes drift1 { 0%,100% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(4vw,3vh,0) scale(1.12); } }
+@keyframes drift2 { 0%,100% { transform: translate3d(0,0,0) scale(1.05); } 50% { transform: translate3d(-5vw,-4vh,0) scale(.92); } }
+[data-theme="light"] .ambient-bg span { opacity: .18; }
+
+/* ---------- Navigation layer + modal sheet backdrop recession ---------- */
+.nav-layer { position: relative; z-index: 1; display: flex; width: 100%; height: 100%; transform-origin: 50% 42%; transition: transform .46s var(--ease-sheet), border-radius .46s var(--ease-sheet), filter .46s var(--ease-sheet); }
+.nav-layer.receded { transform: scale(0.92); border-radius: var(--r-sheet); overflow: hidden; filter: saturate(.9) brightness(.82); }
+.sheet-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 99; animation: fade-in .3s var(--ease-stack); }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* ---------- Page transitions (stacked slide+scale / root crossfade) ---------- */
+.page-slide { animation: page-slide .35s var(--ease-stack); }
+.page-fade { animation: page-fade .25s var(--ease-stack); }
+@keyframes page-slide { from { transform: translateX(28px) scale(.985); opacity: .35; } to { transform: none; opacity: 1; } }
+@keyframes page-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- Tactile spring press on every interactive surface ---------- */
+.btn, .chip, .icon-btn, .card, .suggestion-card, .nav-item, .sidebar-pl, .track-row,
+.setting-row, .mood-card, .drop-row, .mobile-nav button, .fp-tab, .tab, .ctx-item, .cloud-actions .btn {
+  transition: transform .24s var(--spring), background .18s var(--ease-stack), color .18s var(--ease-stack), border-color .18s var(--ease-stack), box-shadow .2s var(--ease-stack), opacity .18s;
+}
+.btn:active, .chip:active, .icon-btn:active, .card:active, .suggestion-card:active,
+.nav-item:active, .sidebar-pl:active, .track-row:active, .setting-row:active,
+.mood-card:active, .drop-row:active, .mobile-nav button:active, .fp-tab:active, .tab:active, .ctx-item:active {
+  transform: scale(var(--press));
+}
+[data-animations="false"] .nav-layer, [data-animations="false"] .page-slide, [data-animations="false"] .page-fade { transition: none; animation: none; }
+
+/* ---------- Premium round tiles ---------- */
+.card, .suggestion-card {
+  background: var(--glass); border: 1px solid var(--hairline); border-radius: var(--r-outer);
+  padding: 12px; box-shadow: 0 1px 0 rgba(255,255,255,.04) inset;
+}
+.card:hover, .suggestion-card:hover { background: var(--glass-strong); border-color: var(--glass-border); transform: translateY(-4px); box-shadow: 0 14px 34px rgba(0,0,0,.28); }
+.card-art, .suggestion-art { border-radius: var(--r-medium); }
+.card-play { top: calc(100% - 118px); right: 20px; width: 46px; height: 46px; border-radius: var(--r-pill); box-shadow: 0 8px 22px rgba(0,0,0,.35); }
+.suggestion-art-wrap .card-play { border-radius: var(--r-pill); bottom: 10px; right: 10px; }
+.match-badge { border-radius: var(--r-pill); background: rgba(12,10,16,.6); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.12); }
+.hero { border-radius: var(--r-sheet); border: 1px solid var(--hairline); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, transparent), var(--glass)); }
+.hero-art { border-radius: var(--r-outer); }
+.detail-art { border-radius: var(--r-outer); }
+.stat-card, .taste-card, .drops-feed, .cloud-hero, .warmup, .radio-hint { border-radius: var(--r-outer); }
+.taste-card, .drops-feed, .stat-card { background: var(--glass); border: 1px solid var(--hairline); }
+.dna-chip, .badge { border-radius: var(--r-pill); }
+.track-thumb, .queue-item img, .drop-row img, .pb-art { border-radius: var(--r-small); }
+.mood-card { border-radius: var(--r-medium); background: var(--glass); border: 1px solid var(--hairline); }
+
+/* ---------- Buttons / chips / inputs ---------- */
+.btn { border-radius: var(--r-medium); min-height: 48px; }
+.btn.small { min-height: 38px; border-radius: var(--r-small); }
+.btn.secondary, .btn.ghost { background: var(--glass); border: 1px solid var(--hairline); }
+.btn.secondary:hover, .btn.ghost:hover { background: var(--glass-strong); border-color: var(--glass-border); }
+.chip { border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--hairline); min-height: 38px; }
+.chip:hover, .chip.active { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--glass-border); color: var(--accent); }
+.icon-btn { border-radius: var(--r-small); }
+.input, .select, .textarea { border-radius: var(--r-small); background: var(--glass); border: 1px solid var(--hairline); }
+.search-input { height: 48px; border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--hairline); }
+.search-input:focus { border-color: var(--glass-border); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.suggestions { border-radius: var(--r-outer); background: var(--card-opaque); border: 1px solid var(--hairline); }
+.suggestion { border-radius: var(--r-small); }
+
+/* ---------- Segmented glass settings (no dividers, position-aware corners) ---------- */
+.settings-section { background: transparent; border: none; padding: 0; margin-bottom: 12px; }
+.settings-section h3 { padding: 18px 4px 10px; margin: 0; font-size: 16px; gap: 12px; }
+.settings-section h3 svg { width: 42px; height: 42px; padding: 11px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); border-radius: 14px; flex-shrink: 0; }
+.setting-row {
+  background: var(--glass); border: 1px solid var(--hairline); border-radius: var(--r-inner);
+  padding: 14px 18px; margin-bottom: var(--seg-gap); min-height: 72px;
+}
+.setting-row:last-child { border-bottom: 1px solid var(--hairline); }
+.settings-section h3 + .setting-row { border-radius: var(--r-outer) var(--r-outer) var(--r-inner) var(--r-inner); }
+.settings-section > .setting-row:last-child { border-radius: var(--r-inner) var(--r-inner) var(--r-outer) var(--r-outer); }
+.settings-section h3 + .setting-row:last-child { border-radius: var(--r-outer); }
+.setting-row:hover { background: var(--glass-strong); border-color: var(--glass-border); }
+.settings-section > .setting-desc, .settings-section > .form-field { padding: 8px 6px; }
+.settings-section > div[style*="display: flex"] { padding: 10px 2px 4px; }
+.switch .slider { background: var(--glass-strong); }
+.switch input:checked + .slider { background: var(--accent); }
+
+/* ---------- Floating navigation capsule (FluidTabs) ---------- */
+.nav-ico { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 30px; }
+.nav-pill { position: absolute; inset: 0; border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 18%, transparent); opacity: 0; transform: scale(.6); transition: opacity .26s var(--ease-stack), transform .3s var(--spring); }
+.mobile-nav button.active .nav-pill { opacity: 1; transform: scale(1); }
+.mobile-nav button svg { position: relative; z-index: 1; transition: transform .3s var(--spring); }
+.mobile-nav button.active svg { transform: scale(1.06); }
+.nav-label { font-size: 10px; letter-spacing: .2px; }
+
+/* ---------- Floating overlays: blur is reserved for these ---------- */
+[data-blur="true"] .player-bar { backdrop-filter: blur(var(--blur-overlay)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur-overlay)) saturate(1.4); }
+[data-blur="true"] .ctx-menu, [data-blur="true"] .queue-panel, [data-blur="true"] .toast { backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3); }
+.ctx-menu { border-radius: var(--r-outer); background: color-mix(in srgb, var(--card-opaque) 88%, transparent); border: 1px solid var(--hairline); padding: 6px; }
+.ctx-item { border-radius: var(--r-small); min-height: 44px; }
+.queue-panel { border-radius: var(--r-sheet) 0 0 var(--r-sheet); background: color-mix(in srgb, var(--bg2) 92%, transparent); }
+.queue-item { border-radius: var(--r-small); }
+.toast { border-radius: var(--r-medium); background: color-mix(in srgb, var(--card-opaque) 90%, transparent); }
+.modal-scrim { background: rgba(0,0,0,.5); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.modal { border-radius: var(--r-sheet); background: var(--card-opaque); border: 1px solid var(--hairline); animation: sheet-up .38s var(--ease-sheet); }
+@keyframes sheet-up { from { transform: translateY(26px) scale(.98); opacity: .4; } to { transform: none; opacity: 1; } }
+
+/* ---------- Full player as a rounded sheet ---------- */
+.full-player { border-radius: var(--r-sheet) var(--r-sheet) 0 0; transition: transform .46s var(--ease-sheet); }
+.fp-bg { background: radial-gradient(130% 90% at 50% 0%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 62%), var(--bg); }
+.fp-art { border-radius: var(--r-outer); }
+.fp-play { border-radius: var(--r-pill); width: 68px; height: 68px; box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 34%, transparent); }
+.fp-right { border-radius: var(--r-sheet-list); background: var(--glass); border: 1px solid var(--hairline); }
+.fp-tab { border-radius: var(--r-small) var(--r-small) 0 0; }
+.fp-progress .progress-range, .pb-progress .progress-range { height: 5px; }
+
+/* ---------- Sidebar ---------- */
+.nav-item { border-radius: var(--r-medium); min-height: 46px; }
+.nav-item.active { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.sidebar-pl { border-radius: var(--r-small); }
+.sidebar-pl img { border-radius: 10px; }
+.sidebar-logo img { border-radius: 14px; }
+
+/* ---------- Mobile: floating glass capsule nav + floating player card ---------- */
+@media (max-width: 900px) {
+  :root { --nav-h: 60px; --player-h: 62px; --island-gap: 8px; --island-inset: 10px; }
+  .mobile-nav {
+    left: var(--island-inset); right: var(--island-inset); bottom: calc(var(--island-inset) + env(safe-area-inset-bottom));
+    height: var(--nav-h); border-radius: var(--r-pill); border: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--bg2) 78%, transparent); box-shadow: 0 12px 34px rgba(0,0,0,.4);
+    padding: 0 6px; justify-content: space-between;
+  }
+  [data-blur="true"] .mobile-nav { backdrop-filter: blur(var(--blur-overlay)) saturate(1.4); -webkit-backdrop-filter: blur(var(--blur-overlay)) saturate(1.4); }
+  .mobile-nav button { flex: 1; min-height: 52px; gap: 2px; padding: 4px 2px; border-radius: var(--r-outer); }
+  .player-bar {
+    left: var(--island-inset); right: var(--island-inset);
+    bottom: calc(var(--nav-h) + var(--island-gap) + var(--island-inset) + env(safe-area-inset-bottom));
+    height: var(--player-h); border-radius: var(--r-outer); border: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--bg2) 80%, transparent); box-shadow: 0 12px 30px rgba(0,0,0,.36);
+    overflow: hidden; padding: 0 10px;
+  }
+  .pb-mobile-progress { border-radius: 0 0 var(--r-outer) var(--r-outer); }
+  .content { padding: 16px 14px calc(var(--player-h) + var(--nav-h) + var(--island-gap) + var(--island-inset) + 26px + env(safe-area-inset-bottom)); }
+  .toasts { bottom: calc(var(--player-h) + var(--nav-h) + var(--island-gap) + var(--island-inset) + 16px + env(safe-area-inset-bottom)); }
+  .queue-panel { border-radius: var(--r-sheet) 0 0 var(--r-sheet); }
+  .modal { border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+  .fp-right { border-radius: var(--r-outer); }
+  .setting-row { min-height: 68px; padding: 13px 15px; }
+}
+@media (max-width: 480px) {
+  .card, .suggestion-card { border-radius: 18px; padding: 10px; }
+  .card-art, .suggestion-art { border-radius: var(--r-small); }
+  .card-play { top: calc(100% - 104px); right: 16px; width: 40px; height: 40px; }
+  .hero { border-radius: var(--r-outer); }
+  .settings-section h3 svg { width: 38px; height: 38px; padding: 10px; }
+  .nav-ico { width: 46px; height: 28px; }
+  .fp-play { width: 62px; height: 62px; }
+}
+
+/* Sheet leaves the recessed, rounded navigation layer visible behind it (YDS depth) */
+.full-player { top: 46px; }
+@media (max-width: 900px) { .full-player { top: 38px; } }

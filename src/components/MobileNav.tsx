@@ -18,11 +18,12 @@ export default function MobileNav() {
     <nav className="mobile-nav">
       {items.map((it) => (
         <button key={it.label} className={route.path === it.path ? 'active' : ''} onClick={() => navigate(it.path)}>
-          <span style={{ position: 'relative' }}>
-            <it.icon size={21} />
+          <span className="nav-ico">
+            <span className="nav-pill" aria-hidden="true" />
+            <it.icon size={20} />
             {!!it.badge && <span className="nav-badge mobile">{it.badge}</span>}
           </span>
-          <span>{it.label}</span>
+          <span className="nav-label">{it.label}</span>
         </button>
       ))}
     </nav>
