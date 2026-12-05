@@ -50,7 +50,21 @@ async function gh(token: string, path: string, opts: { method?: string; body?: u
     throw new CloudError('Network error reaching GitHub. Check your connection.', 0);
   }
   if (res.status === 401) throw new CloudError('Invalid or expired GitHub token.', 401);
-  if (res.status === 403) throw new CloudError('Token lacks permission. It needs repository read/write access (Contents: read & write).', 403);
+  if (res.status === 403 || res.status === 429) {
+    // GitHub answers a burst of commits with a *secondary* rate limit, which is
+    // a 403 that has nothing to do with permissions. Tell the two apart so the
+    // client backs off instead of reporting a broken token forever.
+    let detail = '';
+    try { const j = await res.clone().json(); detail = String(j.message || ''); } catch { /* ignore */ }
+    const limited = /rate limit|abuse|too many requests/i.test(detail)
+      || res.headers.get('x-ratelimit-remaining') === '0'
+      || !!res.headers.get('retry-after');
+    if (limited) {
+      const retry = Number(res.headers.get('retry-after')) || 0;
+      throw new CloudError(retry ? `GitHub is rate-limiting sync. Retrying in ${retry}s.` : 'GitHub is rate-limiting sync. It will resume automatically in a few minutes.', 429);
+    }
+    throw new CloudError('Token lacks permission. It needs repository read/write access (Contents: read & write).', 403);
+  }
   if (res.status === 404) throw new CloudError('Not found', 404);
   if (res.status === 409 || res.status === 422) throw new CloudError('The cloud copy changed on another device. Sync again to merge.', 409);
   if (!res.ok) {

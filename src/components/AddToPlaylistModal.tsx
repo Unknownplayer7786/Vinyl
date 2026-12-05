@@ -3,14 +3,16 @@ import { X, Plus, ListMusic } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useLibrary, library } from '../state/library';
 import { toast } from '../state/toast';
+import { useEscape } from '../lib/useEscape';
 
 export default function AddToPlaylistModal() {
   const ui = useUI();
   const lib = useLibrary();
   const [newName, setNewName] = useState('');
   const track = ui.addToPlaylistTrack;
-  if (!track) return null;
   const close = () => ui.setAddToPlaylistTrack(null);
+  useEscape(!!track, close);
+  if (!track) return null;
   const add = (id: string) => {
     // The track may come straight from search results and not be in the
     // library yet — store it, otherwise the playlist keeps a dangling id.
@@ -29,10 +31,10 @@ export default function AddToPlaylistModal() {
   };
   return (
     <div className="modal-scrim" onClick={close}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Add to playlist" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0 }}>Add to playlist</h3>
-          <button className="icon-btn" onClick={close}><X size={18} /></button>
+          <button className="icon-btn" onClick={close} aria-label="Close"><X size={18} /></button>
         </div>
         <div className="track-artist" style={{ marginBottom: 16 }}>{track.title} · {track.artist}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>

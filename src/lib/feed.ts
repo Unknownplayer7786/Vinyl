@@ -57,6 +57,11 @@ let signature = '';
 let debounce: any = null;
 let building: Promise<void> | null = null;
 let started = false;
+/** A change that arrived mid-build must not be dropped on the floor. */
+let dirty = false;
+let queuedForce = false;
+/** Charts are a live feed, not a per-keystroke query. */
+const TRENDING_TTL = 5 * 60 * 1000;
 
 /** Cheap change-detector: taste inputs + cloud pull marker + region. */
 function currentSignature(): string {
@@ -80,6 +85,12 @@ function currentSignature(): string {
 }
 
 async function loadTrending(country: string, force: boolean) {
+  // Rebuilding the personal rows must not re-download the charts every time:
+  // that turned each cloud sync into a fresh burst of upstream searches.
+  if (!force && state.trending.length && state.country === country && Date.now() - state.updatedAt < TRENDING_TTL) {
+    set({ trendingLoading: false, trendingError: null, country });
+    return;
+  }
   set({ trendingLoading: true, trendingError: null, country });
   try {
     const tracks = await musicCharts(country, force);
@@ -180,15 +191,24 @@ async function loadPersonalRows() {
   });
 }
 
-async function build(force: boolean) {
-  if (building) return building;
+async function build(force: boolean): Promise<void> {
+  if (building) { queuedForce = queuedForce || force; dirty = true; return building; }
   building = (async () => {
     const lib = library.getSnapshot();
     const acc = account.getSnapshot();
     set({ login: acc.login });
     await Promise.all([loadTrending(lib.settings.country, force), loadPersonalRows()]);
   })();
-  try { await building; } finally { building = null; }
+  try { await building; } finally {
+    building = null;
+    if (dirty) {
+      dirty = false;
+      const f = queuedForce;
+      queuedForce = false;
+      signature = currentSignature();
+      await build(f);
+    }
+  }
 }
 
 /** Rebuild if the taste inputs, region or cloud snapshot changed. */
@@ -196,6 +216,7 @@ function maybeRebuild(force = false) {
   const next = currentSignature();
   if (!force && next === signature) return;
   signature = next;
+  if (building) { dirty = true; queuedForce = queuedForce || force; return; }
   void build(force);
 }
 

@@ -49,7 +49,7 @@ export default function SearchBar() {
         value={value}
         onChange={(e) => { setValue(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
-        onKeyDown={(e) => { if (e.key === 'Enter') submit(value); if (e.key === 'Escape') setOpen(false); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') submit(value); if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}
       />
       {value && <button className="search-clear icon-btn" style={{ width: 30, height: 30 }} onClick={() => { setValue(''); setSugg([]); }} aria-label="Clear"><X size={15} /></button>}
       {showDropdown && (

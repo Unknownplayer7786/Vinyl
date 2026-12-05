@@ -1,26 +1,33 @@
 import { useSyncExternalStore } from 'react';
 import type { Track, PlayerSnapshot, RepeatMode } from '../lib/types';
 import { AudioEngine } from './audio';
-import { YouTubeEngine } from './youtube';
+import { YouTubeEngine, StalePlayback } from './youtube';
+import { ListenTracker } from './listen';
 import { library } from '../state/library';
 import { toast } from '../state/toast';
-import { resolveStream, relatedTracks, directStreamsEnabled } from '../lib/api';
+import { resolveStream, relatedTracks, directStreamsEnabled, search } from '../lib/api';
 import { fileUrl, getFile, putFile } from '../lib/storage';
 import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorblock';
 import { clamp } from '../lib/format';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
 
+/** Who asked for this track: a person, or the queue rolling on by itself. */
+type Origin = 'user' | 'auto';
+
+const norm = (s: string) => s.toLowerCase().replace(/[([{].*?[)\]}]/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
 class PlayerController {
   private audio = new AudioEngine();
   private yt = new YouTubeEngine();
   private listeners = new Set<() => void>();
   private pollTimer: any = null;
+  private playToken = 0;
+  private autoSkipTimer: any = null;
   private sleepTimer: any = null;
   private sbSegments: SbSegment[] = [];
   private sbLastSkip = 0;
-  private playStartedAt = 0;
-  private playedSeconds = 0;
+  private sbKey = '';
   private errorCount = 0;
   // A seek is optimistic: the engine (YouTube especially) keeps reporting the
   // old position until it completes. Without this guard the 250ms poll would
@@ -30,6 +37,16 @@ class PlayerController {
   private shuffleSeed: number[] = [];
   private state: PlayerSnapshot;
   private resolvedCache = new Map<string, { url: string; mime: string; engine: 'audio' | 'youtube'; codec: string }>();
+
+  // ---- listening session (taste + scrobbling) ----
+  private listen = new ListenTracker();
+  private sessionTrack: Track | null = null;
+  private sessionDuration = 0;
+  private lastFlushSeconds = 0;
+  private lastScrobbledAt = 0;
+  /** One alternative-upload attempt per track, so a retry can never loop. */
+  private altTried = new Set<string>();
+  private altIds = new Map<string, string>();
 
   constructor() {
     const settings = library.getSnapshot().settings;
@@ -61,7 +78,13 @@ class PlayerController {
     this.applySettings();
     this.setupMediaSession();
     window.addEventListener('online', () => this.recover());
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.poll(); });
+    document.addEventListener('visibilitychange', () => {
+      // A backgrounded tab is throttled; settle the books on the way out and
+      // re-read the engine on the way back in.
+      if (document.hidden) this.flushListen(false);
+      else this.poll();
+    });
+    window.addEventListener('pagehide', () => this.flushListen(true));
   }
 
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
@@ -79,22 +102,36 @@ class PlayerController {
     this.audio.setNormalize(s.normalize);
     this.audio.setRate(s.tempo * s.pitch, s.preservesPitch);
     this.yt.setRate(s.tempo);
-    if (this.state.current?.videoId && s.sponsorblockEnabled) {
-      fetchSponsorSegments(this.state.current.videoId, s.sponsorblockApiUrl, s.sponsorblockCategories).then((segs) => { this.sbSegments = segs; });
-    } else this.sbSegments = [];
+    // Only re-fetch segments when the track or the SponsorBlock config changes:
+    // this runs on every library write, which is often while listening.
+    const key = s.sponsorblockEnabled && this.state.current?.videoId
+      ? `${this.state.current.videoId}|${s.sponsorblockApiUrl}|${s.sponsorblockCategories.join(',')}`
+      : '';
+    if (key === this.sbKey) return;
+    this.sbKey = key;
+    if (!key) { this.sbSegments = []; return; }
+    const videoId = this.state.current!.videoId!;
+    fetchSponsorSegments(videoId, s.sponsorblockApiUrl, s.sponsorblockCategories).then((segs) => {
+      if (this.sbKey === key) this.sbSegments = segs;
+    });
   }
 
   private setupMediaSession() {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
-    ms.setActionHandler('play', () => this.resume());
-    ms.setActionHandler('pause', () => this.pause());
-    ms.setActionHandler('previoustrack', () => this.prev());
-    ms.setActionHandler('nexttrack', () => this.next());
-    ms.setActionHandler('seekto', (d) => { if (d.seekTime != null) this.seek(d.seekTime); });
-    ms.setActionHandler('seekbackward', (d) => this.seek(this.state.time - (d.seekOffset || 10)));
-    ms.setActionHandler('seekforward', (d) => this.seek(this.state.time + (d.seekOffset || 10)));
-    ms.setActionHandler('stop', () => this.pause());
+    // Browsers support different action sets; an unsupported name throws, and
+    // one throw used to abort the whole handler registration.
+    const bind = (action: MediaSessionAction, fn: (d: MediaSessionActionDetails) => void) => {
+      try { ms.setActionHandler(action, fn as any); } catch { /* unsupported here */ }
+    };
+    bind('play', () => this.resume());
+    bind('pause', () => this.pause());
+    bind('previoustrack', () => this.prev());
+    bind('nexttrack', () => this.next());
+    bind('seekto', (d) => { if (d.seekTime != null) this.seek(d.seekTime); });
+    bind('seekbackward', (d) => this.seek(this.state.time - (d.seekOffset || 10)));
+    bind('seekforward', (d) => this.seek(this.state.time + (d.seekOffset || 10)));
+    bind('stop', () => this.pause());
   }
 
   private updateMediaSession() {
@@ -114,7 +151,7 @@ class PlayerController {
     } catch { /* ignore */ }
   }
 
-  private async resolve(track: Track): Promise<{ url: string; mime: string; engine: 'audio' | 'youtube'; codec: string }> {
+  private async resolve(track: Track, videoId?: string): Promise<{ url: string; mime: string; engine: 'audio' | 'youtube'; codec: string }> {
     const cached = this.resolvedCache.get(track.id);
     if (cached) return cached;
     if (track.source === 'local') {
@@ -142,7 +179,7 @@ class PlayerController {
       return r;
     }
     if (directStreamsEnabled()) {
-      const stream = await resolveStream(track.videoId || '');
+      const stream = await resolveStream(videoId || track.videoId || '');
       if (stream) {
         const r = { url: stream.url, mime: stream.mime, engine: 'audio' as const, codec: `${stream.source} ${stream.bitrate ? Math.round(stream.bitrate / 1000) + 'kbps' : ''}`.trim() };
         this.resolvedCache.set(track.id, r);
@@ -156,102 +193,229 @@ class PlayerController {
 
   async playTracks(tracks: Track[], startIndex = 0) {
     if (!tracks.length) return;
+    this.flushListen(true);
     library.addTracks(tracks);
     const index = clamp(startIndex, 0, tracks.length - 1);
+    this.errorCount = 0;
     this.set({ queue: tracks, index, current: tracks[index], error: null });
     this.saveQueue();
-    await this.playCurrent(0);
+    await this.playCurrent(0, 'user');
   }
 
   async playTrack(track: Track) {
     const existing = this.state.queue.findIndex((t) => t.id === track.id);
-    if (existing >= 0) { this.set({ index: existing, current: track }); await this.playCurrent(0); return; }
+    if (existing >= 0) {
+      this.flushListen(true);
+      this.errorCount = 0;
+      this.set({ index: existing, current: track });
+      this.saveQueue();
+      await this.playCurrent(0, 'user');
+      return;
+    }
     await this.playTracks([track], 0);
   }
 
-  private async playCurrent(crossfade: number) {
-    this.seekGuard = null;   // a new track starts its own clock
+  /**
+   * Start the current track.
+   *
+   * Every await is followed by a token check: clicking a second song while the
+   * first is still resolving used to let the older run finish last and start a
+   * song the user had already navigated away from.
+   */
+  private async playCurrent(crossfade: number, origin: Origin = 'auto', isRetry = false): Promise<void> {
+    const token = ++this.playToken;
+    clearTimeout(this.autoSkipTimer);
+    this.autoSkipTimer = null;
+    this.seekGuard = null;
+    if (!isRetry) this.flushListen(true);
+
     const track = this.state.current;
     if (!track) return;
-    this.finishStats();
     this.set({ loading: true, error: null, time: 0, duration: track.duration || 0, crossfading: crossfade > 0 });
-    this.playStartedAt = Date.now();
-    this.playedSeconds = 0;
+    this.sessionTrack = track;
+    this.sessionDuration = track.duration || 0;
+    this.lastFlushSeconds = 0;
     this.sbSegments = [];
+    this.sbKey = '';
+    const altId = this.altIds.get(track.id);
+    const effective = altId ? { ...track, videoId: altId } : track;
+
     try {
-      const r = await this.resolve(track);
+      const r = await this.resolve(track, altId);
+      if (token !== this.playToken) return;
       if (r.engine === 'audio') {
         this.yt.stop();
         this.set({ engine: 'audio', codec: r.codec });
         await this.audio.play(r.url, r.mime, crossfade);
       } else {
         this.audio.stop();
-        this.set({ engine: 'youtube', codec: r.codec });
-        await this.yt.play(track, crossfade);
+        this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : r.codec });
+        await this.yt.play(effective, crossfade);
       }
+      if (token !== this.playToken) return;
       this.errorCount = 0;
       this.set({ loading: false, playing: true });
+      this.listen.start(Date.now(), 0);
       this.startPolling();
       this.updateMediaSession();
       this.prefetchNext();
       this.scrobbleNowPlaying(track);
-      const s = library.getSnapshot().settings;
-      if (s.sponsorblockEnabled && track.videoId) {
-        fetchSponsorSegments(track.videoId, s.sponsorblockApiUrl, s.sponsorblockCategories).then((segs) => { this.sbSegments = segs; });
-      }
+      this.applySettings();
       if (crossfade > 0) {
         clearTimeout(this.crossfadeTimer);
-        this.crossfadeTimer = setTimeout(() => this.set({ crossfading: false }), crossfade * 1000);
+        this.crossfadeTimer = setTimeout(() => { if (token === this.playToken) this.set({ crossfading: false }); }, crossfade * 1000);
       }
     } catch (e: any) {
-      this.set({ loading: false, playing: false, error: e?.message || 'Playback failed' });
+      if (token !== this.playToken || e instanceof StalePlayback) return;
+      this.set({ loading: false, playing: false });
+      // A direct stream that will not decode gets one silent retry through the
+      // iframe player before we bother the user.
       if (track.source === 'youtube' && this.state.engine === 'audio') {
-        // fallback to iframe
         try {
           this.audio.stop();
+          this.resolvedCache.delete(track.id);
           this.set({ engine: 'youtube', codec: 'YouTube iframe' });
-          await this.yt.play(track, 0);
+          await this.yt.play(effective, 0);
+          if (token !== this.playToken) return;
           this.set({ playing: true, error: null });
+          this.listen.start(Date.now(), 0);
           this.startPolling();
           return;
-        } catch { /* ignore */ }
+        } catch (e2: any) {
+          if (token !== this.playToken || e2 instanceof StalePlayback) return;
+        }
       }
-      toast(`Couldn't play “${track.title}”`, 'error');
-      this.errorCount++;
-      if (this.errorCount < 3) setTimeout(() => this.next(), 800);
+      await this.handleFailure(track, token, origin, e?.message || 'Playback failed');
     }
+  }
+
+  /**
+   * A track that will not play must never be replaced by a *different song*.
+   * We look for another upload of the same recording, and if there is none we
+   * stop on the chosen track with a clear error. Only a queue that is rolling
+   * on its own may move past a failure.
+   */
+  private async handleFailure(track: Track, token: number, origin: Origin, message: string) {
+    if (token !== this.playToken) return;
+    if (track.source === 'youtube' && !this.altTried.has(track.id)) {
+      this.altTried.add(track.id);
+      const alt = await this.findAlternative(track);
+      if (token !== this.playToken) return;
+      if (alt) {
+        this.altIds.set(track.id, alt);
+        this.resolvedCache.delete(track.id);
+        toast(`Trying another upload of “${track.title}”`, 'info');
+        await this.playCurrent(0, origin, true);
+        return;
+      }
+    }
+    if (token !== this.playToken) return;
+    this.set({ loading: false, playing: false, error: message });
+    this.stopPolling();
+    toast(`Couldn't play “${track.title}”`, 'error', {
+      label: 'Retry',
+      onClick: () => {
+        this.altTried.delete(track.id);
+        this.altIds.delete(track.id);
+        this.resolvedCache.delete(track.id);
+        this.playCurrent(0, 'user');
+      },
+    });
+    if (origin === 'auto') {
+      this.errorCount++;
+      if (this.errorCount < 3) {
+        clearTimeout(this.autoSkipTimer);
+        this.autoSkipTimer = setTimeout(() => {
+          this.autoSkipTimer = null;
+          if (token === this.playToken) this.next(true);
+        }, 1200);
+      }
+    }
+  }
+
+  /** Another upload of the *same* recording — never a different song. */
+  private async findAlternative(track: Track): Promise<string | null> {
+    if (!track.videoId) return null;
+    const wantTitle = norm(track.title);
+    const wantArtist = norm(track.artist);
+    const titleWords = new Set(wantTitle.split(' ').filter((w) => w.length > 1));
+    if (!titleWords.size) return null;
+    try {
+      const results = await search(`${track.artist} ${track.title}`.trim(), 'songs');
+      let best: { id: string; score: number } | null = null;
+      for (const r of results) {
+        const c = r.track;
+        if (!c?.videoId || c.videoId === track.videoId) continue;
+        const gotTitle = norm(c.title);
+        const words = new Set(gotTitle.split(' ').filter((w) => w.length > 1));
+        let hit = 0;
+        for (const w of titleWords) if (words.has(w)) hit++;
+        let score = hit / titleWords.size;
+        const gotArtist = norm(c.artist);
+        if (wantArtist && (gotArtist.includes(wantArtist) || wantArtist.includes(gotArtist))) score += 0.25;
+        else score -= 0.3;
+        if (track.duration && c.duration) {
+          const off = Math.abs(c.duration - track.duration) / track.duration;
+          if (off > 0.25) score -= 0.4;
+        }
+        if (/\b(live|cover|karaoke|instrumental|remix|slowed|sped up|reaction)\b/.test(gotTitle) && !/\b(live|cover|karaoke|instrumental|remix|slowed|sped up|reaction)\b/.test(wantTitle)) score -= 0.5;
+        if (score >= 0.75 && (!best || score > best.score)) best = { id: c.videoId, score };
+      }
+      return best?.id || null;
+    } catch { return null; }
   }
 
   private handleEngineEvent(e: any, source: 'audio' | 'youtube') {
     if (source !== this.state.engine) return;
     if (e.type === 'ended') this.onEnded();
-    else if (e.type === 'playing') this.set({ playing: true, loading: false });
-    else if (e.type === 'paused') this.set({ playing: false });
+    else if (e.type === 'playing') {
+      this.set({ playing: true, loading: false });
+      if (!this.listen.active) this.beginSession();
+      else this.listen.resume(Date.now(), this.engineTime());
+    }
+    else if (e.type === 'paused') { this.listen.pause(Date.now(), this.engineTime()); this.flushListen(false); this.set({ playing: false }); }
     else if (e.type === 'buffering') this.set({ loading: true });
     else if (e.type === 'error') {
-      if (this.state.engine === 'audio' && this.state.current?.source === 'youtube') {
-        const track = this.state.current;
+      const token = this.playToken;
+      const track = this.state.current;
+      if (!track) return;
+      if (this.state.engine === 'audio' && track.source === 'youtube') {
+        this.resolvedCache.delete(track.id);
         this.set({ engine: 'youtube', codec: 'YouTube iframe' });
-        this.yt.play(track, 0).then(() => this.set({ playing: true, error: null })).catch(() => this.next());
+        const altId = this.altIds.get(track.id);
+        this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
+          .then(() => { if (token === this.playToken) { this.set({ playing: true, error: null }); this.startPolling(); } })
+          .catch(() => { if (token === this.playToken) this.handleFailure(track, token, 'auto', e.message || `Playback error ${e.code || ''}`); });
       } else {
-        this.set({ error: e.message || `Playback error ${e.code || ''}`, playing: false });
-        this.errorCount++;
-        if (this.errorCount < 3) setTimeout(() => this.next(), 800);
+        this.handleFailure(track, token, 'auto', e.message || `Playback error ${e.code || ''}`);
       }
     }
   }
 
   private onEnded() {
-    this.finishStats();
-    if (this.state.sleepEndOfTrack) { this.pause(); this.set({ sleepEndOfTrack: false }); return; }
-    if (this.state.repeat === 'one') { this.seek(0); this.resume(); return; }
+    if (this.state.sleepEndOfTrack) { this.flushListen(true); this.pause(); this.set({ sleepEndOfTrack: false }); return; }
+    if (this.state.repeat === 'one') {
+      this.flushListen(true);
+      this.seek(0);
+      this.beginSession();
+      this.resume();
+      return;
+    }
     this.next(true);
   }
 
   async next(auto = false) {
     const { queue, index, shuffle, repeat } = this.state;
     if (!queue.length) return;
-    if (!auto) this.markQuickSkip();
+    // Settle the outgoing song against the track it belongs to, before the
+    // current track pointer moves.
+    if (!auto) {
+      const { seconds } = this.listen.snapshot();
+      const dur = this.sessionDuration || this.state.duration || 0;
+      const quick = seconds > 0 && seconds < Math.min(20, (dur || 20) * 0.3) && this.state.time < (dur || 1) * 0.6;
+      this.flushListen(true, quick);
+    } else this.flushListen(true);
+
     let nextIndex = index + 1;
     if (shuffle) {
       if (!this.shuffleSeed.length || this.shuffleSeed.length !== queue.length) this.shuffleSeed = this.makeShuffleOrder(queue.length, index);
@@ -269,17 +433,18 @@ class PlayerController {
     this.set({ index: nextIndex, current: this.state.queue[nextIndex] });
     this.saveQueue();
     const crossfade = auto ? library.getSnapshot().settings.crossfade : 0;
-    await this.playCurrent(crossfade);
+    await this.playCurrent(crossfade, auto ? 'auto' : 'user');
   }
 
   async prev() {
     if (this.state.time > 3) { this.seek(0); return; }
     const { queue, index } = this.state;
     if (!queue.length) return;
+    this.flushListen(true);
     const prevIndex = index <= 0 ? (library.getSnapshot().settings.gapless ? queue.length - 1 : 0) : index - 1;
     this.set({ index: prevIndex, current: queue[prevIndex] });
     this.saveQueue();
-    await this.playCurrent(0);
+    await this.playCurrent(0, 'user');
   }
 
   private makeShuffleOrder(n: number, current: number): number[] {
@@ -304,6 +469,7 @@ class PlayerController {
         library.addTracks(fresh);
         this.set({ queue: [...this.state.queue, ...fresh] });
         this.saveQueue();
+        toast(`Auto-mix added ${fresh.length} more track${fresh.length === 1 ? '' : 's'}`, 'info');
       }
     } catch { /* ignore */ }
   }
@@ -312,21 +478,28 @@ class PlayerController {
     const s = library.getSnapshot().settings;
     if (!s.prefetch) return;
     const next = this.state.queue[this.state.index + 1];
-    if (next && next.source === 'youtube') this.resolve(next).catch(() => {});
+    if (next && next.source === 'youtube') this.resolve(next, this.altIds.get(next.id)).catch(() => {});
   }
 
   toggle() { if (this.state.playing) this.pause(); else this.resume(); }
   pause() {
     if (this.state.engine === 'audio') this.audio.pause();
     else if (this.state.engine === 'youtube') this.yt.pause();
+    this.listen.pause(Date.now(), this.engineTime());
+    this.flushListen(false);
     this.set({ playing: false });
     this.stopPolling();
     this.updateMediaSession();
   }
   resume() {
-    if (!this.state.current) { if (this.state.queue.length) this.playCurrent(0); return; }
+    if (!this.state.current) { if (this.state.queue.length) this.playCurrent(0, 'user'); return; }
+    // A queue restored from storage has no engine yet: pressing play has to
+    // load the track, not just flip the icon to "playing".
+    if (this.state.engine === 'none') { this.playCurrent(0, 'user'); return; }
     if (this.state.engine === 'audio') this.audio.resume();
     else if (this.state.engine === 'youtube') this.yt.resume();
+    if (!this.listen.active) this.beginSession();
+    else this.listen.resume(Date.now(), this.engineTime());
     this.set({ playing: true });
     this.startPolling();
     this.updateMediaSession();
@@ -337,6 +510,7 @@ class PlayerController {
     if (this.state.engine === 'audio') this.audio.seek(time);
     else if (this.state.engine === 'youtube') this.yt.seek(time);
     this.seekGuard = { target: time, until: Date.now() + 2000 };
+    this.listen.rebase(Date.now(), time);
     this.set({ time });
     this.updateMediaSession();
   }
@@ -372,12 +546,18 @@ class PlayerController {
   }
   removeFromQueue(index: number) {
     const q = this.state.queue.slice();
+    const removingCurrent = index === this.state.index;
+    if (removingCurrent) this.flushListen(true);
     q.splice(index, 1);
     let idx = this.state.index;
     if (index < idx) idx--;
-    if (index === idx) idx = Math.min(idx, q.length - 1);
+    if (index === idx) idx = Math.max(0, Math.min(idx, q.length - 1));
     this.set({ queue: q, index: idx, current: q[idx] || null });
     this.saveQueue();
+    if (removingCurrent) {
+      if (q[idx]) this.playCurrent(0, 'user');
+      else { this.pause(); this.listen.clear(); this.sessionTrack = null; }
+    }
   }
   reorderQueue(from: number, to: number) {
     const q = this.state.queue.slice();
@@ -390,12 +570,24 @@ class PlayerController {
     this.set({ queue: q, index: idx, current: q[idx] || null });
     this.saveQueue();
   }
-  clearQueue() { this.pause(); this.set({ queue: [], index: 0, current: null, time: 0, duration: 0 }); this.saveQueue(); }
+  clearQueue() {
+    this.flushListen(true);
+    this.pause();
+    this.playToken++;
+    clearTimeout(this.autoSkipTimer);
+    this.autoSkipTimer = null;
+    this.sessionTrack = null;
+    this.listen.clear();
+    this.set({ queue: [], index: 0, current: null, time: 0, duration: 0 });
+    this.saveQueue();
+  }
   async jumpTo(index: number) {
     if (index < 0 || index >= this.state.queue.length) return;
+    this.flushListen(true);
+    this.errorCount = 0;
     this.set({ index, current: this.state.queue[index] });
     this.saveQueue();
-    await this.playCurrent(0);
+    await this.playCurrent(0, 'user');
   }
 
   private saveQueue() {
@@ -408,9 +600,22 @@ class PlayerController {
   }
   private stopPolling() { clearInterval(this.pollTimer); this.pollTimer = null; }
 
+  /** Open a listening session for the current track if none is running. */
+  private beginSession() {
+    if (!this.state.current) return;
+    this.sessionTrack = this.state.current;
+    this.sessionDuration = this.state.duration || this.state.current.duration || 0;
+    this.lastFlushSeconds = 0;
+    this.listen.start(Date.now(), this.engineTime());
+  }
+
+  private engineTime(): number {
+    return this.state.engine === 'audio' ? this.audio.getTime() : this.state.engine === 'youtube' ? this.yt.getTime() : 0;
+  }
+
   private poll() {
     if (!this.state.current) return;
-    const reported = this.state.engine === 'audio' ? this.audio.getTime() : this.state.engine === 'youtube' ? this.yt.getTime() : 0;
+    const reported = this.engineTime();
     let time = reported;
     if (this.seekGuard) {
       // Hold the requested position until the engine catches up (or the guard
@@ -419,7 +624,11 @@ class PlayerController {
       else time = this.seekGuard.target;
     }
     const duration = (this.state.engine === 'audio' ? this.audio.getDuration() : this.state.engine === 'youtube' ? this.yt.getDuration() : 0) || this.state.current.duration || 0;
-    if (this.state.playing) this.playedSeconds += 0.25;
+    if (duration > 0) this.sessionDuration = duration;
+    // Wall-clock listening, immune to background timer throttling.
+    this.listen.tick(Date.now(), this.state.playing && !this.state.loading, this.seekGuard ? null : reported);
+    const heard = this.listen.snapshot().seconds;
+    if (heard - this.lastFlushSeconds >= 10) { this.lastFlushSeconds = heard; this.flushListen(false); }
     this.set({ time, duration });
     // SponsorBlock
     const s = library.getSnapshot().settings;
@@ -427,9 +636,9 @@ class PlayerController {
       const seg = segmentAt(this.sbSegments, time);
       if (seg) { this.sbLastSkip = Date.now(); this.seek(seg.end); toast(`Skipped ${seg.category.replace('_', ' ')}`, 'info'); }
     }
-    // Crossfade trigger
+    // Crossfade trigger — never while still loading, and never re-entrant.
     const cf = s.crossfade;
-    if (cf > 0 && duration > cf + 2 && time >= duration - cf && !this.state.crossfading && this.state.repeat !== 'one') {
+    if (cf > 0 && !this.state.loading && !this.state.crossfading && duration > cf + 2 && time >= duration - cf && this.state.repeat !== 'one') {
       const nextIndex = this.state.index + 1;
       if (nextIndex < this.state.queue.length || this.state.repeat === 'all') {
         this.set({ crossfading: true });
@@ -452,29 +661,28 @@ class PlayerController {
   }
   cancelSleepTimer() { this.set({ sleepRemaining: 0, sleepEndOfTrack: false }); }
 
-  private finishStats(skipped = false) {
-    const cur = this.state.current;
-    if (!cur) return;
-    const seconds = this.playedSeconds || (Date.now() - this.playStartedAt) / 1000;
-    const duration = this.state.duration || cur.duration || 0;
+  /**
+   * Write the listening session to the library. The history entry is upserted
+   * under a stable timestamp, so a long song updates the taste profile while it
+   * plays instead of only when it ends — and a paused or closed tab still
+   * counts what was actually heard.
+   */
+  private flushListen(final: boolean, skipped = false) {
+    const cur = this.sessionTrack;
+    if (!cur || !this.listen.active) return;
+    const { at, seconds } = this.listen.snapshot();
+    if (seconds < 1) { if (final) { this.listen.clear(); this.sessionTrack = null; } return; }
+    const duration = this.sessionDuration || cur.duration || 0;
     const s = library.getSnapshot().settings;
-    const completed = duration > 0 ? clamp(seconds / duration, 0, 1) : (seconds >= s.scrobbleThreshold ? 1 : 0.5);
+    const threshold = Math.min(s.scrobbleThreshold, duration || s.scrobbleThreshold);
+    const completed = duration > 0 ? clamp(seconds / duration, 0, 1) : (seconds >= threshold ? 1 : 0.5);
     if (skipped) {
-      if (seconds >= 1) library.recordSkip(cur, seconds, duration);
-    } else if (seconds >= Math.min(s.scrobbleThreshold, duration || s.scrobbleThreshold)) {
-      library.recordPlay(cur, seconds, { duration, completed });
-      this.scrobbleListen(cur, seconds);
+      library.recordListen(cur, { at, seconds, duration, completed, skipped: true });
+    } else if (seconds >= threshold) {
+      library.recordListen(cur, { at, seconds, duration, completed, skipped: false });
+      if (this.lastScrobbledAt !== at) { this.lastScrobbledAt = at; this.scrobbleListen(cur, seconds); }
     }
-    this.playedSeconds = 0;
-    this.playStartedAt = Date.now();
-  }
-
-  private markQuickSkip() {
-    const cur = this.state.current;
-    const dur = this.state.duration || cur?.duration || 0;
-    if (!cur || dur <= 0) return;
-    const listened = this.playedSeconds;
-    if (listened > 0 && listened < Math.min(20, dur * 0.3) && this.state.time < dur * 0.6) this.finishStats(true);
+    if (final) { this.listen.clear(); this.sessionTrack = null; }
   }
 
   private async scrobbleNowPlaying(track: Track) {
@@ -502,7 +710,7 @@ class PlayerController {
 
   async downloadTrack(track: Track): Promise<boolean> {
     try {
-      const r = await this.resolve(track);
+      const r = await this.resolve(track, this.altIds.get(track.id));
       if (r.engine !== 'audio' || !r.url) { toast('Offline download needs a direct audio stream', 'error'); return false; }
       const res = await fetch(r.url);
       if (!res.ok) throw new Error('Download failed');
@@ -520,7 +728,7 @@ class PlayerController {
   private recover() {
     if (this.state.current && !this.state.playing && this.state.error) {
       this.resolvedCache.delete(this.state.current.id);
-      this.playCurrent(0);
+      this.playCurrent(0, 'user');
     }
   }
 

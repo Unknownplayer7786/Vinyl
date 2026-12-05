@@ -13,7 +13,7 @@ export default function TrackMenu({ track, x, y, onClose, onRemove }: { track: T
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const fn = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     document.addEventListener('mousedown', fn);
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('mousedown', fn); document.removeEventListener('keydown', key); };

@@ -84,7 +84,7 @@ export default function Account() {
               <div><span>Last upload</span><b>{acc.lastPushAt ? formatRelative(acc.lastPushAt) : '—'}</b></div>
             </div>
             <div className="cloud-actions">
-              <button className="btn" onClick={() => account.syncNow()} disabled={acc.status === 'syncing'}><RefreshCw size={15} className={acc.status === 'syncing' ? 'vinyl-spin' : ''} /> Sync now</button>
+              <button className="btn" onClick={() => account.syncNow(true)} disabled={acc.status === 'syncing'}><RefreshCw size={15} className={acc.status === 'syncing' ? 'vinyl-spin' : ''} /> Sync now</button>
               <button className="btn secondary" onClick={() => { if (confirm('Upload this device\u2019s library to the cloud, replacing the cloud copy?')) account.forcePush(); }}><Upload size={15} /> Upload this device</button>
               <button className="btn secondary" onClick={() => { if (confirm('Replace this device\u2019s library with the cloud copy? Local changes not yet synced will be lost.')) account.forcePull(); }}><Download size={15} /> Restore from cloud</button>
             </div>

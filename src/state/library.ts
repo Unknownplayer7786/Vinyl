@@ -26,6 +26,13 @@ export const DEFAULT_SYNC: SyncState = { lastAt: 0, running: false, error: null,
 
 type Listener = () => void;
 
+/** Field-wise equality for the parts of a track that are worth a re-render. */
+function sameTrack(a: Track, b: Track): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Track>;
+  for (const k of keys) if (a[k] !== b[k]) return false;
+  return true;
+}
+
 class LibraryStore {
   private state: LibraryState;
   private listeners = new Set<Listener>();
@@ -102,13 +109,29 @@ class LibraryStore {
   private untomb(key: string): Record<string, number> { const t = { ...this.state.tombstones }; delete t[key]; return t; }
 
   // ---- tracks ----
+  /**
+   * Merge tracks into the library. A write that changes nothing must not
+   * notify: the home feed re-adds the same chart tracks on every rebuild, and
+   * a no-op notification used to wake the cloud pusher, whose completion woke
+   * the feed again — an endless sync/search loop that burned the GitHub rate
+   * limit within a couple of songs.
+   */
   addTracks(tracks: Track[]) {
+    if (!tracks.length) return;
     const next = { ...this.state.tracks };
     let tombstones = this.state.tombstones;
+    let changed = false;
     for (const t of tracks) {
-      next[t.id] = { ...next[t.id], ...t, addedAt: next[t.id]?.addedAt || Date.now() };
-      if (tombstones[`track:${t.id}`]) { tombstones = { ...tombstones }; delete tombstones[`track:${t.id}`]; }
+      const prev = next[t.id];
+      const merged: Track = { ...prev, ...t, addedAt: prev?.addedAt || t.addedAt || Date.now() };
+      if (!prev || !sameTrack(prev, merged)) { next[t.id] = merged; changed = true; }
+      if (tombstones[`track:${t.id}`]) {
+        if (tombstones === this.state.tombstones) tombstones = { ...tombstones };
+        delete tombstones[`track:${t.id}`];
+        changed = true;
+      }
     }
+    if (!changed) return;
     this.set({ tracks: next, tombstones });
   }
   getTrack(id: string): Track | undefined { return this.state.tracks[id]; }
@@ -189,6 +212,40 @@ class LibraryStore {
       history: [entry, ...this.state.history].slice(0, 1000),
       stats: { ...this.state.stats, [track.id]: stat },
     });
+  }
+  /**
+   * Upsert one listening session. `at` is the session's stable start time and
+   * doubles as the history key, so repeated checkpoints of the same play update
+   * one entry (and one stat delta) instead of stacking duplicates. This is what
+   * lets the taste profile learn from a song while it is still playing, and
+   * survive a pause, a tab switch or a closed window.
+   */
+  recordListen(track: Track, s: { at: number; seconds: number; duration?: number; completed?: number; skipped?: boolean }) {
+    if (!s.at || s.seconds < 1) return;
+    const idx = this.state.history.findIndex((h) => h.trackId === track.id && h.at === s.at);
+    const prevEntry = idx >= 0 ? this.state.history[idx] : null;
+    const skipped = !!s.skipped;
+    if (prevEntry && prevEntry.seconds === s.seconds && !!prevEntry.skipped === skipped
+      && prevEntry.duration === s.duration && prevEntry.completed === s.completed) return;
+    const entry: HistoryEntry = {
+      trackId: track.id, at: s.at, seconds: s.seconds,
+      duration: s.duration, completed: s.completed, skipped,
+    };
+    const history = idx >= 0
+      ? this.state.history.map((h, i) => (i === idx ? entry : h))
+      : [entry, ...this.state.history].slice(0, 1000);
+    const prev = this.state.stats[track.id];
+    const addSeconds = Math.max(0, s.seconds - (prevEntry?.seconds || 0));
+    const newPlay = !prevEntry && !skipped;
+    const newSkip = skipped && !prevEntry?.skipped;
+    const stat: PlayStat = {
+      trackId: track.id,
+      count: (prev?.count || 0) + (newPlay ? 1 : 0),
+      seconds: (prev?.seconds || 0) + addSeconds,
+      lastPlayed: Date.now(),
+      skips: (prev?.skips || 0) + (newSkip ? 1 : 0),
+    };
+    this.set({ history, stats: { ...this.state.stats, [track.id]: stat } });
   }
   recordSkip(track: Track, seconds: number, duration: number) {
     const entry: HistoryEntry = {

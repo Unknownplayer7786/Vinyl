@@ -1,0 +1,630 @@
+/**
+ * Regression suite for the three reported field failures:
+ *   1. taste/cloud sync stalls after one or two songs
+ *   2. picking a song sometimes starts a different, random song
+ *   3. full-player buttons stop responding (worst in Microsoft Edge)
+ *
+ * Everything runs against a FAKE YouTube deck and a FAKE GitHub cloud, so the
+ * suite is deterministic, offline, and can never touch a real user library.
+ *
+ * Run: node tests/regression_bugs.mjs      (BASE=<url> for the live site)
+ */
+import { chromium } from 'playwright';
+
+const BASE = process.env.BASE || 'http://localhost:4173';
+const results = [];
+function ok(name, info = '') { results.push({ name, status: 'PASS', info }); console.log(`  ✓ ${name}${info ? ' — ' + info : ''}`); }
+function bad(name, info = '') { results.push({ name, status: 'FAIL', info }); console.log(`  ✗ ${name} — ${info}`); }
+async function check(name, fn) {
+  try { const info = await fn(); ok(name, typeof info === 'string' ? info : ''); }
+  catch (e) { bad(name, String(e?.message || e).slice(0, 240)); }
+}
+function assert(c, m) { if (!c) throw new Error(m); }
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+});
+
+/* ------------------------------------------------------------------ */
+/* Fake YouTube IFrame API                                             */
+/* ------------------------------------------------------------------ */
+const FAKE_YT = () => {
+  const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+  window.__YT = { decks: [], loads: [], startDelay: 0, failIds: [], durations: {}, speed: 1 };
+  class FakePlayer {
+    constructor(el, opts) {
+      this.opts = opts; this.i = window.__YT.decks.length;
+      this.videoId = null; this.t = 0; this.dur = 0; this.state = S.UNSTARTED; this.vol = 100;
+      window.__YT.decks.push(this);
+      setTimeout(() => opts.events.onReady && opts.events.onReady({ target: this }), 5);
+    }
+    _set(s) { this.state = s; try { this.opts.events.onStateChange && this.opts.events.onStateChange({ data: s, target: this }); } catch (e) { /* ignore */ } }
+    loadVideoById(id) {
+      this.videoId = typeof id === 'string' ? id : id.videoId;
+      window.__YT.loads.push({ deck: this.i, id: this.videoId, at: Date.now() });
+      this.t = 0;
+      this.dur = window.__YT.durations[this.videoId] || 200;
+      clearTimeout(this._start);
+      this._set(S.BUFFERING);
+      this._start = setTimeout(() => {
+        if (window.__YT.failIds.includes(this.videoId)) {
+          this.state = S.UNSTARTED;
+          try { this.opts.events.onError && this.opts.events.onError({ data: 150, target: this }); } catch (e) { /* ignore */ }
+          return;
+        }
+        this._set(S.PLAYING);
+      }, window.__YT.startDelay);
+    }
+    playVideo() { if (this.state === S.PAUSED) this._set(S.PLAYING); }
+    pauseVideo() { if (this.state === S.PLAYING) this._set(S.PAUSED); }
+    stopVideo() { clearTimeout(this._start); this.state = S.UNSTARTED; this.t = 0; }
+    seekTo(t) { this.t = t; }
+    getCurrentTime() { return this.t; }
+    getDuration() { return this.dur; }
+    setVolume(v) { this.vol = v; }
+    setPlaybackRate() {}
+    destroy() {}
+  }
+  window.YT = { PlayerState: S, Player: FakePlayer };
+  setInterval(() => {
+    for (const d of window.__YT.decks) {
+      if (d.state !== S.PLAYING) continue;
+      d.t += 0.1 * window.__YT.speed;
+      if (d.dur > 0 && d.t >= d.dur) { d.t = d.dur; d._set(S.ENDED); }
+    }
+  }, 100);
+};
+
+/* ------------------------------------------------------------------ */
+/* Canned catalogue + fake cloud                                       */
+/* ------------------------------------------------------------------ */
+const NOW = Date.now();
+const ARTISTS = ['The Weeknd', 'Daft Punk', 'SZA', 'Arctic Monkeys', 'Dua Lipa', 'Frank Ocean', 'Arijit Singh', 'SZA'];
+const TITLES = ['Blinding Lights', 'Instant Crush', 'Kill Bill', 'Do I Wanna Know', 'Levitating', 'Nights', 'Kesariya', 'Snooze'];
+const IDS = ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee', 'fffffffffff', 'ggggggggggg', 'hhhhhhhhhhh'];
+const mk = (i) => ({
+  id: `yt:${IDS[i]}`, title: TITLES[i], artist: ARTISTS[i], duration: 200 + i,
+  thumbnail: '', source: 'youtube', videoId: IDS[i], addedAt: NOW,
+});
+const TRACKS = IDS.map((_, i) => mk(i));
+const PIPED_ITEMS = IDS.map((id, i) => ({
+  url: `/watch?v=${id}`, type: 'stream', title: TITLES[i], uploaderName: ARTISTS[i],
+  uploaderUrl: `/channel/UC${id}`, duration: 200 + i, thumbnail: '',
+}));
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+async function wire(page, cloud) {
+  await page.addInitScript(FAKE_YT);
+  await page.route(/api\.github\.com/, async (route) => {
+    const req = route.request();
+    const url = req.url();
+    const method = req.method();
+    cloud.calls.push({ method, url, at: Date.now() });
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.endsWith('/user')) return json({ login: 'testuser', name: 'Test', avatar_url: '' });
+    if (/\/repos\/testuser\/vinyl-cloud$/.test(url)) return json({ name: 'vinyl-cloud', private: true });
+    if (/\/contents\/vinyl-library\.json$/.test(url) && method === 'GET') {
+      cloud.gets++;
+      if (!cloud.body) return json({ message: 'Not Found' }, 404);
+      return json({ content: Buffer.from(cloud.body).toString('base64'), encoding: 'base64', sha: cloud.sha });
+    }
+    if (/\/contents\/vinyl-library\.json$/.test(url) && method === 'PUT') {
+      cloud.puts++;
+      const payload = JSON.parse(req.postData() || '{}');
+      if (payload.sha && payload.sha !== cloud.sha) return json({ message: 'sha mismatch' }, 409);
+      cloud.sha = 'sha' + cloud.puts;
+      cloud.body = Buffer.from(payload.content || '', 'base64').toString('utf8');
+      return json({ content: { sha: cloud.sha } });
+    }
+    return json({});
+  });
+  await page.route(/\/search\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: PIPED_ITEMS }) }));
+  await page.route(/\/suggestions\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route(/\/streams\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ relatedStreams: PIPED_ITEMS, audioStreams: [] }) }));
+  await page.route(/\/channels\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Artist', relatedStreams: PIPED_ITEMS }) }));
+  await page.route(/i\.ytimg\.com/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
+  await page.route(/lrclib\.net/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+}
+
+async function seed(page, extra = {}) {
+  await page.goto(BASE + '/#/library', { waitUntil: 'domcontentloaded' });
+  await page.evaluate(({ tracks, extra }) => {
+    const set = (k, v) => localStorage.setItem('vinyl:' + k, JSON.stringify(v));
+    const map = {}; for (const t of tracks) map[t.id] = t;
+    set('tracks', map);
+    set('playlists', [{ id: 'playlist:test', name: 'Regression mix', trackIds: tracks.map((t) => t.id), createdAt: Date.now(), updatedAt: Date.now() }]);
+    set('liked', []); set('likedAt', {}); set('history', []); set('stats', {});
+    set('settings', { autoSync: false, syncOnStart: false, crossfade: 0, automix: false, prefetch: false, personalization: true, ...extra });
+    set('queue', { ids: [], index: 0 });
+    localStorage.removeItem('vinyl:account');
+  }, { tracks: TRACKS, extra });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(700);
+}
+
+const playQueue = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:queue') || '{}'));
+const nowPlaying = (page) => page.locator('.pb-title').first().textContent();
+const loads = (page) => page.evaluate(() => window.__YT.loads.map((l) => l.id));
+const activeVideo = (page) => page.evaluate(() => {
+  const d = window.__YT.decks.filter((x) => x.state === 1 || x.state === 2);
+  return d.map((x) => x.videoId);
+});
+
+/* ================================================================== */
+console.log('\n── A. Playback picks the song you actually clicked ───────');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+
+  await check('Rapid switch plays the last-clicked song', async () => {
+    // The first deck start is slow; the second click must win outright.
+    await page.evaluate(() => { window.__YT.startDelay = 2500; });
+    await page.locator('.track-row').nth(0).click();
+    await page.waitForTimeout(250);
+    await page.evaluate(() => { window.__YT.startDelay = 0; });
+    await page.locator('.track-row').nth(3).click();
+    await page.waitForTimeout(4500);
+    const title = (await nowPlaying(page))?.trim();
+    const q = await playQueue(page);
+    const audible = await activeVideo(page);
+    assert(title === TITLES[3], `player bar shows "${title}", expected "${TITLES[3]}"`);
+    assert(audible.length === 1 && audible[0] === IDS[3], `audible decks ${JSON.stringify(audible)}, expected only ${IDS[3]}`);
+    assert(q.index === 3, `queue index ${q.index}`);
+    return `${title} · one audible deck`;
+  });
+
+  await check('A song that cannot embed never silently jumps to another', async () => {
+    await page.evaluate((id) => { window.__YT.startDelay = 0; window.__YT.failIds = [id]; }, IDS[5]);
+    await page.locator('.track-row').nth(5).click();
+    await page.waitForTimeout(6000);
+    const title = (await nowPlaying(page))?.trim();
+    const q = await playQueue(page);
+    assert(q.index === 5, `queue moved to index ${q.index} — the player skipped the song the user chose`);
+    assert(title === TITLES[5], `now playing "${title}" instead of the chosen "${TITLES[5]}"`);
+    return 'stayed on the chosen track and reported the failure';
+  });
+
+  await check('A stale auto-skip cannot fire after a new pick', async () => {
+    await page.evaluate((id) => { window.__YT.failIds = [id]; }, IDS[1]);
+    await page.locator('.track-row').nth(1).click();
+    await page.waitForTimeout(200);
+    await page.evaluate(() => { window.__YT.failIds = []; });
+    await page.locator('.track-row').nth(6).click();
+    await page.waitForTimeout(3500);
+    const q = await playQueue(page);
+    assert(q.index === 6, `a leftover skip timer moved the queue to ${q.index}`);
+    return 'queue stayed on the new pick';
+  });
+
+  await check('Play after reload resumes the saved queue', async () => {
+    await page.evaluate(() => { window.__YT.failIds = []; window.__YT.startDelay = 0; });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(900);
+    await page.locator('.pb-center .play-btn').click();
+    await page.waitForTimeout(2500);
+    const audible = await activeVideo(page);
+    assert(audible.length >= 1, 'play button reported playing but no deck is loaded');
+    return `deck ${audible[0]} running`;
+  });
+
+  await check('No page errors during playback switching', async () => {
+    assert(errs.length === 0, errs.slice(0, 2).join(' | '));
+    return '0 page errors';
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── B. Crossfade advances exactly one track ───────────────');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page, { crossfade: 6 });
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+
+  await check('Slow incoming deck does not double-skip at the crossfade', async () => {
+    await page.evaluate((ids) => {
+      window.__YT.startDelay = 0;
+      for (const id of ids) window.__YT.durations[id] = 12;
+    }, IDS);
+    await page.locator('.track-row').nth(0).click();
+    await page.waitForTimeout(1200);
+    // The next deck is slow to start: the outgoing one will reach its end
+    // while the fade is still pending. That must not count as "track ended".
+    await page.evaluate(() => { window.__YT.startDelay = 9000; });
+    await page.waitForTimeout(16000);
+    const q = await playQueue(page);
+    assert(q.index === 1, `queue advanced to index ${q.index} after one track ended (expected 1)`);
+    return 'advanced exactly one track';
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── C. Taste + cloud sync keeps running ───────────────────');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const cloud = { calls: [], puts: 0, gets: 0, sha: '', body: '' };
+  await wire(page, cloud);
+  await seed(page, { personalization: true, scrobbleThreshold: 5 });
+
+  await check('Cloud connect succeeds against the fake account', async () => {
+    await page.goto(BASE + '/#/account', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('input[type="password"]', { timeout: 15000 });
+    await page.fill('input[type="password"]', 'fake-token-for-tests');
+    await page.getByRole('button', { name: /Connect & sync/i }).click();
+    await page.waitForFunction(() => {
+      try { return JSON.parse(localStorage.getItem('vinyl:account') || '{}').lastPushAt > 0; } catch { return false; }
+    }, { timeout: 30000 });
+    return `connected · ${cloud.puts} push`;
+  });
+
+  await check('An idle signed-in app does not push in a loop', async () => {
+    const before = cloud.puts;
+    await page.waitForTimeout(40000);
+    const delta = cloud.puts - before;
+    assert(delta <= 1, `${delta} cloud pushes in 40s while nothing changed — sync is feeding itself`);
+    return `${delta} pushes in 40s idle`;
+  });
+
+  await check('Listening is recorded for every song, not just the first two', async () => {
+    // Four 12-second tracks played end to end in real time. No reload here:
+    // that would reset the injected deck durations.
+    await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+    await page.evaluate((ids) => {
+      window.__YT.startDelay = 0; window.__YT.speed = 1;
+      for (const id of ids) window.__YT.durations[id] = 12;
+    }, IDS);
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await page.locator('.track-row').nth(0).click();
+    await page.waitForTimeout(55000);
+    const hist = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:history') || '[]'));
+    const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:stats') || '{}'));
+    const played = Object.keys(stats).length;
+    assert(played >= 4, `only ${played} tracks reached the taste profile after 4 full plays`);
+    assert(hist.length >= 4, `history holds ${hist.length} entries`);
+    const wrong = hist.filter((h) => (h.seconds || 0) > 20);
+    assert(wrong.length === 0, `${wrong.length} entries credited more time than the 12s track holds`);
+    const q = await playQueue(page);
+    assert(q.index >= 3, `queue only reached index ${q.index} — playback stalled`);
+    return `${played} tracks · ${hist.length} entries · queue at ${q.index}`;
+  });
+
+  await check('A long song updates the taste profile while it plays', async () => {
+    await page.evaluate((ids) => { for (const id of ids) window.__YT.durations[id] = 300; }, IDS);
+    await page.locator('.track-row').nth(7).click();
+    await page.waitForTimeout(16000);
+    const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:stats') || '{}'));
+    const id = 'yt:' + IDS[7];
+    assert(stats[id], 'nothing recorded 16s into a 5-minute track — taste only learns at the end');
+    assert(stats[id].seconds >= 8, `only ${stats[id].seconds}s credited`);
+    return `${Math.round(stats[id].seconds)}s credited mid-track`;
+  });
+
+  await check('Cloud copy receives the new listening history', async () => {
+    await page.waitForTimeout(16000);
+    const body = cloud.body ? JSON.parse(cloud.body) : null;
+    assert(body, 'nothing was pushed');
+    assert((body.history || []).length >= 4, `cloud history has ${(body.history || []).length} entries`);
+    assert(Object.keys(body.stats || {}).length >= 4, 'cloud stats missing the new plays');
+    return `cloud holds ${body.history.length} plays`;
+  });
+
+  await check('A rejected push backs off instead of hammering GitHub', async () => {
+    // Simulate GitHub's secondary rate limit and make sure the client stops
+    // retrying immediately (it used to retry every debounce window forever).
+    const before = cloud.calls.length;
+    await page.unroute(/api\.github\.com/);
+    await page.route(/api\.github\.com/, (r) => {
+      cloud.calls.push({ method: r.request().method(), url: r.request().url(), at: Date.now() });
+      return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' }) });
+    });
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}');
+      s.volume = 0.4; localStorage.setItem('vinyl:settings', JSON.stringify(s));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(30000);
+    const attempts = cloud.calls.slice(before).filter((c) => c.method === 'PUT' || /contents/.test(c.url)).length;
+    assert(attempts <= 6, `${attempts} GitHub calls in 30s while rate-limited`);
+    return `${attempts} calls in 30s under a 403`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── D. Full-player controls respond (Edge included) ───────');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+  await page.locator('.track-row').nth(0).click();
+  await page.waitForTimeout(1200);
+  await page.locator('.pb-left').click();
+  await page.waitForSelector('.full-player.open', { timeout: 10000 });
+  await page.waitForTimeout(800);
+
+  const press = async (selector, jitter = 0) => {
+    const box = await page.locator(selector).first().boundingBox();
+    if (!box) throw new Error(`${selector} has no box`);
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    if (jitter) { await page.mouse.move(x + jitter, y + jitter); await page.mouse.move(x, y); }
+    await page.mouse.up();
+  };
+
+  await check('More button opens the track menu', async () => {
+    await press('.fp-header button[aria-label="More"]');
+    await page.waitForTimeout(500);
+    assert(await page.locator('.ctx-menu').count() > 0, 'menu did not open');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    assert(await page.locator('.ctx-menu').count() === 0, 'Escape did not close the menu');
+    assert(await page.locator('.full-player.open').count() === 1, 'Escape closed the menu AND the player sheet');
+    return 'menu opened · Escape closed only the menu';
+  });
+
+  await check('Header buttons survive a shaky press (3px jitter)', async () => {
+    await press('.fp-header button[aria-label="More"]', 3);
+    await page.waitForTimeout(500);
+    const opened = await page.locator('.ctx-menu').count();
+    assert(opened > 0, 'a 3px drag during the press swallowed the click');
+    await page.locator('.fp-title').click();
+    await page.waitForTimeout(300);
+    const p = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim());
+    assert(Number(p) > 0.95, `sheet progress left at ${p} after a jittered press`);
+    return 'click delivered · sheet still fully open';
+  });
+
+  await check('Shuffle / repeat / like buttons toggle', async () => {
+    await press('.fp-controls button[aria-label="Shuffle"]');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.fp-controls button[aria-label="Shuffle"]').getAttribute('class') || '').includes('active'), 'shuffle did not activate');
+    await press('.fp-controls button[aria-label="Repeat"]');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.fp-controls button[aria-label="Repeat"]').getAttribute('class') || '').includes('active'), 'repeat did not activate');
+    await press('.fp-left button[aria-label="Like"]');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.fp-left button[aria-label="Like"]').getAttribute('class') || '').includes('liked'), 'like did not activate');
+    return 'all three toggled';
+  });
+
+  await check('Play / pause button really pauses the deck', async () => {
+    await press('.fp-play');
+    await page.waitForTimeout(600);
+    const paused = await page.evaluate(() => window.__YT.decks.every((d) => d.state !== 1));
+    assert(paused, 'deck kept playing after pressing pause');
+    await press('.fp-play');
+    await page.waitForTimeout(600);
+    const resumed = await page.evaluate(() => window.__YT.decks.some((d) => d.state === 1));
+    assert(resumed, 'deck did not resume');
+    return 'pause + resume both work';
+  });
+
+  await check('Tab buttons switch panels', async () => {
+    for (const [label, sel] of [['Lyrics', '.lyrics, .lyrics-empty, .loading-wrap'], ['Audio lab', '.eq'], ['Queue', '.queue-item']]) {
+      await page.locator('.fp-tab', { hasText: label }).click();
+      await page.waitForTimeout(700);
+      assert(await page.locator(sel).count() > 0, `${label} panel did not render`);
+    }
+    return 'lyrics · audio lab · queue';
+  });
+
+  await check('Close button dismisses the sheet', async () => {
+    await press('.fp-header button[aria-label="Close"]');
+    await page.waitForTimeout(900);
+    assert(await page.locator('.full-player.open').count() === 0, 'sheet stayed open');
+    const p = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim());
+    assert(Number(p) < 0.05, `sheet progress stuck at ${p}`);
+    return 'closed cleanly';
+  });
+
+  await check('A closed sheet never intercepts clicks', async () => {
+    const hit = await page.evaluate(() => {
+      const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+      return el ? (el.closest('.full-player') ? 'full-player' : el.className || el.tagName) : 'none';
+    });
+    assert(hit !== 'full-player', `closed sheet is still the hit target at the viewport centre`);
+    const inert = await page.locator('.full-player').evaluate((el) => el.hasAttribute('inert') || getComputedStyle(el).pointerEvents === 'none' || getComputedStyle(el).visibility === 'hidden');
+    assert(inert, 'closed sheet is still interactive to pointer and keyboard');
+    return 'clicks pass through';
+  });
+
+  await check('Grabber drag still dismisses the sheet', async () => {
+    await page.locator('.pb-left').click();
+    await page.waitForSelector('.full-player.open', { timeout: 10000 });
+    await page.waitForTimeout(700);
+    const box = await page.locator('.fp-grabber').boundingBox();
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    const hit = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      return el ? String(el.className || el.tagName) : 'none';
+    }, { x: cx, y: cy });
+    assert(hit.includes('fp-grabber'), `the drag handle is not the hit target (got "${hit}")`);
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(cx, cy + i * 45);
+    await page.mouse.up();
+    await page.waitForTimeout(900);
+    assert(await page.locator('.full-player.open').count() === 0, 'drag-to-dismiss stopped working');
+    return 'drag dismiss works';
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── E. Keyboard does not double-fire on focused buttons ───');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+  await page.locator('.track-row').nth(0).click();
+  await page.waitForTimeout(1200);
+  await page.locator('.pb-left').click();
+  await page.waitForSelector('.full-player.open', { timeout: 10000 });
+  await page.waitForTimeout(700);
+
+  await check('Space on a focused control activates it once', async () => {
+    await page.locator('.fp-controls button[aria-label="Shuffle"]').focus();
+    const before = (await page.locator('.fp-controls button[aria-label="Shuffle"]').getAttribute('class') || '').includes('active');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(400);
+    const after = (await page.locator('.fp-controls button[aria-label="Shuffle"]').getAttribute('class') || '').includes('active');
+    assert(before !== after, 'Space did not activate the focused shuffle button');
+    const stillPlaying = await page.evaluate(() => window.__YT.decks.some((d) => d.state === 1));
+    assert(stillPlaying, 'Space also toggled playback behind the focused button');
+    return 'one action, playback untouched';
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── F. Edge conditions: touch + no registered properties ──');
+{
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 860 },
+    hasTouch: true,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0',
+  });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  // Pretend the engine cannot register custom properties, which is what makes
+  // --sheet-p non-animatable on older Edge builds.
+  await page.addInitScript(() => {
+    try { Object.defineProperty(CSS, 'registerProperty', { value: undefined, configurable: true }); } catch (e) { /* ignore */ }
+  });
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+  await page.locator('.track-row').nth(0).click();
+  await page.waitForTimeout(1200);
+
+  const sheetY = () => page.locator('.full-player').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+
+  await check('Fallback mode is detected and the sheet still opens', async () => {
+    assert(await page.evaluate(() => document.documentElement.dataset.sheetFallback === 'true'), 'fallback mode not engaged');
+    const box = await page.locator('.pb-left').boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForSelector('.full-player.open', { timeout: 10000 });
+    await page.waitForTimeout(900);
+    const top = await sheetY();
+    assert(top > 20 && top < 70, `sheet settled at y=${top}, expected the inset`);
+    return `fallback active · sheet at y=${top}`;
+  });
+
+  await check('Touch tap on the header More button opens the menu', async () => {
+    const box = await page.locator('.fp-header button[aria-label="More"]').boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(500);
+    assert(await page.locator('.ctx-menu').count() > 0, 'touch tap on More did nothing');
+    await page.locator('.fp-title').click();
+    await page.waitForTimeout(300);
+    return 'touch tap delivered';
+  });
+
+  await check('Touch taps on the transport controls work', async () => {
+    const box = await page.locator('.fp-play').boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(700);
+    assert(await page.evaluate(() => window.__YT.decks.every((d) => d.state !== 1)), 'touch pause did not reach the deck');
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(700);
+    assert(await page.evaluate(() => window.__YT.decks.some((d) => d.state === 1)), 'touch resume did not reach the deck');
+    return 'pause + resume by touch';
+  });
+
+  await check('Touch drag on the grabber dismisses the sheet', async () => {
+    const box = await page.locator('.fp-grabber').boundingBox();
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      const send = (type, yy) => target.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', clientX: x, clientY: yy, bubbles: true, isPrimary: true }));
+      send('pointerdown', y);
+      for (let i = 1; i <= 8; i++) send('pointermove', y + i * 45);
+      send('pointerup', y + 360);
+    }, { x: cx, y: cy });
+    await page.waitForTimeout(1000);
+    assert(await page.locator('.full-player.open').count() === 0, 'touch drag did not dismiss the sheet');
+    const top = await sheetY();
+    assert(top > 700, `sheet did not travel off-screen (y=${top})`);
+    return 'dismissed by touch drag';
+  });
+
+  await check('No page errors in Edge mode', async () => {
+    assert(errs.length === 0, errs.slice(0, 2).join(' | '));
+    return '0 page errors';
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── G. Layering and repeat-one ────────────────────────────');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page, { scrobbleThreshold: 4 });
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+  await page.locator('.track-row').nth(0).click();
+  await page.waitForTimeout(1200);
+  await page.locator('.pb-left').click();
+  await page.waitForSelector('.full-player.open', { timeout: 10000 });
+  await page.waitForTimeout(700);
+
+  await check('Escape closes a dialog without closing the sheet behind it', async () => {
+    await page.locator('.fp-header button[aria-label="More"]').click();
+    await page.waitForSelector('.ctx-menu', { timeout: 5000 });
+    await page.locator('.ctx-item', { hasText: 'Add to playlist' }).click();
+    await page.waitForSelector('.modal', { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    assert(await page.locator('.modal').count() === 0, 'Escape left the dialog open');
+    assert(await page.locator('.full-player.open').count() === 1, 'Escape also closed the player sheet');
+    return 'dialog closed · sheet intact';
+  });
+
+  await check('Repeat-one keeps counting each loop as a play', async () => {
+    await page.evaluate((ids) => { for (const id of ids) window.__YT.durations[id] = 10; }, IDS);
+    // off -> all -> one
+    await page.locator('.fp-controls button[aria-label="Repeat"]').click();
+    await page.locator('.fp-controls button[aria-label="Repeat"]').click();
+    await page.waitForTimeout(300);
+    await page.locator('.track-row').nth(2).click({ force: true }).catch(() => {});
+    await page.evaluate(() => { window.__YT.startDelay = 0; });
+    await page.waitForTimeout(26000);
+    const hist = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:history') || '[]'));
+    const byTrack = {};
+    for (const h of hist) byTrack[h.trackId] = (byTrack[h.trackId] || 0) + 1;
+    const loops = Math.max(0, ...Object.values(byTrack));
+    assert(loops >= 2, `repeat-one produced ${loops} entries for one track — loops are not being counted`);
+    return `${loops} looped plays recorded`;
+  });
+  await ctx.close();
+}
+
+await browser.close();
+const failed = results.filter((r) => r.status === 'FAIL');
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+if (failed.length) { console.log('FAILURES:\n' + failed.map((f) => ` · ${f.name}: ${f.info}`).join('\n')); process.exit(1); }
+console.log('REGRESSION_OK');

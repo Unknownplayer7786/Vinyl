@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library, useSettings } from '../state/library';
@@ -18,7 +18,7 @@ export default function FullPlayer() {
   const ui = useUI();
   const t = snap.current;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ startY: number; lastY: number; lastT: number; v: number; p: number } | null>(null);
+  const drag = useRef<{ startY: number; lastY: number; lastT: number; v: number; p: number; pointerId: number; active: boolean } | null>(null);
   // Keep the body mounted through the close transition, then unmount it: a
   // closed sheet must not run lyrics timers, a long queue or a canvas loop.
   const [renderBody, setRenderBody] = useState(ui.fullPlayerOpen);
@@ -34,39 +34,92 @@ export default function FullPlayer() {
 
   /* Drag the header down to dismiss. The gesture drives the same
      --sheet-p value the open/close transition uses, so the sheet, the
-     scrim and the recessed app behind it all move together in real time. */
+     scrim and the recessed app behind it all move together in real time.
+
+     Two rules make this safe for the buttons that live inside the header:
+       · a press that starts on a control is never a drag;
+       · the pointer is only captured once the finger has actually travelled
+         far enough to be a drag. Capturing on pointerdown retargets the
+         subsequent click to the header, which silently killed Close and More
+         (Chromium and Edge both do this, Edge more readily with touch). */
+  const DRAG_SLOP = 8;
   const setSheetP = (p: number) => {
     document.documentElement.style.setProperty('--sheet-p', String(p));
     if (drag.current) drag.current.p = p;
   };
-  const onDragStart = (e: React.PointerEvent) => {
-    if (!ui.fullPlayerOpen || e.button !== 0) return;
-    drag.current = { startY: e.clientY, lastY: e.clientY, lastT: performance.now(), v: 0, p: 1 };
-    document.documentElement.dataset.sheetDragging = 'true';
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
-  const onDragMove = (e: React.PointerEvent) => {
-    const d = drag.current;
-    if (!d) return;
-    const now = performance.now();
-    const dt = Math.max(1, now - d.lastT);
-    d.v = (e.clientY - d.lastY) / dt;
-    d.lastY = e.clientY; d.lastT = now;
-    const dy = Math.max(0, e.clientY - d.startY);
-    setSheetP(Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.55))));
-  };
-  const onDragEnd = () => {
+  const endDrag = useCallback((commit: boolean) => {
     const d = drag.current;
     if (!d) return;
     drag.current = null;
+    if (!d.active) return;                       // a plain tap: let the click through
     delete document.documentElement.dataset.sheetDragging;
+    if (!commit) { setSheetP(1); return; }
     if (d.p < 0.72 || d.v > 0.5) ui.setFullPlayerOpen(false);
-    else document.documentElement.style.setProperty('--sheet-p', '1');
+    else setSheetP(1);
+  }, [ui]);
+
+  const onDragStart = (e: React.PointerEvent) => {
+    if (!ui.fullPlayerOpen) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea, [role="button"], [role="slider"]')) return;
+    drag.current = {
+      startY: e.clientY, lastY: e.clientY, lastT: performance.now(),
+      v: 0, p: 1, pointerId: e.pointerId, active: false,
+    };
   };
-  const dragProps = { onPointerDown: onDragStart, onPointerMove: onDragMove, onPointerUp: onDragEnd, onPointerCancel: onDragEnd };
+
+  /* Movement is tracked on the window, not on the handle. The grabber is only
+     four pixels tall, so a quick flick leaves it before the slop threshold is
+     reached — with element-bound handlers the drag never started at all. No
+     pointer capture is used anywhere: capture retargets the click, which is
+     what made the header's own buttons stop working. */
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const d = drag.current;
+      if (!d || e.pointerId !== d.pointerId) return;
+      const dy = Math.max(0, e.clientY - d.startY);
+      if (!d.active) {
+        if (dy < DRAG_SLOP) return;
+        d.active = true;
+        document.documentElement.dataset.sheetDragging = 'true';
+      }
+      const now = performance.now();
+      const dt = Math.max(1, now - d.lastT);
+      d.v = (e.clientY - d.lastY) / dt;
+      d.lastY = e.clientY; d.lastT = now;
+      setSheetP(Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.55))));
+    };
+    const up = (e: PointerEvent) => {
+      if (drag.current && e.pointerId !== drag.current.pointerId) return;
+      endDrag(true);
+    };
+    // If the browser drops the pointer (Edge does this when a touch gesture
+    // becomes a scroll, or the window loses focus) the sheet must never be
+    // left half-open with transitions disabled.
+    const cancel = () => endDrag(false);
+    window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [endDrag]);
+  useEffect(() => {
+    if (!ui.fullPlayerOpen) { drag.current = null; delete document.documentElement.dataset.sheetDragging; }
+  }, [ui.fullPlayerOpen]);
+
+  const dragProps = { onPointerDown: onDragStart };
+  // A closed sheet must be invisible to hit-testing and to the keyboard, not
+  // merely translated off-screen.
+  const closedProps = ui.fullPlayerOpen ? {} : ({ inert: '' } as any);
 
   return (
-    <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} aria-hidden={!ui.fullPlayerOpen}>
+    <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} aria-hidden={!ui.fullPlayerOpen} {...closedProps}>
       <div className="fp-bg" />
       <div className="fp-grabber" {...dragProps} aria-hidden="true" />
       <div className="fp-header" {...dragProps}>

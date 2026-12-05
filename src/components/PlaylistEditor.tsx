@@ -4,6 +4,7 @@ import { useUI } from '../state/ui';
 import { useLibrary, library } from '../state/library';
 import { navigate } from '../state/router';
 import { toast } from '../state/toast';
+import { useEscape } from '../lib/useEscape';
 
 export default function PlaylistEditor() {
   const ui = useUI();
@@ -16,8 +17,9 @@ export default function PlaylistEditor() {
     if (existing) { setName(existing.name); setDesc(existing.description || ''); }
     else { setName(''); setDesc(''); }
   }, [id]);
-  if (!id) return null;
   const close = () => ui.setPlaylistEditorId(null);
+  useEscape(!!id, close);
+  if (!id) return null;
   const save = () => {
     if (!name.trim()) return;
     if (existing) {
@@ -36,7 +38,7 @@ export default function PlaylistEditor() {
   };
   return (
     <div className="modal-scrim" onClick={close}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Playlist details" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0 }}>{existing ? 'Edit playlist' : 'New playlist'}</h3>
           <button className="icon-btn" onClick={close}><X size={18} /></button>

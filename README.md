@@ -39,7 +39,7 @@ Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlay
 
 Hosted on GitHub Pages: **https://unknownplayer7786.github.io/Vinyl/**
 
-> The demo library uses royalty-free / CC audio from the MDN Web Audio examples so the player works even when public YouTube APIs are unavailable.
+> Nothing is pre-seeded. The home screen is a live regional music chart, and the personal rows are built from your own listening. If the public APIs are unreachable, Vinyl says so instead of showing filler.
 
 ## 🎯 Taste mapping & auto-sync (local, no account)
 
@@ -69,9 +69,30 @@ Browsers cannot call YouTube's private InnerTube API directly (CORS + bot checks
 
 1. **Direct audio** when a public Piped / Invidious instance can resolve a stream (best for EQ / crossfade / offline).
 2. **YouTube IFrame fallback** for remote tracks when direct extraction is blocked — playback still works through the official embedded player.
-3. **Local / demo audio** through the Web Audio engine, where the full equalizer, normalization and crossfade apply.
+3. **Local audio** through the Web Audio engine, where the full equalizer, normalization and crossfade apply.
 
 You can add your own Piped / Invidious instances or a CORS proxy in **Settings → Network** for more reliable streaming.
+
+**The song you pick is the song that plays.** Every play carries a generation token, so a slow resolve can never start a track you have already navigated away from. If a video refuses to embed, Vinyl looks for another upload of the *same recording* and otherwise stops on your choice with a Retry action — it never quietly substitutes a different song. Only a queue that is rolling on by itself may skip past a failure.
+
+**Listening is counted on the wall clock**, not on how often a timer fires, so a backgrounded or throttled tab (Edge efficiency mode, for example) still credits every second you heard. Plays reach your taste profile *while the song is playing*, and survive a pause, a tab switch or a closed window.
+
+## ✅ Tests
+
+```bash
+npx tsc -b --noEmit        # strict type check
+npx vitest run             # 113 unit tests
+node tests/full_audit.mjs      # 65 functional checks, every route and control
+node tests/regression_bugs.mjs # 28 checks: play ownership, sync pacing, Edge/touch sheet
+node tests/e2e.mjs             # playback, lyrics, queue, search, settings
+node tests/foryou_e2e.mjs      # taste mixes, save-to-library
+node tests/responsive_audit.mjs# 6 viewports x 7 routes, overflow + target sizes
+node tests/design_shots.mjs    # refreshes docs/design-*.png
+```
+
+Prefix any browser suite with `BASE=<url>` to run it against the live site.
+`regression_bugs.mjs` runs against a fake YouTube deck and a fake GitHub cloud,
+so it is deterministic, offline, and never touches a real account.
 
 ## 🛠️ Run locally
 

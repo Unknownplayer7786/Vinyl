@@ -973,3 +973,65 @@ button.taste-pill:hover { color: var(--text); border-color: var(--glass-border-a
 .pb-left { cursor: pointer; }
 .pb-meta { flex: 1 1 auto; min-width: 0; }
 .pb-title, .pb-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* =====================================================================
+   Sheet interaction hardening
+   ===================================================================== */
+
+/* A closed sheet must be out of the interaction path entirely — not merely
+   translated off-screen. Without this it stayed the hit target for the whole
+   viewport in some browsers and swallowed every click on the page behind it. */
+.full-player {
+  pointer-events: none;
+  visibility: hidden;
+  transition: box-shadow var(--dur) linear, visibility 0s linear var(--dur-slow);
+}
+.full-player.open {
+  pointer-events: auto;
+  visibility: visible;
+  transition: box-shadow var(--dur) linear, visibility 0s;
+}
+
+/* The header hosts real buttons. `touch-action: none` there made Edge treat a
+   tap as the start of a pan and drop the pointer; only the grabber, which is a
+   dedicated handle with no controls in it, needs to own the gesture. */
+.fp-header { touch-action: pan-y; }
+.fp-grabber { touch-action: none; }
+
+/* Registered custom properties are what let --sheet-p interpolate. Browsers
+   without them (older Edge/Chromium, embedded WebViews) still substitute the
+   value, but cannot animate it — so the sheet would jump or stick. This mode
+   drives the identical geometry with plain transitions, and still tracks the
+   finger exactly during a drag. */
+html[data-sheet-fallback="true"] { transition: none; }
+html[data-sheet-fallback="true"] .full-player {
+  transform: translate3d(0, 100%, 0);
+  transition: transform var(--dur-slow) var(--ease-sheet), box-shadow var(--dur) linear, visibility 0s linear var(--dur-slow);
+}
+html[data-sheet-fallback="true"] .full-player.open {
+  transform: translate3d(0, var(--sheet-inset), 0);
+  transition: transform var(--dur-slow) var(--ease-sheet), box-shadow var(--dur) linear, visibility 0s;
+}
+html[data-sheet-fallback="true"] .sheet-scrim { opacity: 0; transition: opacity var(--dur-slow) var(--ease-sheet); }
+html[data-sheet-fallback="true"] .sheet-scrim.active { opacity: .5; }
+html[data-sheet-fallback="true"] .nav-layer.sheet-open {
+  transform: scale(.92); border-radius: var(--r-sheet);
+  transition: transform var(--dur-slow) var(--ease-sheet), border-radius var(--dur-slow) var(--ease-sheet);
+}
+html[data-sheet-fallback="true"] .ambient-bg { opacity: 1; }
+html[data-sheet-fallback="true"][data-sheet-dragging="true"] .full-player {
+  transform: translate3d(0, calc((1 - var(--sheet-p)) * 100% + var(--sheet-p) * var(--sheet-inset)), 0);
+  transition: none;
+}
+html[data-sheet-fallback="true"][data-sheet-dragging="true"] .sheet-scrim { opacity: calc(.5 * var(--sheet-p)); transition: none; }
+html[data-sheet-fallback="true"][data-sheet-dragging="true"] .nav-layer.sheet-open {
+  transform: scale(calc(1 - .08 * var(--sheet-p))); transition: none;
+}
+
+/* The grabber is a static element and .fp-bg is absolutely positioned, so the
+   background painted over it and took every pointer event: the drag handle was
+   neither visible nor draggable. Lift it into the positioned layer and give it
+   a finger-sized hit area without changing how it looks. */
+.fp-bg { pointer-events: none; }
+.fp-grabber { position: relative; z-index: 3; }
+.fp-grabber::before { content: ''; position: absolute; left: -28px; right: -28px; top: -10px; bottom: -12px; }

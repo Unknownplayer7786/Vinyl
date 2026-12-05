@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRoute, navigate } from './state/router';
 import { useLibrary, useSettings, library } from './state/library';
 import { usePlayer, player } from './player/controller';
@@ -73,6 +73,10 @@ export default function App() {
   // position from one interpolated value (also updated live while dragging).
   useEffect(() => {
     const root = document.documentElement;
+    // Without registered custom properties --sheet-p cannot be interpolated;
+    // fall back to plain transforms so the sheet still animates and drags.
+    const canRegister = typeof CSS !== 'undefined' && typeof (CSS as any).registerProperty === 'function';
+    root.dataset.sheetFallback = canRegister ? 'false' : 'true';
     delete root.dataset.sheetDragging;
     root.style.setProperty('--sheet-p', ui.fullPlayerOpen ? '1' : '0');
   }, [ui.fullPlayerOpen]);
@@ -96,11 +100,20 @@ export default function App() {
     else root.style.setProperty('--accent', settings.accent);
   }, [dynamicAccent, settings.accent, settings.dynamicTheme]);
 
-  // keyboard shortcuts
+  // Keyboard shortcuts. The handler is registered once and reads the latest
+  // snapshot through a ref: re-binding four times a second (on every progress
+  // tick) dropped keystrokes that landed between teardown and setup.
+  const liveRef = useRef({ snap, ui });
+  liveRef.current = { snap, ui };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const { snap, ui } = liveRef.current;
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+      // A focused control owns Space/Enter. Handling them here as well fired
+      // two actions for one keypress — and preventDefault swallowed the
+      // button's own activation, so the control appeared dead.
+      if ((e.key === ' ' || e.key === 'Enter') && target.closest('button, a, [role="button"], select, summary')) return;
       switch (e.key) {
         case ' ': e.preventDefault(); player.toggle(); break;
         case 'ArrowRight': if (e.shiftKey) player.next(); else player.seek(snap.time + 5); break;
@@ -120,7 +133,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [snap.time, snap.volume, snap.shuffle, snap.repeat, ui]);
+  }, []);
 
   // drag & drop local files
   useEffect(() => {
