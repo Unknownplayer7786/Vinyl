@@ -25,11 +25,13 @@ import Downloads from './pages/Downloads';
 import History from './pages/History';
 import About from './pages/About';
 import ForYou from './pages/ForYou';
+import Account from './pages/Account';
 import { initAutoSync } from './lib/sync';
+import { initCloudSync, useAccount } from './state/account';
 import { importLocalFiles } from './lib/metadata';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
-import { Menu, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Cloud } from 'lucide-react';
 
 function applyTheme() {
   const s = library.getSnapshot().settings;
@@ -50,11 +52,13 @@ export default function App() {
   const settings = useSettings();
   const snap = usePlayer();
   const ui = useUI();
+  const acc = useAccount();
   const [dynamicAccent, setDynamicAccent] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
   useEffect(() => { applyTheme(); }, [settings.theme, settings.pureBlack, settings.animations, settings.blur, settings.compact, settings.accent]);
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
+  useEffect(() => initCloudSync(), []);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const fn = () => applyTheme();
@@ -132,6 +136,7 @@ export default function App() {
   else if (seg[0] === 'history') page = <History />;
   else if (seg[0] === 'about') page = <About />;
   else if (seg[0] === 'foryou') page = <ForYou />;
+  else if (seg[0] === 'account') page = <Account />;
   else page = <Home />;
 
   return (
@@ -148,6 +153,10 @@ export default function App() {
           <div className="topbar-right">
             <button className="chip desktop-only" onClick={() => navigate('/local')}>Local files</button>
             <button className="chip desktop-only" onClick={() => navigate('/stats')}>Stats</button>
+            <button className={`icon-btn cloud-topbar ${acc.token ? 'active' : ''}`} onClick={() => navigate('/account')} aria-label="Cloud account" title={acc.token ? `Synced as ${acc.login}` : 'Cloud account'}>
+              <Cloud size={19} />
+              {acc.token && <span className={`cloud-dot ${acc.status === 'error' ? 'err' : acc.status === 'syncing' ? 'busy' : ''}`} />}
+            </button>
           </div>
         </header>
         <main className="content" id="main-content">{page}</main>

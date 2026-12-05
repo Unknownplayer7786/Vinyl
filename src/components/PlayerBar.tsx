@@ -12,8 +12,11 @@ export default function PlayerBar() {
   const t = snap.current;
   const liked = t ? lib.liked.includes(t.id) : false;
   const RepeatIcon = snap.repeat === 'one' ? Repeat1 : Repeat;
+  const dur = snap.duration || t?.duration || 0;
+  const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
   return (
     <div className="player-bar glass">
+      <div className="pb-mobile-progress" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
       <div className="pb-left" onClick={() => t && ui.setFullPlayerOpen(true)}>
         {t ? <img className="pb-art" src={t.thumbnail || './vinyl.svg'} alt="" /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
         <div className="pb-meta">

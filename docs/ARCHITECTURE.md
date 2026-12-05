@@ -5,15 +5,16 @@ src/
   lib/          types, defaults, storage (localStorage + IndexedDB), API clients,
                 lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, demo, color,
                 taste.ts (local taste engine), recommend.ts (For You mix generator),
-                sync.ts (background auto-sync / release radar), syncUtils.ts (pure diff helpers)
+                sync.ts (background auto-sync / release radar), syncUtils.ts (pure diff helpers),
+                cloud.ts (GitHub private-repo cloud client), merge.ts (tombstone-aware library merge)
   player/       audio.ts (Web Audio dual-deck engine), youtube.ts (IFrame dual-deck),
                 controller.ts (queue, crossfade, automix, sleep, media session, stats)
-  state/        library.ts (persistent library store), router.ts (hash router),
-                ui.tsx (panels/modals), toast.ts
+  state/        library.ts (persistent library store), account.ts (cloud account + sync loop),
+                router.ts (hash router), ui.tsx (panels/modals), toast.ts
   components/   Sidebar, MobileNav, SearchBar, PlayerBar, FullPlayer, QueuePanel,
                 LyricsPanel, EqPanel, TrackRow/Card/Menu, modals, toasts, visualizer,
                 TasteProfileCard, SuggestionCard, DropsFeed
-  pages/        Home, Search, ForYou, Library, Playlist, Album, Artist, Stats, Settings,
+  pages/        Home, Search, ForYou, Account, Library, Playlist, Album, Artist, Stats, Settings,
                 LocalFiles, Downloads, History, About
   styles/       global.css (design tokens, responsive layout, themes)
 public/         manifest, service worker, icons
@@ -41,12 +42,19 @@ public/         manifest, service worker, icons
 - `syncUtils.ts` provides pure, unit-tested helpers: `diffNewTracks` (unseen ids vs. seen + baseline), `unionSeen`, `isBaselineRun` (first run seeds a baseline instead of flooding drops), and a concurrency-limited `mapLimit`.
 - New tracks become `Drop` entries (unread badges in the nav + For You feed) and are added to the library; auto-sync playlists also merge the new ids. Optional Notification API alerts. Sync state (`lastAt`, `nextAt`, `seen`, `error`) is persisted.
 
+## Cloud account (GitHub private repo)
+
+- `cloud.ts` talks to the GitHub REST API with a user-supplied token: `getViewer`, `ensureRepo` (creates the private `vinyl-cloud` repo on first connect), `pullCloud` / `pushCloud` (Contents API, base64 UTF-8, sha-based optimistic concurrency, large-file blob fallback). No third-party backend.
+- `merge.ts` deterministically unions two snapshots: collections merge by id (newest `addedAt`/`updatedAt` wins), history dedupes, stats take the most advanced device, settings take the newest edit. **Tombstones** (`track:`/`playlist:`/`like:`/`follow:`) propagate deletions, unlikes and unfollows across devices; likes carry timestamps so re-likes survive.
+- `account.ts` stores the token locally, runs a debounced push on library changes plus an interval/focus/online pull-merge-push loop, and exposes manual Sync / Upload / Restore. An `applyingRemote` guard prevents push loops.
+
 ## Persistence
 
 - `localStorage`: settings, tracks metadata, playlists, likes, history, stats, queue, search history, **followed artists, drops, sync state, daily suggestions**.
 - `IndexedDB` (`idb-keyval`): local file blobs and offline audio cache.
 - Service worker caches the app shell for offline launch.
-- JSON backup/restore includes the taste-related state (following, drops, sync) so a profile can be moved between devices manually. There is no automatic cross-device sync.
+- JSON backup/restore includes the taste-related state (following, drops, sync) and merge metadata (tombstones, likedAt, settingsUpdatedAt).
+- Optional cloud sync stores the same snapshot in the user's private GitHub repo; the token lives only in localStorage on each device.
 
 ## Routing
 

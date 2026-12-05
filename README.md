@@ -28,7 +28,9 @@ Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlay
 - **Library** — playlists, liked songs, albums, artists, local files, offline downloads, listening history and stats.
 - **Local audio** — drag & drop or import MP3 / FLAC / WAV / OGG / M4A / OPUS; tags and cover art are read when available.
 - **Personalization** — dark / light / system theme, pure-black AMOLED mode, dynamic accent from artwork, blur / glass, compact mode, reduced-motion support.
-- **Privacy** — everything is stored locally (localStorage + IndexedDB). No account, no telemetry, no cross-device sync. Export / import JSON backups (including your taste profile, follows and drops).
+- **Cloud account (free forever)** — optionally connect your GitHub account and your taste profile, playlists, likes, follows and history sync to a **private repo you own** (`vinyl-cloud`). Works on any device, merges changes automatically, propagates deletions. **No third-party cloud, no servers to host, no trials or free-tier limits** — just GitHub's free API.
+- **Privacy** — local-first (localStorage + IndexedDB), no telemetry. Cloud sync is opt-in and uses only your own private GitHub repo. Export / import JSON backups anytime.
+- **Fully responsive** — tuned for phones, tablets and desktops: large touch targets, bottom-sheet modals, a slim mini-player progress bar, no horizontal overflow from 320px to ultrawide, and 16px inputs to prevent iOS zoom.
 - **PWA** — installable, offline app shell, responsive from 320px phones to ultrawide desktops.
 
 ## 🚀 Live demo
@@ -46,7 +48,18 @@ Vinyl builds a **taste profile** entirely on your device:
 - **For You** generates mixes from the profile and enriches them with fresh catalog tracks, each labeled with a **% taste match**. Save any mix to your library or play it instantly.
 - **Release radar**: follow artists (manually or auto-followed from your top taste artists) and save remote playlists with **auto-sync**. A background loop (configurable interval, on-start, on-focus and on-online triggers) diffs new tracks against what you've already seen and adds them to a **New drops** feed. Optional desktop notifications.
 
-Everything lives in localStorage/IndexedDB. There is **no login, no server, and no cross-device sync** by design — this is a single-user, single-device personal player. Tune it all in **Settings → Personalization** and **Settings → Auto-sync & release radar**.
+Everything lives in localStorage/IndexedDB by default. Tune it all in **Settings → Personalization** and **Settings → Auto-sync & release radar**.
+
+## ☁️ Cloud account — free forever, no third-party service
+
+Vinyl can sync your whole library across devices using **your own GitHub account** as the backend:
+
+1. Open **Cloud account** (sidebar / the cloud icon in the top bar / Settings).
+2. Create a free GitHub token with **repo** access (one-click link provided) and paste it.
+3. Vinyl creates a **private** repo named `vinyl-cloud` and uploads your library to `vinyl-library.json`.
+4. On any other device, paste the same token — your taste profile, playlists, likes, follows and history download and stay in sync.
+
+**Why GitHub?** It's genuinely free with no trial or free-tier ceiling, you already own the account, and there's nothing to host or maintain. Changes merge automatically across devices (collections union, newest edit wins, deletions propagate via tombstones). The token is stored only in your browser and is sent only to GitHub — revoke it anytime. Local-first still applies: the app works fully offline and without an account.
 
 ## 🧠 How playback works
 

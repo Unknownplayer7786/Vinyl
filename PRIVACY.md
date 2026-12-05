@@ -7,7 +7,11 @@ Vinyl is a client-side application. It does not run a backend, collect telemetry
 - **localStorage**: settings, track metadata, playlists, liked songs, listening history, play stats, queue, search history, followed artists, release-radar drops, sync state, and your daily For You mixes.
 - **IndexedDB**: imported local audio files and offline audio cache.
 
-Your **taste profile is computed on-device** from this local data. It is never uploaded, and there is no account or cross-device sync.
+Your **taste profile is computed on-device** from this local data. By default nothing is uploaded and no account is required.
+
+## Optional cloud sync (your own GitHub repo)
+
+If you connect a cloud account, Vinyl stores your library snapshot in a **private GitHub repository you own** (`vinyl-cloud`). The GitHub token you paste is kept only in this browser's localStorage and is sent only to `api.github.com`. No Vinyl server exists and no third-party cloud is used. You can revoke the token or delete the repo at any time, and sign out keeps your local library intact.
 
 ## What leaves your device
 

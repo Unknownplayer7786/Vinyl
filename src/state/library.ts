@@ -16,6 +16,9 @@ export interface LibraryState {
   following: FollowedArtist[];
   drops: Drop[];
   sync: SyncState;
+  tombstones: Record<string, number>;
+  likedAt: Record<string, number>;
+  settingsUpdatedAt: number;
   ready: boolean;
 }
 
@@ -45,6 +48,9 @@ class LibraryStore {
       following: loadJSON<FollowedArtist[]>('following', []),
       drops: loadJSON<Drop[]>('drops', []),
       sync: { ...DEFAULT_SYNC, ...loadJSON<Partial<SyncState>>('sync', {}), running: false },
+      tombstones: loadJSON<Record<string, number>>('tombstones', {}),
+      likedAt: loadJSON<Record<string, number>>('likedAt', {}),
+      settingsUpdatedAt: loadJSON<number>('settingsUpdatedAt', 0),
       ready: true,
     };
     setApiContext({
@@ -80,23 +86,36 @@ class LibraryStore {
     saveJSON('following', this.state.following);
     saveJSON('drops', this.state.drops.slice(0, 400));
     saveJSON('sync', { ...this.state.sync, running: false });
+    saveJSON('tombstones', this.state.tombstones);
+    saveJSON('likedAt', this.state.likedAt);
+    saveJSON('settingsUpdatedAt', this.state.settingsUpdatedAt);
     saveSettings(this.state.settings);
   }
+
+  private tomb(key: string): Record<string, number> { return { ...this.state.tombstones, [key]: Date.now() }; }
+  private untomb(key: string): Record<string, number> { const t = { ...this.state.tombstones }; delete t[key]; return t; }
 
   // ---- tracks ----
   addTracks(tracks: Track[]) {
     const next = { ...this.state.tracks };
-    for (const t of tracks) next[t.id] = { ...next[t.id], ...t, addedAt: next[t.id]?.addedAt || Date.now() };
-    this.set({ tracks: next });
+    let tombstones = this.state.tombstones;
+    for (const t of tracks) {
+      next[t.id] = { ...next[t.id], ...t, addedAt: next[t.id]?.addedAt || Date.now() };
+      if (tombstones[`track:${t.id}`]) { tombstones = { ...tombstones }; delete tombstones[`track:${t.id}`]; }
+    }
+    this.set({ tracks: next, tombstones });
   }
   getTrack(id: string): Track | undefined { return this.state.tracks[id]; }
   getTracks(ids: string[]): Track[] { return ids.map((id) => this.state.tracks[id]).filter(Boolean) as Track[]; }
   removeTrack(id: string) {
     const next = { ...this.state.tracks }; delete next[id];
+    const likedAt = { ...this.state.likedAt }; delete likedAt[id];
     this.set({
       tracks: next,
       liked: this.state.liked.filter((x) => x !== id),
+      likedAt,
       playlists: this.state.playlists.map((p) => ({ ...p, trackIds: p.trackIds.filter((x) => x !== id) })),
+      tombstones: this.tomb(`track:${id}`),
     });
   }
   updateTrack(id: string, patch: Partial<Track>) {
@@ -107,8 +126,13 @@ class LibraryStore {
   // ---- likes ----
   isLiked(id: string) { return this.state.liked.includes(id); }
   toggleLike(id: string) {
-    const liked = this.state.liked.includes(id) ? this.state.liked.filter((x) => x !== id) : [id, ...this.state.liked];
-    this.set({ liked });
+    const now = Date.now();
+    if (this.state.liked.includes(id)) {
+      const likedAt = { ...this.state.likedAt }; delete likedAt[id];
+      this.set({ liked: this.state.liked.filter((x) => x !== id), likedAt, tombstones: this.tomb(`like:${id}`) });
+    } else {
+      this.set({ liked: [id, ...this.state.liked], likedAt: { ...this.state.likedAt, [id]: now }, tombstones: this.untomb(`like:${id}`) });
+    }
   }
 
   // ---- playlists ----
@@ -117,13 +141,13 @@ class LibraryStore {
       id: `playlist:${uid()}`, name, description, trackIds, createdAt: Date.now(), updatedAt: Date.now(),
       remoteId: remote?.remoteId, remoteKind: remote?.remoteKind, autoSync: remote?.autoSync ?? false,
     };
-    this.set({ playlists: [p, ...this.state.playlists] });
+    this.set({ playlists: [p, ...this.state.playlists], tombstones: this.untomb(`playlist:${p.id}`) });
     return p;
   }
   updatePlaylist(id: string, patch: Partial<Playlist>) {
     this.set({ playlists: this.state.playlists.map((p) => p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p) });
   }
-  deletePlaylist(id: string) { this.set({ playlists: this.state.playlists.filter((p) => p.id !== id) }); }
+  deletePlaylist(id: string) { this.set({ playlists: this.state.playlists.filter((p) => p.id !== id), tombstones: this.tomb(`playlist:${id}`) }); }
   addToPlaylist(id: string, trackIds: string[]) {
     this.set({ playlists: this.state.playlists.map((p) => p.id === id ? { ...p, trackIds: [...p.trackIds, ...trackIds.filter((t) => !p.trackIds.includes(t))], updatedAt: Date.now() } : p) });
   }
@@ -187,10 +211,10 @@ class LibraryStore {
   followArtist(artist: { id: string; name: string; thumbnail?: string }, auto = false) {
     if (this.isFollowing(artist.id)) return;
     const f: FollowedArtist = { id: artist.id, name: artist.name, thumbnail: artist.thumbnail, addedAt: Date.now(), auto };
-    this.set({ following: [f, ...this.state.following].slice(0, 60) });
+    this.set({ following: [f, ...this.state.following].slice(0, 60), tombstones: this.untomb(`follow:${artist.id}`) });
   }
   unfollowArtist(id: string) {
-    this.set({ following: this.state.following.filter((f) => f.id !== id) });
+    this.set({ following: this.state.following.filter((f) => f.id !== id), tombstones: this.tomb(`follow:${id}`) });
   }
   touchFollowed(id: string) {
     this.set({ following: this.state.following.map((f) => f.id === id ? { ...f, lastSyncAt: Date.now() } : f) });
@@ -227,7 +251,7 @@ class LibraryStore {
   // ---- settings ----
   updateSettings(patch: Partial<Settings>) {
     const settings = { ...this.state.settings, ...patch, eq: { ...this.state.settings.eq, ...(patch.eq || {}) } };
-    this.set({ settings });
+    this.set({ settings, settingsUpdatedAt: Date.now() });
     setApiContext({
       pipedInstances: settings.pipedInstances,
       invidiousInstances: settings.invidiousInstances,
@@ -250,6 +274,9 @@ class LibraryStore {
       following: this.state.following,
       drops: this.state.drops,
       sync: this.state.sync,
+      tombstones: this.state.tombstones,
+      likedAt: this.state.likedAt,
+      settingsUpdatedAt: this.state.settingsUpdatedAt,
     });
   }
   importBackup(data: BackupData) {
@@ -261,6 +288,7 @@ class LibraryStore {
       tracks,
       playlists: data.playlists || this.state.playlists,
       liked: data.liked || this.state.liked,
+      likedAt: data.likedAt || this.state.likedAt,
       history: data.history || this.state.history,
       stats,
       searchHistory: data.searchHistory || this.state.searchHistory,
@@ -268,21 +296,65 @@ class LibraryStore {
       following: data.following || this.state.following,
       drops: data.drops || this.state.drops,
       sync: { ...DEFAULT_SYNC, ...(data.sync || this.state.sync), running: false },
+      tombstones: { ...this.state.tombstones, ...(data.tombstones || {}) },
+      settingsUpdatedAt: data.settingsUpdatedAt || this.state.settingsUpdatedAt,
+    });
+  }
+  /** Apply an already-merged cloud snapshot exactly (used by cloud sync). */
+  applyCloud(data: BackupData) {
+    const tracks: Record<string, Track> = {};
+    for (const t of data.tracks || []) tracks[t.id] = t;
+    for (const t of DEMO_TRACKS) if (!tracks[t.id]) tracks[t.id] = t;
+    const stats: Record<string, PlayStat> = {};
+    for (const s of data.stats || []) stats[s.trackId] = s;
+    let playlists = data.playlists || [];
+    if (!playlists.some((p) => p.id === 'playlist:demo')) playlists = [demoPlaylist(), ...playlists];
+    this.set({
+      tracks,
+      playlists,
+      liked: data.liked || [],
+      likedAt: data.likedAt || {},
+      history: data.history || [],
+      stats,
+      searchHistory: data.searchHistory || [],
+      settings: { ...this.state.settings, ...(data.settings || {}) },
+      following: data.following || [],
+      drops: data.drops || [],
+      sync: { ...DEFAULT_SYNC, ...(data.sync || {}), running: false },
+      tombstones: data.tombstones || {},
+      settingsUpdatedAt: data.settingsUpdatedAt || this.state.settingsUpdatedAt,
+    });
+    setApiContext({
+      pipedInstances: this.state.settings.pipedInstances,
+      invidiousInstances: this.state.settings.invidiousInstances,
+      customProxy: this.state.settings.customProxy,
+      country: this.state.settings.country,
+      safeSearch: this.state.settings.safeSearch,
     });
   }
   resetAll() {
+    const now = Date.now();
+    const tombstones = { ...this.state.tombstones };
+    for (const id of Object.keys(this.state.tracks)) tombstones[`track:${id}`] = now;
+    for (const p of this.state.playlists) tombstones[`playlist:${p.id}`] = now;
+    for (const id of this.state.liked) tombstones[`like:${id}`] = now;
+    for (const f of this.state.following) tombstones[`follow:${f.id}`] = now;
     const tracks: Record<string, Track> = {};
-    for (const t of DEMO_TRACKS) tracks[t.id] = t;
+    for (const t of DEMO_TRACKS) { tracks[t.id] = t; delete tombstones[`track:${t.id}`]; }
+    const demo = demoPlaylist();
+    delete tombstones[`playlist:${demo.id}`];
     this.set({
       tracks,
-      playlists: [demoPlaylist()],
+      playlists: [demo],
       liked: [],
+      likedAt: {},
       history: [],
       stats: {},
       searchHistory: [],
       following: [],
       drops: [],
       sync: { ...DEFAULT_SYNC },
+      tombstones,
     });
   }
 }

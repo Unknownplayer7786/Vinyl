@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles } from 'lucide-react';
+import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, Cloud } from 'lucide-react';
 import { useLibrary } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
@@ -12,6 +12,7 @@ export default function Sidebar() {
     { path: '/', label: 'Home', icon: Home },
     { path: '/search', label: 'Search', icon: Search },
     { path: '/foryou', label: 'For You', icon: Sparkles },
+    { path: '/account', label: 'Cloud account', icon: Cloud },
     { path: '/library', label: 'Library', icon: Library },
     { path: '/stats', label: 'Stats', icon: BarChart3 },
     { path: '/settings', label: 'Settings', icon: Settings },

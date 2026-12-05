@@ -182,4 +182,8 @@ export interface BackupData {
   following?: FollowedArtist[];
   drops?: Drop[];
   sync?: SyncState;
+  // Cloud-sync merge metadata
+  tombstones?: Record<string, number>; // key -> deletedAt (track:/playlist:/like:/follow:)
+  likedAt?: Record<string, number>; // trackId -> likedAt
+  settingsUpdatedAt?: number;
 }

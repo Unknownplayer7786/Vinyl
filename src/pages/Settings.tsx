@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio } from 'lucide-react';
+import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud } from 'lucide-react';
+import { useAccount } from '../state/account';
 import { syncNow, requestSyncNotifications } from '../lib/sync';
 import { refreshSuggestions } from '../lib/recommend';
 import { formatRelative } from '../lib/format';
@@ -28,6 +29,7 @@ function Range({ value, min, max, step, onChange, suffix }: { value: number; min
 export default function Settings() {
   const s = useSettings();
   const lib = useLibrary();
+  const acc = useAccount();
   const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState(0);
   React.useEffect(() => { storageEstimate().then((e) => setUsage(e.usage)); }, []);
@@ -45,6 +47,13 @@ export default function Settings() {
   return (
     <div style={{ maxWidth: 820 }}>
       <div className="page-header"><div><h1 className="page-title">Settings</h1><div className="page-sub">Everything is stored locally in your browser.</div></div></div>
+
+      <div className="settings-section">
+        <h3><Cloud size={17} /> Cloud account</h3>
+        <Row label="Sync across devices" desc={acc.token ? `Connected as ${acc.login} — your library syncs to a private GitHub repo (free forever).` : 'Connect your GitHub account to sync your taste profile, playlists and history anywhere — free, no third-party cloud.'}>
+          <button className="btn secondary small" onClick={() => navigate('/account')}>{acc.token ? 'Manage' : 'Connect'}</button>
+        </Row>
+      </div>
 
       <div className="settings-section">
         <h3><Palette size={17} /> Appearance</h3>

@@ -38,6 +38,8 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Music recognition | ⚠️ Not portable | Needs mic + recognition API |
 | AI translation / content filter | ✅ Optional translation; content filters | AI provider keys not bundled |
 | Backup / restore | ✅ JSON export / import | |
+| Account / cross-device sync | ✅ GitHub-backed cloud account (private repo) | Free forever, no third-party cloud; merge + deletion propagation; opt-in |
+| Responsive mobile UI | ✅ Phone/tablet/desktop, touch targets, bottom sheets | 320px → ultrawide, no horizontal overflow |
 | PWA / widgets | ✅ Installable PWA + offline shell | Android widgets not applicable |
 
 ## Honest limitations
@@ -46,5 +48,5 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 - Public instances can be rate-limited or bot-blocked. Add your own instances or a CORS proxy in Settings → Network.
 - EQ / normalization / true crossfade apply to the Web Audio path (local, demo, direct streams). The YouTube IFrame path uses its own audio pipeline.
 - No telemetry, no accounts, no bundled credentials.
-- Taste mapping and auto-sync are **local to the browser/device**. There is intentionally no login or cross-device sync; use JSON backup/restore to move your profile between devices.
+- Taste mapping and the release radar are computed **local to the browser/device**. Optional cloud sync uses your own private GitHub repo (`vinyl-cloud`) — free forever, no third-party service. Without an account, use JSON backup/restore to move your profile manually.
 - Auto-sync depends on the same public Piped / Invidious instances as search; when they are unreachable, sync reports a non-fatal error and retries on the next interval.
