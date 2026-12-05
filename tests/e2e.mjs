@@ -63,7 +63,20 @@ await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded' });
 await page.waitForTimeout(800);
 console.log('SETTINGS_SECTIONS', await page.locator('.settings-section').count());
 
-console.log('CONSOLE_ERRORS', JSON.stringify(errors.slice(0, 12)));
+// Separate our own failures from upstream noise. YouTube's embedded player
+// emits ad-telemetry CORS errors and report-only CSP notices from inside its
+// own frame; they are not actionable here and would bury a real regression.
+const host = new URL(BASE).host;
+const ours = errors.filter((t) => {
+  if (/^\[Report Only\]/.test(t)) return false;
+  if (/^Failed to load resource/.test(t)) return false;
+  if (/Permissions policy violation/.test(t)) return false;
+  const urls = t.match(/https?:\/\/[^\s'"]+/g) || [];
+  if (urls.length && !urls[0].includes(host)) return false;
+  return true;
+});
+console.log('UPSTREAM_NOISE', errors.length - ours.length);
+console.log('CONSOLE_ERRORS', JSON.stringify(ours.slice(0, 8).map((t) => t.slice(0, 200))));
 await browser.close();
 if (!pbTitle || pbTitle === 'Nothing playing') { console.error('FAIL: chart playback did not start'); process.exit(1); }
 console.log('E2E_OK');
