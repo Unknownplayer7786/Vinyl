@@ -133,13 +133,17 @@ await check('Previous restarts a track past 3s', async () => {
 });
 await check('Previous steps back from the start', async () => {
   const title = await page.locator('.pb-title').first().textContent();
+  // Pause first: a stopped clock cannot drift past the 3s restart threshold
+  // while the seek settles, which is what made this racy on a slow network.
+  await page.locator('.pb-center .play-btn').click(); await page.waitForTimeout(900);
   await setInput(page.locator('.pb-progress .progress-range'), 0);
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1200);
+  const at = await page.locator('.pb-progress .time').first().textContent();
   await page.locator('.pb-center button[aria-label="Previous"]').click();
-  await page.waitForTimeout(5000);
+  await page.waitForTimeout(6000);
   const back = await page.locator('.pb-title').first().textContent();
-  assert(back !== title, `did not step back (still "${back}")`);
-  return `back to ${back.slice(0, 24)}`;
+  assert(back !== title, `did not step back from ${at} (still "${back}")`);
+  return `from ${at} back to ${back.slice(0, 24)}`;
 });
 await check('Seek bar', async () => {
   await setInput(page.locator('.pb-progress .progress-range'), 30);
@@ -149,6 +153,9 @@ await check('Seek bar', async () => {
   return `at ${t}`;
 });
 await check('Shuffle & repeat toggles', async () => {
+  if (await attr('.pb-center .play-btn', 'aria-label') === 'Play') {
+    await page.locator('.pb-center .play-btn').click(); await page.waitForTimeout(1500);
+  }
   await page.locator('.pb-center button[aria-label="Shuffle"]').click(); await page.waitForTimeout(400);
   assert((await attr('.pb-center button[aria-label="Shuffle"]', 'class')).includes('active'), 'shuffle not active');
   await page.locator('.pb-center button[aria-label="Repeat"]').click(); await page.waitForTimeout(400);
