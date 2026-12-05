@@ -84,14 +84,15 @@ describe('ListenTracker — wall-clock accounting', () => {
 });
 
 describe('library.recordListen — one entry per session', () => {
-  beforeEach(() => { library.resetAll(); });
+  let now = Date.now();
+  beforeEach(() => { library.resetAll(); now = Date.now(); });
 
   it('upserts instead of stacking duplicates', () => {
     const t = T('a');
     library.addTracks([t]);
-    library.recordListen(t, { at: 5000, seconds: 30, duration: 200, completed: 0.15 });
-    library.recordListen(t, { at: 5000, seconds: 60, duration: 200, completed: 0.3 });
-    library.recordListen(t, { at: 5000, seconds: 200, duration: 200, completed: 1 });
+    library.recordListen(t, { at: now, seconds: 30, duration: 200, completed: 0.15 });
+    library.recordListen(t, { at: now, seconds: 60, duration: 200, completed: 0.3 });
+    library.recordListen(t, { at: now, seconds: 200, duration: 200, completed: 1 });
     const s = library.getSnapshot();
     expect(s.history.length).toBe(1);
     expect(s.history[0].seconds).toBe(200);
@@ -102,8 +103,8 @@ describe('library.recordListen — one entry per session', () => {
   it('counts separate sessions separately', () => {
     const t = T('b');
     library.addTracks([t]);
-    library.recordListen(t, { at: 1000, seconds: 200, duration: 200, completed: 1 });
-    library.recordListen(t, { at: 9000, seconds: 200, duration: 200, completed: 1 });
+    library.recordListen(t, { at: now, seconds: 200, duration: 200, completed: 1 });
+    library.recordListen(t, { at: now + 60000, seconds: 200, duration: 200, completed: 1 });
     const s = library.getSnapshot();
     expect(s.history.length).toBe(2);
     expect(s.stats['b'].count).toBe(2);
@@ -113,7 +114,7 @@ describe('library.recordListen — one entry per session', () => {
   it('a skip does not count as a play', () => {
     const t = T('c');
     library.addTracks([t]);
-    library.recordListen(t, { at: 1000, seconds: 6, duration: 200, completed: 0.03, skipped: true });
+    library.recordListen(t, { at: now, seconds: 6, duration: 200, completed: 0.03, skipped: true });
     const s = library.getSnapshot();
     expect(s.stats['c'].count).toBe(0);
     expect(s.stats['c'].skips).toBe(1);
@@ -123,8 +124,8 @@ describe('library.recordListen — one entry per session', () => {
   it('promoting a checkpoint to a skip adjusts the counters once', () => {
     const t = T('d');
     library.addTracks([t]);
-    library.recordListen(t, { at: 1000, seconds: 30, duration: 200, completed: 0.15 });
-    library.recordListen(t, { at: 1000, seconds: 32, duration: 200, completed: 0.16, skipped: true });
+    library.recordListen(t, { at: now, seconds: 30, duration: 200, completed: 0.15 });
+    library.recordListen(t, { at: now, seconds: 32, duration: 200, completed: 0.16, skipped: true });
     const s = library.getSnapshot();
     expect(s.history.length).toBe(1);
     expect(s.stats['d'].skips).toBe(1);
@@ -135,18 +136,36 @@ describe('library.recordListen — one entry per session', () => {
   it('ignores a write that changes nothing', () => {
     const t = T('e');
     library.addTracks([t]);
-    library.recordListen(t, { at: 1000, seconds: 40, duration: 200, completed: 0.2 });
+    library.recordListen(t, { at: now, seconds: 40, duration: 200, completed: 0.2 });
     let notifications = 0;
     const un = library.subscribe(() => notifications++);
-    library.recordListen(t, { at: 1000, seconds: 40, duration: 200, completed: 0.2 });
+    library.recordListen(t, { at: now, seconds: 40, duration: 200, completed: 0.2 });
     un();
     expect(notifications).toBe(0);
+  });
+
+  it('does not resurrect a session that was running when history was cleared', () => {
+    const t = T('g');
+    library.addTracks([t]);
+    const at = Date.now() - 30000;
+    library.recordListen(t, { at, seconds: 30, duration: 200, completed: 0.15 });
+    library.clearHistory();
+    library.recordListen(t, { at, seconds: 45, duration: 200, completed: 0.22 });
+    expect(library.getSnapshot().history.length).toBe(0);
+  });
+
+  it('records a fresh session normally after a clear', () => {
+    const t = T('h');
+    library.addTracks([t]);
+    library.clearHistory();
+    library.recordListen(t, { at: Date.now() + 5, seconds: 40, duration: 200, completed: 0.2 });
+    expect(library.getSnapshot().history.length).toBe(1);
   });
 
   it('rejects sub-second noise', () => {
     const t = T('f');
     library.addTracks([t]);
-    library.recordListen(t, { at: 1000, seconds: 0.4, duration: 200 });
+    library.recordListen(t, { at: now, seconds: 0.4, duration: 200 });
     expect(library.getSnapshot().history.length).toBe(0);
   });
 });

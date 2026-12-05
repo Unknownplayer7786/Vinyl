@@ -19,6 +19,9 @@ export interface LibraryState {
   tombstones: Record<string, number>;
   likedAt: Record<string, number>;
   settingsUpdatedAt: number;
+  /** Local-only: sessions started before this instant must not resurrect
+   *  themselves after the user clears their history or stats. */
+  tasteClearedAt: number;
   ready: boolean;
 }
 
@@ -63,6 +66,7 @@ class LibraryStore {
       tombstones: purged.tombstones,
       likedAt: purged.likedAt,
       settingsUpdatedAt: loadJSON<number>('settingsUpdatedAt', 0),
+      tasteClearedAt: 0,
       ready: true,
     };
     if (purged.changed) this.scheduleSave();
@@ -222,6 +226,9 @@ class LibraryStore {
    */
   recordListen(track: Track, s: { at: number; seconds: number; duration?: number; completed?: number; skipped?: boolean }) {
     if (!s.at || s.seconds < 1) return;
+    // The user wiped their listening data while this song was playing: the
+    // session that is still running must not immediately put itself back.
+    if (s.at < this.state.tasteClearedAt) return;
     const idx = this.state.history.findIndex((h) => h.trackId === track.id && h.at === s.at);
     const prevEntry = idx >= 0 ? this.state.history[idx] : null;
     const skipped = !!s.skipped;
@@ -265,9 +272,9 @@ class LibraryStore {
       stats: { ...this.state.stats, [track.id]: stat },
     });
   }
-  clearHistory() { this.set({ history: [] }); }
-  clearStats() { this.set({ stats: {} }); }
-  resetTaste() { this.set({ history: [], stats: {} }); }
+  clearHistory() { this.set({ history: [], tasteClearedAt: Date.now() }); }
+  clearStats() { this.set({ stats: {}, tasteClearedAt: Date.now() }); }
+  resetTaste() { this.set({ history: [], stats: {}, tasteClearedAt: Date.now() }); }
 
   // ---- following / release radar ----
   isFollowing(id: string) { return this.state.following.some((f) => f.id === id); }

@@ -81,9 +81,9 @@ You can add your own Piped / Invidious instances or a CORS proxy in **Settings â
 
 ```bash
 npx tsc -b --noEmit        # strict type check
-npx vitest run             # 113 unit tests
+npx vitest run             # 115 unit tests
 node tests/full_audit.mjs      # 65 functional checks, every route and control
-node tests/regression_bugs.mjs # 28 checks: play ownership, sync pacing, Edge/touch sheet
+node tests/regression_bugs.mjs # 31 checks: play ownership, sync pacing, Edge/touch sheet
 node tests/e2e.mjs             # playback, lyrics, queue, search, settings
 node tests/foryou_e2e.mjs      # taste mixes, save-to-library
 node tests/responsive_audit.mjs# 6 viewports x 7 routes, overflow + target sizes

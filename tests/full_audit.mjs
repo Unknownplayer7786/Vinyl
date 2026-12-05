@@ -526,6 +526,9 @@ const realConsole = consoleErrors.filter((t) => {
   // YouTube's own iframe probes the Compute Pressure API, which our permissions
   // policy does not grant. It is their code inside their frame, not ours.
   if (/Permissions policy violation/.test(t)) return false;
+  // Report-only CSP notices raised inside YouTube's own frame. They block
+  // nothing, carry no URL of ours, and are not actionable from this app.
+  if (/^\[Report Only\]/.test(t)) return false;
   const target = urlsIn(t)[0];   // the request URL comes first, our origin second
   if (target && !isLocal(target)) return false;  // upstream CORS/5xx, handled by fallbacks
   return true;
