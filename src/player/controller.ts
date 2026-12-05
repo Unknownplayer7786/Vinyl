@@ -22,6 +22,10 @@ class PlayerController {
   private playStartedAt = 0;
   private playedSeconds = 0;
   private errorCount = 0;
+  // A seek is optimistic: the engine (YouTube especially) keeps reporting the
+  // old position until it completes. Without this guard the 250ms poll would
+  // snap the progress bar back and make `prev()` misread where we are.
+  private seekGuard: { target: number; until: number } | null = null;
   private crossfadeTimer: any = null;
   private shuffleSeed: number[] = [];
   private state: PlayerSnapshot;
@@ -166,6 +170,7 @@ class PlayerController {
   }
 
   private async playCurrent(crossfade: number) {
+    this.seekGuard = null;   // a new track starts its own clock
     const track = this.state.current;
     if (!track) return;
     this.finishStats();
@@ -331,6 +336,7 @@ class PlayerController {
     const time = clamp(t, 0, d || t);
     if (this.state.engine === 'audio') this.audio.seek(time);
     else if (this.state.engine === 'youtube') this.yt.seek(time);
+    this.seekGuard = { target: time, until: Date.now() + 2000 };
     this.set({ time });
     this.updateMediaSession();
   }
@@ -404,7 +410,14 @@ class PlayerController {
 
   private poll() {
     if (!this.state.current) return;
-    const time = this.state.engine === 'audio' ? this.audio.getTime() : this.state.engine === 'youtube' ? this.yt.getTime() : 0;
+    const reported = this.state.engine === 'audio' ? this.audio.getTime() : this.state.engine === 'youtube' ? this.yt.getTime() : 0;
+    let time = reported;
+    if (this.seekGuard) {
+      // Hold the requested position until the engine catches up (or the guard
+      // expires, so a failed seek can never freeze the clock).
+      if (Math.abs(reported - this.seekGuard.target) <= 1.5 || Date.now() > this.seekGuard.until) this.seekGuard = null;
+      else time = this.seekGuard.target;
+    }
     const duration = (this.state.engine === 'audio' ? this.audio.getDuration() : this.state.engine === 'youtube' ? this.yt.getDuration() : 0) || this.state.current.duration || 0;
     if (this.state.playing) this.playedSeconds += 0.25;
     this.set({ time, duration });

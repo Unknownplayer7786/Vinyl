@@ -118,17 +118,28 @@ await check('Next advances the queue', async () => {
   assert(before !== after, 'track did not change');
   return `${before.slice(0, 22)} → ${after.slice(0, 22)}`;
 });
-await check('Previous restarts, then steps back', async () => {
-  // >3s in: previous restarts the current track (standard player behaviour)
+await check('Previous restarts a track past 3s', async () => {
+  // Seek well past the 3s threshold so the assertion cannot race the clock.
+  await setInput(page.locator('.pb-progress .progress-range'), 30);
+  await page.waitForTimeout(1800);
   const title = await page.locator('.pb-title').first().textContent();
-  await page.locator('.pb-center button[aria-label="Previous"]').click(); await page.waitForTimeout(2500);
-  assert(await page.locator('.pb-title').first().textContent() === title, 'restarted track changed');
-  const restarted = await page.locator('.pb-progress .time').first().textContent();
-  // <3s in: previous steps to the earlier track
-  await page.locator('.pb-center button[aria-label="Previous"]').click(); await page.waitForTimeout(5000);
+  await page.locator('.pb-center button[aria-label="Previous"]').click();
+  await page.waitForTimeout(1800);
+  assert(await page.locator('.pb-title').first().textContent() === title, 'restart changed the track');
+  const t = await page.locator('.pb-progress .time').first().textContent();
+  const secs = Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
+  assert(secs < 6, `did not restart (at ${t})`);
+  return `restarted to ${t}`;
+});
+await check('Previous steps back from the start', async () => {
+  const title = await page.locator('.pb-title').first().textContent();
+  await setInput(page.locator('.pb-progress .progress-range'), 0);
+  await page.waitForTimeout(900);
+  await page.locator('.pb-center button[aria-label="Previous"]').click();
+  await page.waitForTimeout(5000);
   const back = await page.locator('.pb-title').first().textContent();
   assert(back !== title, `did not step back (still "${back}")`);
-  return `restart at ${restarted}, then back to ${back.slice(0, 22)}`;
+  return `back to ${back.slice(0, 24)}`;
 });
 await check('Seek bar', async () => {
   await setInput(page.locator('.pb-progress .progress-range'), 30);

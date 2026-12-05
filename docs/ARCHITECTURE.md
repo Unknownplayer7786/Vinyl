@@ -100,3 +100,16 @@ the next pull. It is idempotent and a no-op on a clean library.
   on every play added latency and console errors before falling back to the
   YouTube player anyway. Extraction runs only when a custom proxy or custom
   instances are configured; otherwise the YouTube engine starts immediately.
+
+## Playback position (`src/player/controller.ts`)
+
+`seek()` updates the UI position optimistically, but the engine — YouTube in
+particular — keeps reporting the *old* position until the seek completes. The
+250ms poll used to overwrite the optimistic value with that stale report, which
+made the progress bar snap back and made `prev()` misread the position (it
+restarts a track past 3s, otherwise steps to the previous one, so a stale clock
+turned "step back" into a second restart).
+
+A `seekGuard` now holds the requested position until the engine reports a value
+within 1.5s of it, or until a 2s timeout expires so a failed seek can never
+freeze the clock. The guard is cleared whenever a new track starts.
