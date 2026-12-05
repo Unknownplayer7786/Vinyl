@@ -145,9 +145,25 @@ crossfade.
 
 `active` now moves to the incoming deck immediately (so seek/pause/time never
 address the song that is fading out) and the fade keeps its own `fadeFrom`
-reference. `play()` resolves only when the deck really reports `PLAYING`, rejects
-on `onError`, and times out after 25s, so `loading` is truthful. A superseded
-play throws `StalePlayback`, which callers ignore.
+reference.
+
+`play()` resolves `true` when the deck reports `PLAYING` and `false` as soon as it
+reports `BUFFERING` — the deck has accepted the video, so control belongs back
+with the user immediately. The controller sets `playing: true` (the intent) and
+keeps `loading: true` until sound is confirmed, so an ad break or a slow CDN shows
+a spinner on a live Pause button instead of a player that looks dead. Waiting for
+`PLAYING` alone turned a YouTube ad break into a 25-second hang, then another
+25 seconds on an alternative upload.
+
+A deck that reports `UNSTARTED` / `CUED` while playback was requested has stalled
+(autoplay policy, an ad that could not render, Edge tracking prevention): it is
+nudged with `playVideo()` up to twice. A deck that never reacts at all fails after
+12s; one that loads but never produces sound fails after 30s and offers another
+upload. A superseded play throws `StalePlayback`, which callers ignore.
+
+Engine events carry the origin of the play that is currently loaded
+(`playOrigin`). An `onError` arriving after the promise had settled used to be
+attributed to `'auto'`, which let a user's own pick be skipped after all.
 
 ## Listening accounting (`src/player/listen.ts`)
 
