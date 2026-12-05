@@ -31,8 +31,12 @@ interface Deck {
   el: HTMLDivElement;
   /** A retired deck is fading out or stopped: its events drive nothing. */
   retired: boolean;
-  settle: ((ok: boolean, err?: Error) => void) | null;
+  settle: ((started: boolean, err?: Error) => void) | null;
   startTimer: any;
+  watchdog: any;
+  sawState: boolean;
+  sawPlaying: boolean;
+  nudges: number;
 }
 
 export type YtEvent = { type: 'ended' } | { type: 'error'; code: number } | { type: 'playing' } | { type: 'paused' } | { type: 'buffering' };
@@ -42,8 +46,12 @@ export class StalePlayback extends Error {
   constructor() { super('Superseded by a newer track'); this.name = 'StalePlayback'; }
 }
 
-/** How long to wait for a deck to actually start before giving up. */
-const START_TIMEOUT = 25000;
+/** No reaction at all from the deck within this window means it is dead. */
+const LOAD_TIMEOUT = 12000;
+/** Loaded but never produced sound: offer another upload instead of hanging. */
+const SILENT_TIMEOUT = 30000;
+/** Autoplay stalls are common (Edge tracking prevention, ad breaks). Nudge twice. */
+const MAX_NUDGES = 2;
 
 export class YouTubeEngine {
   private decks: Deck[] = [];
@@ -55,6 +63,7 @@ export class YouTubeEngine {
   private fadeFrom: Deck | null = null;
   private fadeSeconds = 0;
   private generation = 0;
+  private expectPlaying = false;
   private listeners = new Set<(e: YtEvent) => void>();
   private container: HTMLDivElement;
   private created = false;
@@ -77,7 +86,7 @@ export class YouTubeEngine {
     const make = (idx: number) => new Promise<void>((resolve) => {
       const el = document.createElement('div');
       this.container.appendChild(el);
-      const deck: Deck = { player: null, ready: false, videoId: null, el, retired: true, settle: null, startTimer: null };
+      const deck: Deck = { player: null, ready: false, videoId: null, el, retired: true, settle: null, startTimer: null, watchdog: null, sawState: false, sawPlaying: false, nudges: 0 };
       this.decks[idx] = deck;
       deck.player = new window.YT.Player(el, {
         width: 320, height: 180,
@@ -96,17 +105,26 @@ export class YouTubeEngine {
 
   private isCurrent(deck: Deck) { return this.decks[this.active] === deck && !deck.retired; }
 
-  private settle(deck: Deck, ok: boolean, err?: Error) {
+  private settle(deck: Deck, started: boolean, err?: Error) {
     clearTimeout(deck.startTimer);
     deck.startTimer = null;
     const fn = deck.settle;
     deck.settle = null;
-    fn?.(ok, err);
+    fn?.(started, err);
+  }
+
+  private clearTimers(deck: Deck) {
+    clearTimeout(deck.startTimer); deck.startTimer = null;
+    clearTimeout(deck.watchdog); deck.watchdog = null;
   }
 
   private onState(deck: Deck, state: number) {
     const PS = window.YT.PlayerState;
+    deck.sawState = true;
     if (state === PS.PLAYING) {
+      deck.sawPlaying = true;
+      deck.nudges = 0;
+      this.clearTimers(deck);
       this.settle(deck, true);
       // The incoming deck is live: begin the fade and retire the outgoing one.
       if (this.isCurrent(deck) && this.fadeFrom) this.startFade(deck, this.fadeFrom);
@@ -117,13 +135,30 @@ export class YouTubeEngine {
     // reach the controller — that is what used to advance the queue twice at
     // every crossfade when the incoming deck was slow to start.
     if (!this.isCurrent(deck)) return;
-    if (state === PS.PAUSED) this.emit({ type: 'paused' });
-    else if (state === PS.BUFFERING) this.emit({ type: 'buffering' });
-    else if (state === PS.ENDED) this.emit({ type: 'ended' });
+    if (state === PS.BUFFERING) {
+      // The deck accepted the video. That is enough to hand control back to the
+      // user: an ad break or a slow CDN must not look like a dead player.
+      if (deck.settle) this.settle(deck, false);
+      this.emit({ type: 'buffering' });
+      return;
+    }
+    if (state === PS.PAUSED) { this.emit({ type: 'paused' }); return; }
+    if (state === PS.ENDED) { this.emit({ type: 'ended' }); return; }
+    if (state === PS.UNSTARTED || state === PS.CUED) {
+      // The player stopped itself while we asked it to play (autoplay policy,
+      // an ad that could not render, tracking prevention). Ask it again.
+      if (!this.expectPlaying || deck.settle || deck.nudges >= MAX_NUDGES) return;
+      deck.nudges++;
+      setTimeout(() => {
+        if (!this.isCurrent(deck) || !this.expectPlaying) return;
+        try { deck.player.playVideo(); } catch { /* ignore */ }
+      }, 500);
+    }
   }
 
   private onDeckError(deck: Deck, code: number) {
-    if (deck.settle) { this.settle(deck, false, new Error(`YouTube error ${code}`)); return; }
+    this.clearTimers(deck);
+    if (deck.settle) { this.settle(deck, false, new Error(code < 0 ? 'This upload would not start' : `YouTube error ${code}`)); return; }
     if (this.isCurrent(deck)) this.emit({ type: 'error', code });
   }
 
@@ -156,7 +191,8 @@ export class YouTubeEngine {
    * Load a track and resolve only once the deck really started, so the
    * controller never reports "playing" for a video that then errors out.
    */
-  async play(track: Track, crossfade = 0): Promise<void> {
+  /** Resolves true once sound is confirmed, false when the deck is still warming up. */
+  async play(track: Track, crossfade = 0): Promise<boolean> {
     if (!track.videoId) throw new Error('No YouTube video id');
     await this.ensure();
     const gen = ++this.generation;
@@ -168,7 +204,7 @@ export class YouTubeEngine {
     const oldDeck = this.decks[this.active];
 
     // Abort anything still pending on either deck.
-    for (const d of this.decks) if (d.settle) this.settle(d, false, new StalePlayback());
+    for (const d of this.decks) { this.clearTimers(d); if (d.settle) this.settle(d, false, new StalePlayback()); }
 
     oldDeck.retired = true;
     deck.retired = false;
@@ -179,12 +215,25 @@ export class YouTubeEngine {
     this.fadeFrom = crossfade > 0 ? oldDeck : null;
     this.fadeSeconds = crossfade;
 
-    const started = new Promise<void>((resolve, reject) => {
-      deck.settle = (ok, err) => (ok ? resolve() : reject(err || new Error('Playback failed')));
+    deck.sawState = false;
+    deck.sawPlaying = false;
+    deck.nudges = 0;
+    this.expectPlaying = true;
+    const started = new Promise<boolean>((resolve, reject) => {
+      deck.settle = (ok, err) => (err ? reject(err) : resolve(ok));
     });
     deck.startTimer = setTimeout(() => {
-      if (deck.settle) this.settle(deck, false, new Error('This track took too long to start'));
-    }, START_TIMEOUT);
+      if (deck.settle) this.settle(deck, false, new Error('This track took too long to load'));
+    }, LOAD_TIMEOUT);
+    // Loaded, but never made a sound: try another upload rather than hang.
+    clearTimeout(deck.watchdog);
+    deck.watchdog = setTimeout(() => {
+      if (!this.isCurrent(deck) || deck.sawPlaying) return;
+      let t = 0;
+      try { t = deck.player.getCurrentTime() || 0; } catch { /* ignore */ }
+      if (t > 0.5) return;
+      this.onDeckError(deck, -1);
+    }, SILENT_TIMEOUT);
 
     try { deck.player.setVolume(crossfade > 0 ? 0 : (this.muted ? 0 : this.volume * 100)); } catch { /* ignore */ }
     try { deck.player.setPlaybackRate(this.rate); } catch { /* ignore */ }
@@ -196,27 +245,31 @@ export class YouTubeEngine {
     }
     if (crossfade <= 0) { try { oldDeck.player.stopVideo(); } catch { /* ignore */ } }
 
+    let result = false;
     try {
-      await started;
+      result = await started;
     } finally {
       clearTimeout(deck.startTimer);
       deck.startTimer = null;
     }
     if (gen !== this.generation) throw new StalePlayback();
+    return result;
   }
 
   /** The live deck: never the one that is fading out. */
   private live(): Deck | undefined { return this.decks[this.active]; }
 
-  pause() { try { this.live()?.player.pauseVideo(); } catch { /* ignore */ } }
-  resume() { try { this.live()?.player.playVideo(); } catch { /* ignore */ } }
+  pause() { this.expectPlaying = false; try { this.live()?.player.pauseVideo(); } catch { /* ignore */ } }
+  resume() { this.expectPlaying = true; try { this.live()?.player.playVideo(); } catch { /* ignore */ } }
   stop() {
     this.generation++;
+    this.expectPlaying = false;
     clearInterval(this.fadeTimer);
     this.fadeTimer = null;
     this.fadeFrom = null;
     this.decks.forEach((d) => {
       d.retired = true;
+      this.clearTimers(d);
       if (d.settle) this.settle(d, false, new StalePlayback());
       try { d.player.stopVideo(); } catch { /* ignore */ }
     });

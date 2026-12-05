@@ -31,7 +31,7 @@ const browser = await chromium.launch({
 /* ------------------------------------------------------------------ */
 const FAKE_YT = () => {
   const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
-  window.__YT = { decks: [], loads: [], startDelay: 0, failIds: [], durations: {}, speed: 1 };
+  window.__YT = { decks: [], loads: [], startDelay: 0, failIds: [], stallIds: [], durations: {}, speed: 1, playCalls: 0 };
   class FakePlayer {
     constructor(el, opts) {
       this.opts = opts; this.i = window.__YT.decks.length;
@@ -46,7 +46,14 @@ const FAKE_YT = () => {
       this.t = 0;
       this.dur = window.__YT.durations[this.videoId] || 200;
       clearTimeout(this._start);
+      this._stalled = false;
       this._set(S.BUFFERING);
+      if (window.__YT.stallIds.includes(this.videoId)) {
+        // An ad break / autoplay stall: the deck accepts the video, reports a
+        // duration, then stops itself without ever reaching PLAYING.
+        this._start = setTimeout(() => { this._stalled = true; this._set(S.UNSTARTED); }, 600);
+        return;
+      }
       this._start = setTimeout(() => {
         if (window.__YT.failIds.includes(this.videoId)) {
           this.state = S.UNSTARTED;
@@ -56,9 +63,13 @@ const FAKE_YT = () => {
         this._set(S.PLAYING);
       }, window.__YT.startDelay);
     }
-    playVideo() { if (this.state === S.PAUSED) this._set(S.PLAYING); }
+    playVideo() {
+      window.__YT.playCalls++;
+      if (this._stalled) { this._stalled = false; this._set(S.PLAYING); return; }
+      if (this.state === S.PAUSED) this._set(S.PLAYING);
+    }
     pauseVideo() { if (this.state === S.PLAYING) this._set(S.PAUSED); }
-    stopVideo() { clearTimeout(this._start); this.state = S.UNSTARTED; this.t = 0; }
+    stopVideo() { clearTimeout(this._start); this._stalled = false; this.state = S.UNSTARTED; this.t = 0; }
     seekTo(t) { this.t = t; }
     getCurrentTime() { return this.t; }
     getDuration() { return this.dur; }
@@ -619,6 +630,50 @@ console.log('\n── G. Layering and repeat-one ──────────�
     const loops = Math.max(0, ...Object.values(byTrack));
     assert(loops >= 2, `repeat-one produced ${loops} entries for one track — loops are not being counted`);
     return `${loops} looped plays recorded`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── H. Ad break / autoplay stall does not look like a dead player');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+
+  await check('Controls come back while the deck is still warming up', async () => {
+    await page.evaluate((id) => { window.__YT.stallIds = [id]; window.__YT.playCalls = 0; }, IDS[4]);
+    await page.locator('.track-row').nth(4).click();
+    await page.waitForTimeout(4000);
+    const label = await page.locator('.pb-center .play-btn').getAttribute('aria-label');
+    assert(label === 'Pause', `after 4s the play button still reads "${label}" — the player looks dead`);
+    const title = (await nowPlaying(page))?.trim();
+    assert(title === TITLES[4], `drifted to "${title}" instead of the chosen track`);
+    return 'Pause available in under 4s, still on the chosen song';
+  });
+
+  await check('A stalled deck is nudged back into playback', async () => {
+    await page.waitForTimeout(4000);
+    const calls = await page.evaluate(() => window.__YT.playCalls);
+    assert(calls >= 2, `playVideo() called ${calls} time(s) — no recovery nudge`);
+    const playing = await page.evaluate(() => window.__YT.decks.some((d) => d.state === 1));
+    assert(playing, 'the deck never recovered from the stall');
+    const spinning = await page.locator('.pb-center .play-btn .vinyl-spin').count();
+    assert(spinning === 0, 'still showing a spinner after playback started');
+    return `recovered after ${calls} play calls`;
+  });
+
+  await check('Pause still works on a recovered deck', async () => {
+    await page.locator('.pb-center .play-btn').click();
+    await page.waitForTimeout(800);
+    assert(await page.evaluate(() => window.__YT.decks.every((d) => d.state !== 1)), 'pause did not reach the deck');
+    await page.locator('.pb-center .play-btn').click();
+    await page.waitForTimeout(800);
+    assert(await page.evaluate(() => window.__YT.decks.some((d) => d.state === 1)), 'resume did not reach the deck');
+    return 'pause + resume';
   });
   await ctx.close();
 }

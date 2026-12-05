@@ -23,6 +23,10 @@ class PlayerController {
   private listeners = new Set<() => void>();
   private pollTimer: any = null;
   private playToken = 0;
+  /** Who asked for the track that is currently loaded — an engine error
+   *  arriving later must be attributed to the same origin, or a user's own
+   *  pick would be silently skipped. */
+  private playOrigin: Origin = 'user';
   private autoSkipTimer: any = null;
   private sleepTimer: any = null;
   private sbSegments: SbSegment[] = [];
@@ -224,6 +228,7 @@ class PlayerController {
    */
   private async playCurrent(crossfade: number, origin: Origin = 'auto', isRetry = false): Promise<void> {
     const token = ++this.playToken;
+    this.playOrigin = origin;
     clearTimeout(this.autoSkipTimer);
     this.autoSkipTimer = null;
     this.seekGuard = null;
@@ -243,6 +248,7 @@ class PlayerController {
     try {
       const r = await this.resolve(track, altId);
       if (token !== this.playToken) return;
+      let confirmed = true;
       if (r.engine === 'audio') {
         this.yt.stop();
         this.set({ engine: 'audio', codec: r.codec });
@@ -250,11 +256,14 @@ class PlayerController {
       } else {
         this.audio.stop();
         this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : r.codec });
-        await this.yt.play(effective, crossfade);
+        confirmed = await this.yt.play(effective, crossfade);
       }
       if (token !== this.playToken) return;
       this.errorCount = 0;
-      this.set({ loading: false, playing: true });
+      // "playing" is the intent the user asked for; "loading" stays on until the
+      // engine confirms sound, so an ad break or a slow CDN shows a spinner on a
+      // live Pause button rather than a player that looks dead.
+      this.set({ loading: !confirmed, playing: true });
       this.listen.start(Date.now(), 0);
       this.startPolling();
       this.updateMediaSession();
@@ -275,9 +284,9 @@ class PlayerController {
           this.audio.stop();
           this.resolvedCache.delete(track.id);
           this.set({ engine: 'youtube', codec: 'YouTube iframe' });
-          await this.yt.play(effective, 0);
+          const ok = await this.yt.play(effective, 0);
           if (token !== this.playToken) return;
-          this.set({ playing: true, error: null });
+          this.set({ playing: true, loading: !ok, error: null });
           this.listen.start(Date.now(), 0);
           this.startPolling();
           return;
@@ -384,10 +393,10 @@ class PlayerController {
         this.set({ engine: 'youtube', codec: 'YouTube iframe' });
         const altId = this.altIds.get(track.id);
         this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
-          .then(() => { if (token === this.playToken) { this.set({ playing: true, error: null }); this.startPolling(); } })
-          .catch(() => { if (token === this.playToken) this.handleFailure(track, token, 'auto', e.message || `Playback error ${e.code || ''}`); });
+          .then((ok) => { if (token === this.playToken) { this.set({ playing: true, loading: !ok, error: null }); this.startPolling(); } })
+          .catch(() => { if (token === this.playToken) this.handleFailure(track, token, this.playOrigin, e.message || `Playback error ${e.code || ''}`); });
       } else {
-        this.handleFailure(track, token, 'auto', e.message || `Playback error ${e.code || ''}`);
+        this.handleFailure(track, token, this.playOrigin, e.message || `Playback error ${e.code || ''}`);
       }
     }
   }

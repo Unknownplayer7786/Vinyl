@@ -1,6 +1,6 @@
 {
   "base": "http://localhost:4173",
-  "at": "2026-12-05T19:35:27.222Z",
+  "at": "2026-12-05T20:11:08.146Z",
   "results": [
     {
       "name": "Home renders hero",
@@ -45,7 +45,7 @@
     {
       "name": "Playback time advances",
       "status": "PASS",
-      "info": "0:07 → 0:11"
+      "info": "0:07 → 0:10"
     },
     {
       "name": "Pause / resume",
@@ -140,7 +140,7 @@
     {
       "name": "Search filter: artists",
       "status": "PASS",
-      "info": "5 cards / 0 rows"
+      "info": "12 cards / 0 rows"
     },
     {
       "name": "Search filter: playlists",
@@ -325,24 +325,25 @@
     {
       "name": "No failed first-party requests",
       "status": "PASS",
-      "info": "82 upstream API failures handled gracefully"
+      "info": "57 upstream API failures handled gracefully"
     }
   ],
   "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 500 ()",
     "Access to fetch at 'https://api.piped.private.coffee/channels/UClYV6hHlupm_S_ObS1W-DYw' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
     "Failed to load resource: net::ERR_FAILED",
     "Access to fetch at 'https://pipedapi.ducks.party/channels/UClYV6hHlupm_S_ObS1W-DYw' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
     "Failed to load resource: net::ERR_FAILED",
     "Failed to load resource: the server responded with a status of 400 ()",
     "Failed to load resource: the server responded with a status of 400 ()",
-    "Access to fetch at 'https://yt.chocolatemoo53.com/api/v1/playlists/playlist:w86857ax8rl4' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
+    "Access to fetch at 'https://yt.chocolatemoo53.com/api/v1/playlists/playlist:y9w1btyzin40' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
     "Failed to load resource: net::ERR_FAILED",
-    "Access to fetch at 'https://yewtu.be/api/v1/playlists/playlist:w86857ax8rl4' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
+    "Access to fetch at 'https://yewtu.be/api/v1/playlists/playlist:y9w1btyzin40' from origin 'http://localhost:4173' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.",
     "Failed to load resource: net::ERR_FAILED",
     "Failed to load resource: net::ERR_HTTP2_PROTOCOL_ERROR",
     "Failed to load resource: the server responded with a status of 500 ()"
   ],
   "pageErrors": [],
   "localFailures": [],
-  "upstreamCount": 82
+  "upstreamCount": 57
 }
