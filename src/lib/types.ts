@@ -131,6 +131,8 @@ export interface Settings {
   hideExplicit: boolean;
   safeSearch: boolean;
   preferLossless: boolean;
+  adaptiveQuality: boolean;
+  losslessQuality: 'lossless' | 'hires';
   lowDataMode: boolean;
   audiusEnabled: boolean;
   jamendoEnabled: boolean;
@@ -185,6 +187,7 @@ export interface PlayerSnapshot {
   sleepEndOfTrack: boolean;
   crossfading: boolean;
   codec: string;
+  bufferedAhead?: number;
 }
 
 export interface BackupData {

@@ -72,6 +72,8 @@ class LibraryStore {
     if (purged.changed) this.scheduleSave();
     setApiContext({
       preferLossless: settings.preferLossless,
+      adaptiveQuality: settings.adaptiveQuality,
+      losslessQuality: settings.losslessQuality,
       lowDataMode: settings.lowDataMode,
       losslessInstances: settings.losslessInstances,
       saavnInstances: settings.saavnInstances,
@@ -334,6 +336,8 @@ class LibraryStore {
     this.set({ settings, settingsUpdatedAt: Date.now() });
     setApiContext({
       preferLossless: settings.preferLossless,
+      adaptiveQuality: settings.adaptiveQuality,
+      losslessQuality: settings.losslessQuality,
       lowDataMode: settings.lowDataMode,
       losslessInstances: settings.losslessInstances,
       saavnInstances: settings.saavnInstances,

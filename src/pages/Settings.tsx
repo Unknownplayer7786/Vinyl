@@ -13,6 +13,7 @@ import { clearApiCache } from '../lib/api';
 import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
 import { testMediaServer, type ServerStatus } from '../lib/mediaserver';
+import { networkMonitor, useNetworkQuality } from '../lib/network';
 import { toast } from '../state/toast';
 import { navigate } from '../state/router';
 import type { MediaServerKind, ThemeMode } from '../lib/types';
@@ -31,6 +32,7 @@ export default function Settings() {
   const s = useSettings();
   const lib = useLibrary();
   const acc = useAccount();
+  const net = useNetworkQuality();
   const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState(0);
   const [srvTesting, setSrvTesting] = useState(false);
@@ -94,8 +96,20 @@ export default function Settings() {
         <Row label="Lossless FLAC (Hi-Res)" desc="Default primary source — streams bit-perfect FLAC before falling back to 1st: JioSaavn → 2nd: Piped/Invidious → 3rd: YT Music">
           <Toggle
             checked={s.preferLossless && !s.lowDataMode}
-            onChange={(v) => set(v ? { preferLossless: true, lowDataMode: false } : { preferLossless: false })}
+            onChange={(v) => {
+              if (v) networkMonitor.clearPenalty();
+              set(v ? { preferLossless: true, lowDataMode: false } : { preferLossless: false });
+            }}
           />
+        </Row>
+        <Row label="Adaptive network quality (Auto FLAC ⇄ JioSaavn)" desc={`Automatically drops straight to JioSaavn on weak connectivity or buffer dips, and regains Lossless FLAC when speed recovers. Current: ${net.reason}`}>
+          <Toggle checked={s.adaptiveQuality} onChange={(v) => set({ adaptiveQuality: v })} />
+        </Row>
+        <Row label="Lossless FLAC tier" desc="CD Lossless (16-bit/44.1kHz) halves file size & buffering vs 24-bit/192kHz with identical audible transparency">
+          <select className="select" value={s.losslessQuality} onChange={(e) => set({ losslessQuality: e.target.value as 'lossless' | 'hires' })}>
+            <option value="lossless">CD Lossless (16-bit / 44.1 kHz · Zero-buffer)</option>
+            <option value="hires">Hi-Res Max (24-bit / up to 192 kHz)</option>
+          </select>
         </Row>
         <Row label="Low data mode (Data Saver)" desc="Switch off Lossless FLAC and prefer compact streams (~96–128kbps) to conserve mobile data">
           <Toggle checked={s.lowDataMode} onChange={(v) => set({ lowDataMode: v })} />

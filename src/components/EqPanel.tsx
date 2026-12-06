@@ -1,9 +1,10 @@
 // Audio Lab / EQ controls
-import { SlidersHorizontal, Moon, Gauge, Sparkles, Wifi } from 'lucide-react';
+import { SlidersHorizontal, Moon, Gauge, Sparkles, Wifi, Activity } from 'lucide-react';
 import { useSettings, library } from '../state/library';
 import { player, usePlayer } from '../player/controller';
 import { EQ_FREQS, EQ_PRESETS } from '../lib/defaults';
 import { formatTime } from '../lib/format';
+import { networkMonitor, useNetworkQuality } from '../lib/network';
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span className="slider" /></label>;
@@ -12,6 +13,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 export default function EqPanel() {
   const settings = useSettings();
   const snap = usePlayer();
+  const net = useNetworkQuality();
   const eq = settings.eq;
   const setBand = (i: number, v: number) => {
     const bands = eq.bands.slice(); bands[i] = v;
@@ -28,8 +30,18 @@ export default function EqPanel() {
         </div>
         <Toggle
           checked={settings.preferLossless && !settings.lowDataMode}
-          onChange={(v) => library.updateSettings(v ? { preferLossless: true, lowDataMode: false } : { preferLossless: false })}
+          onChange={(v) => {
+            if (v) networkMonitor.clearPenalty();
+            library.updateSettings(v ? { preferLossless: true, lowDataMode: false } : { preferLossless: false });
+          }}
         />
+      </div>
+      <div className="toggle-row">
+        <div>
+          <div className="setting-label"><Activity size={15} style={{ verticalAlign: -2 }} /> Adaptive network quality</div>
+          <div className="setting-desc">Auto-switch to JioSaavn on weak signal &amp; regain Lossless FLAC when speed recovers</div>
+        </div>
+        <Toggle checked={settings.adaptiveQuality} onChange={(v) => library.updateSettings({ adaptiveQuality: v })} />
       </div>
       <div className="toggle-row">
         <div>
@@ -37,6 +49,9 @@ export default function EqPanel() {
           <div className="setting-desc">Switch off Lossless FLAC and prefer compact streams (~96–128kbps)</div>
         </div>
         <Toggle checked={settings.lowDataMode} onChange={(v) => library.updateSettings({ lowDataMode: v })} />
+      </div>
+      <div className="badge" style={{ alignSelf: 'flex-start', textTransform: 'none', letterSpacing: 0 }}>
+        Net: {net.tier.toUpperCase()} ({net.reason}){audioOnly && (snap.bufferedAhead ?? 0) > 0 ? ` · Buffer +${Math.round(snap.bufferedAhead || 0)}s` : ''}
       </div>
       {settings.lowDataMode && <div className="badge accent" style={{ alignSelf: 'flex-start', textTransform: 'none', letterSpacing: 0 }}>Low data mode active — Lossless FLAC is paused to save bandwidth.</div>}
       {!audioOnly && <div className="badge" style={{ alignSelf: 'flex-start' }}>EQ / normalization apply to direct & local audio. YT Music / YouTube iframe uses its own audio path.</div>}

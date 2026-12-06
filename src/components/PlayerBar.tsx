@@ -23,7 +23,7 @@ export default function PlayerBar() {
           <div className="pb-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="pb-artist">{t ? t.artist : 'Pick a song to start'}</div>
         </div>
-        {t && <button className={`icon-btn ${liked ? 'liked' : ''} desktop-only`} onClick={(e) => { e.stopPropagation(); library.toggleLike(t.id); }} aria-label="Like"><Heart size={17} fill={liked ? 'currentColor' : 'none'} /></button>}
+        {t && <button className={`icon-btn ${liked ? 'liked' : ''} desktop-only`} onClick={(e) => { e.stopPropagation(); library.toggleLike(t.id, t); }} aria-label="Like"><Heart size={17} fill={liked ? 'currentColor' : 'none'} /></button>}
       </div>
       <div className="pb-center">
         <div className="pb-controls">

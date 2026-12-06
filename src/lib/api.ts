@@ -1,7 +1,7 @@
 import type { SearchFilter, SearchResult, Track } from './types';
 import { cleanTitle, guessArtist } from './format';
 import { chartQueriesFor, isChartSong, interleaveTracks } from './charts';
-import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, matchSaavnSong } from './saavn';
+import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, decodeHtml, matchSaavnSong } from './saavn';
 import {
   DEFAULT_LOSSLESS_INSTANCES,
   buildLosslessQuery,
@@ -9,9 +9,12 @@ import {
   isLosslessCorsSafe,
   matchLosslessTrack,
 } from './lossless';
+import { networkMonitor } from './network';
 
 export interface ApiContext {
   preferLossless: boolean;
+  adaptiveQuality: boolean;
+  losslessQuality: 'lossless' | 'hires';
   lowDataMode: boolean;
   losslessInstances: string[];
   saavnInstances: string[];
@@ -24,6 +27,8 @@ export interface ApiContext {
 
 let ctx: ApiContext = {
   preferLossless: true,
+  adaptiveQuality: true,
+  losslessQuality: 'lossless',
   lowDataMode: false,
   losslessInstances: [...DEFAULT_LOSSLESS_INSTANCES],
   saavnInstances: [...DEFAULT_SAAVN_INSTANCES],
@@ -46,15 +51,27 @@ function proxied(url: string): string {
   return ctx.customProxy + encodeURIComponent(url);
 }
 
-async function fetchJSON(url: string, timeout = 9000): Promise<any> {
+async function fetchJSON(url: string, timeout = 4800, parentSignal?: AbortSignal): Promise<any> {
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) throw new Error('Aborted');
+    parentSignal.addEventListener('abort', onAbort, { once: true });
+  }
   const t = setTimeout(() => controller.abort(), timeout);
+  const t0 = Date.now();
   try {
     const res = await fetch(proxied(url), { signal: controller.signal, headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
-    try { return JSON.parse(text); } catch { throw new Error('Invalid JSON'); }
-  } finally { clearTimeout(t); }
+    let parsed: any;
+    try { parsed = JSON.parse(text); } catch { throw new Error('Invalid JSON'); }
+    networkMonitor.noteLatency(Date.now() - t0);
+    return parsed;
+  } finally {
+    clearTimeout(t);
+    if (parentSignal) parentSignal.removeEventListener('abort', onAbort);
+  }
 }
 
 async function cached<T>(key: string, fn: () => Promise<T>, fresh = false): Promise<T> {
@@ -86,19 +103,64 @@ function noteFailure(base: string) {
 function noteSuccess(base: string) { instanceHealth.delete(base); }
 export function resetInstanceHealth() { instanceHealth.clear(); }
 
-async function tryInstances<T>(bases: string[], path: (base: string) => string, parse: (data: any, base: string) => T): Promise<T> {
-  let lastErr: any;
+async function tryInstances<T>(
+  bases: string[],
+  path: (base: string) => string,
+  parse: (data: any, base: string) => T,
+  opts?: { timeout?: number; hedgeMs?: number; healthPrefix?: string },
+): Promise<T> {
   const clean = bases.filter(Boolean).map((b) => b.replace(/\/$/, ''));
-  const ready = clean.filter(available);
-  for (const base of ready.length ? ready : clean) {
+  if (!clean.length) throw new Error('No instances configured');
+  const prefix = opts?.healthPrefix || '';
+  const keyOf = (b: string) => (prefix ? `${prefix}:${b}` : b);
+  const ready = clean.filter((b) => available(keyOf(b)));
+  const pool = ready.length ? ready : clean;
+  const timeout = opts?.timeout ?? 4500;
+  const hedgeMs = opts?.hedgeMs ?? 550;
+
+  if (pool.length === 1) {
+    const base = pool[0];
     try {
-      const data = await fetchJSON(path(base));
+      const data = await fetchJSON(path(base), timeout);
       const parsed = parse(data, base);
-      noteSuccess(base);
+      noteSuccess(keyOf(base));
       return parsed;
-    } catch (e) { lastErr = e; noteFailure(base); }
+    } catch (e) {
+      noteFailure(keyOf(base));
+      throw e;
+    }
   }
-  throw lastErr || new Error('No instances available');
+
+  const groupAbort = new AbortController();
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  try {
+    const attempts = pool.map(
+      (base, idx) =>
+        new Promise<T>((resolve, reject) => {
+          const run = async () => {
+            if (groupAbort.signal.aborted) { reject(new Error('Aborted')); return; }
+            try {
+              const data = await fetchJSON(path(base), timeout, groupAbort.signal);
+              const parsed = parse(data, base);
+              noteSuccess(keyOf(base));
+              groupAbort.abort();
+              resolve(parsed);
+            } catch (e) {
+              if (!groupAbort.signal.aborted) noteFailure(keyOf(base));
+              reject(e);
+            }
+          };
+          if (idx === 0) void run();
+          else timers.push(setTimeout(run, idx * hedgeMs));
+        }),
+    );
+    return await Promise.any(attempts);
+  } catch (e: any) {
+    throw e?.errors?.[0] || e || new Error('No instances available');
+  } finally {
+    timers.forEach(clearTimeout);
+    groupAbort.abort();
+  }
 }
 
 function videoIdFromUrl(url: string): string {
@@ -198,20 +260,90 @@ const FILTER_MAP: Record<SearchFilter, string> = {
   playlists: 'music_playlists',
 };
 
+async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
+  if (!ctx.saavnInstances.length) return [];
+  try {
+    return await tryInstances(
+      ctx.saavnInstances,
+      (b) => `${b}/api/search/songs?query=${encodeURIComponent(query)}&limit=18`,
+      (data) => {
+        const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
+        const out: SearchResult[] = [];
+        for (const it of items) {
+          if (!it || typeof it !== 'object') continue;
+          const id = String(it.id || '').trim();
+          const title = decodeHtml(String(it.name || it.title || '').trim());
+          if (!id || !title) continue;
+          const primary = Array.isArray(it?.artists?.primary)
+            ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+            : decodeHtml(String(it.primaryArtists || it.singers || 'Unknown Artist').trim());
+          const imgs = Array.isArray(it.image) ? it.image : [];
+          const art = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+          const dls = Array.isArray(it.downloadUrl) ? it.downloadUrl : [];
+          const bestDl = dls[dls.length - 1]?.url || dls[dls.length - 1]?.link || '';
+          const dur = Math.max(0, Math.round(Number(it.duration) || 0));
+          if (!bestDl) continue;
+          const track: Track = {
+            id: `saavn:${id}`,
+            title,
+            artist: primary || 'Unknown Artist',
+            album: it.album?.name ? decodeHtml(String(it.album.name)) : undefined,
+            duration: dur,
+            thumbnail: art,
+            source: 'youtube',
+            url: String(bestDl).replace(/^http:\/\//i, 'https://'),
+            mime: 'audio/mp4',
+          };
+          out.push({
+            kind: 'song',
+            id: track.id,
+            title: track.title,
+            subtitle: track.artist,
+            thumbnail: track.thumbnail,
+            duration: track.duration,
+            track,
+          });
+        }
+        if (!out.length) throw new Error('empty saavn search');
+        return out;
+      },
+      { timeout: 2800, hedgeMs: 350, healthPrefix: 'saavn' },
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function search(query: string, filter: SearchFilter = 'songs'): Promise<SearchResult[]> {
   if (!query.trim()) return [];
   return cached(`search:${filter}:${query}`, async () => {
     const kindHint: SearchResult['kind'] = filter === 'songs' ? 'song' : filter === 'videos' ? 'video' : filter === 'albums' ? 'album' : filter === 'artists' ? 'artist' : 'playlist';
     try {
-      return await tryInstances(ctx.pipedInstances,
+      const res = await tryInstances(
+        ctx.pipedInstances,
         (b) => `${b}/search?q=${encodeURIComponent(query)}&filter=${FILTER_MAP[filter]}`,
-        (data) => (data.items || []).map((i: any) => pipedItemToResult(i, kindHint)).filter(Boolean) as SearchResult[]);
-    } catch {
-      // Invidious fallback (videos only)
-      return await tryInstances(ctx.invidiousInstances,
+        (data) => (data.items || []).map((i: any) => pipedItemToResult(i, kindHint)).filter(Boolean) as SearchResult[],
+        { timeout: 4200, hedgeMs: 550 },
+      );
+      if (res.length || filter !== 'songs') return res;
+    } catch { /* fall through */ }
+
+    try {
+      const inv = await tryInstances(
+        ctx.invidiousInstances,
         (b) => `${b}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
-        (data) => (Array.isArray(data) ? data : []).map(invidiousItemToResult).filter(Boolean) as SearchResult[]);
+        (data) => (Array.isArray(data) ? data : []).map(invidiousItemToResult).filter(Boolean) as SearchResult[],
+        { timeout: 3600, hedgeMs: 450 },
+      );
+      if (inv.length || filter !== 'songs') return inv;
+    } catch {
+      if (filter !== 'songs') throw new Error('Search unavailable');
     }
+
+    // Instant JioSaavn catalog rescue if all Piped & Invidious instances fail or return empty
+    const rescued = await saavnSongSearchFallback(query);
+    if (rescued.length) return rescued;
+    return [];
   });
 }
 
@@ -361,71 +493,97 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   if (!losslessEnabled()) return null;
   const q = buildLosslessQuery(track);
   if (!q) return null;
-  const key = `lossless:${q}:${track.duration || 0}:${ctx.customProxy ? 'p' : 'd'}`;
+  const qTier = ctx.losslessQuality === 'hires' ? 'hires' : 'lossless';
+  const key = `lossless:${q}:${track.duration || 0}:${qTier}:${ctx.customProxy ? 'p' : 'd'}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
 
   const bases = ctx.losslessInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
+  if (!bases.length) return null;
   const ready = bases.filter((b) => available(`lossless:${b}`));
+  const pool = ready.length ? ready : bases;
+  const groupAbort = new AbortController();
+  const timers: ReturnType<typeof setTimeout>[] = [];
   let found: ResolvedStream | null = null;
 
-  for (const base of ready.length ? ready : bases) {
-    const isDirectMonochrome = /monochrome\.st$/i.test(base);
-    try {
-      if (isDirectMonochrome) {
-        const data = await fetchJSON(`${base}/search/tracks?q=${encodeURIComponent(q)}&limit=8`, 3800);
-        noteSuccess(`lossless:${base}`);
-        const matched = matchLosslessTrack(track, data?.tracks || []);
-        if (matched) {
-          const rawUrl = `${base}/track/${encodeURIComponent(matched.id)}`;
-          const finalUrl = proxied(rawUrl);
-          found = {
-            url: finalUrl,
-            mime: 'audio/flac',
-            bitrate: 1411000,
-            source: 'FLAC',
-            label: 'FLAC · Lossless',
-            corsSafe: Boolean(ctx.customProxy.trim()),
-            tier: 'lossless',
-          };
-          break;
-        }
-      } else {
-        const data = await fetchJSON(`${base}/search?q=${encodeURIComponent(q)}&quality=HI_RES_LOSSLESS`, 3800);
-        noteSuccess(`lossless:${base}`);
-        const items = Array.isArray(data?.tracks) ? data.tracks : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
-        const matched = matchLosslessTrack(track, items);
-        if (!matched) continue;
+  try {
+    found = await Promise.any(
+      pool.map(
+        (base, idx) =>
+          new Promise<ResolvedStream>((resolve, reject) => {
+            const run = async () => {
+              if (groupAbort.signal.aborted) { reject(new Error('Aborted')); return; }
+              const isDirectMonochrome = /monochrome\.st$/i.test(base);
+              try {
+                if (isDirectMonochrome) {
+                  const data = await fetchJSON(`${base}/search/tracks?q=${encodeURIComponent(q)}&limit=8`, 2600, groupAbort.signal);
+                  noteSuccess(`lossless:${base}`);
+                  const matched = matchLosslessTrack(track, data?.tracks || []);
+                  if (!matched) throw new Error('No lossless match');
+                  const rawUrl = `${base}/track/${encodeURIComponent(matched.id)}`;
+                  const finalUrl = proxied(rawUrl);
+                  groupAbort.abort();
+                  resolve({
+                    url: finalUrl,
+                    mime: 'audio/flac',
+                    bitrate: 1411000,
+                    source: 'FLAC',
+                    label: 'FLAC · Lossless',
+                    corsSafe: Boolean(ctx.customProxy.trim()),
+                    tier: 'lossless',
+                  });
+                  return;
+                }
 
-        const st = matched.directUrl
-          ? { url: matched.directUrl, format: 'flac', quality: 'LOSSLESS', encrypted: false, manifest: 'none' }
-          : await fetchJSON(`${base}/stream/${encodeURIComponent(matched.id)}?quality=HI_RES_LOSSLESS`, 3000);
-        const rawUrl: string = st?.url || '';
-        if (
-          !rawUrl ||
-          !/^https?:\/\//i.test(rawUrl) ||
-          st?.encrypted === true ||
-          st?.manifest === 'dash' ||
-          st?.manifest === 'hls' ||
-          (st?.format && !/flac|alac|wav|x-flac/i.test(String(st.format)))
-        ) {
-          continue;
-        }
-        const finalUrl = proxied(rawUrl.replace(/^http:\/\//i, 'https://'));
-        found = {
-          url: finalUrl,
-          mime: 'audio/flac',
-          bitrate: Number(st?.bitrate) || 1411000,
-          source: 'FLAC',
-          label: formatLosslessLabel(st),
-          corsSafe: isLosslessCorsSafe(finalUrl, base, ctx.customProxy),
-          tier: 'lossless',
-        };
-        break;
-      }
-    } catch {
-      noteFailure(`lossless:${base}`);
-    }
+                const data = await fetchJSON(`${base}/search?q=${encodeURIComponent(q)}&quality=${qTier}`, 2600, groupAbort.signal);
+                noteSuccess(`lossless:${base}`);
+                const items = Array.isArray(data?.tracks) ? data.tracks : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+                const matched = matchLosslessTrack(track, items);
+                if (!matched) throw new Error('No lossless match');
+
+                const st = matched.directUrl
+                  ? { url: matched.directUrl, format: 'flac', quality: 'LOSSLESS', encrypted: false, manifest: 'none' }
+                  : await fetchJSON(`${base}/stream/${encodeURIComponent(matched.id)}?quality=${qTier}`, 2200, groupAbort.signal);
+                const rawUrl: string = st?.url || '';
+                if (
+                  !rawUrl ||
+                  !/^https?:\/\//i.test(rawUrl) ||
+                  st?.encrypted === true ||
+                  st?.manifest === 'dash' ||
+                  st?.manifest === 'hls' ||
+                  (st?.format && !/flac|alac|wav|x-flac/i.test(String(st.format)))
+                ) {
+                  throw new Error('Unplayable lossless format');
+                }
+                const finalUrl = proxied(rawUrl.replace(/^http:\/\//i, 'https://'));
+                groupAbort.abort();
+                resolve({
+                  url: finalUrl,
+                  mime: 'audio/flac',
+                  bitrate: Number(st?.bitrate) || (qTier === 'hires' ? 2304000 : 1050000),
+                  source: 'FLAC',
+                  label: formatLosslessLabel(st),
+                  corsSafe: isLosslessCorsSafe(finalUrl, base, ctx.customProxy),
+                  tier: 'lossless',
+                });
+              } catch (e: any) {
+                const msg = String(e?.message || '');
+                if (!groupAbort.signal.aborted && !/No lossless match|Unplayable/.test(msg)) {
+                  noteFailure(`lossless:${base}`);
+                }
+                reject(e);
+              }
+            };
+            if (idx === 0) void run();
+            else timers.push(setTimeout(run, idx * 450));
+          }),
+      ),
+    );
+  } catch {
+    found = null;
+  } finally {
+    timers.forEach(clearTimeout);
+    groupAbort.abort();
   }
 
   cache.set(key, { at: Date.now(), data: found });
@@ -447,10 +605,10 @@ export function directStreamsEnabled(): boolean {
   );
 }
 
-export async function resolveSaavnStream(track: Track): Promise<ResolvedStream | null> {
+export async function resolveSaavnStream(track: Track, forceCompact = false): Promise<ResolvedStream | null> {
   if (!ctx.saavnInstances.length) return null;
   const nativeAac = canPlayMime('audio/mp4; codecs="mp4a.40.2"');
-  const preferCompact = ctx.lowDataMode || !nativeAac;
+  const preferCompact = ctx.lowDataMode || forceCompact || !nativeAac;
   const q = buildSaavnQuery(track);
   if (!q) return null;
   const key = `saavn:${q}:${track.duration || 0}:${preferCompact ? 'compact' : 'hi'}`;
@@ -459,18 +617,45 @@ export async function resolveSaavnStream(track: Track): Promise<ResolvedStream |
 
   const bases = ctx.saavnInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
   const ready = bases.filter((b) => available(`saavn:${b}`));
+  const pool = ready.length ? ready : bases;
+  const groupAbort = new AbortController();
+  const timers: ReturnType<typeof setTimeout>[] = [];
   let found: ResolvedStream | null = null;
-  for (const base of ready.length ? ready : bases) {
-    try {
-      const data = await fetchJSON(`${base}/api/search/songs?query=${encodeURIComponent(q)}&limit=8`, 4000);
-      noteSuccess(`saavn:${base}`);
-      const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
-      const matched = matchSaavnSong(track, items, preferCompact);
-      if (matched) { found = matched; break; }
-    } catch {
-      noteFailure(`saavn:${base}`);
-    }
+
+  try {
+    found = await Promise.any(
+      pool.map(
+        (base, idx) =>
+          new Promise<ResolvedStream>((resolve, reject) => {
+            const run = async () => {
+              if (groupAbort.signal.aborted) { reject(new Error('Aborted')); return; }
+              try {
+                const data = await fetchJSON(`${base}/api/search/songs?query=${encodeURIComponent(q)}&limit=8`, 2600, groupAbort.signal);
+                noteSuccess(`saavn:${base}`);
+                const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
+                const matched = matchSaavnSong(track, items, preferCompact);
+                if (!matched) throw new Error('No Saavn match');
+                groupAbort.abort();
+                resolve(matched);
+              } catch (e: any) {
+                if (!groupAbort.signal.aborted && !/No Saavn match/.test(String(e?.message || ''))) {
+                  noteFailure(`saavn:${base}`);
+                }
+                reject(e);
+              }
+            };
+            if (idx === 0) void run();
+            else timers.push(setTimeout(run, idx * 350));
+          }),
+      ),
+    );
+  } catch {
+    found = null;
+  } finally {
+    timers.forEach(clearTimeout);
+    groupAbort.abort();
   }
+
   cache.set(key, { at: Date.now(), data: found });
   return found;
 }
@@ -539,10 +724,24 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   return result;
 }
 
+function withBudget<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const t = setTimeout(() => resolve(fallback), ms);
+    p.then(
+      (val) => { clearTimeout(t); resolve(val); },
+      () => { clearTimeout(t); resolve(fallback); },
+    );
+  });
+}
+
 /**
- * Resolve an ad-free direct audio stream in strict priority order:
- *   Default: Lossless FLAC (Monochrome / Hi-Res; bypassed when lowDataMode is on)
- *   1st fallback: JioSaavn (320kbps AAC, or compact 96kbps in lowDataMode)
+ * Resolve an ad-free direct audio stream in strict priority order, firing ALL
+ * tiers speculatively in parallel at t=0ms so fallback transitions take 0ms
+ * extra wait instead of stacking serial timeouts:
+ *   Default: Lossless FLAC (auto-bypassed when lowDataMode is ON or when
+ *            adaptiveQuality detects low network connectivity; auto-regained
+ *            the moment connectivity returns to 'fast')
+ *   1st fallback: JioSaavn (320kbps AAC, or compact 96kbps on 2G / lowDataMode)
  *   2nd fallback: Piped / Invidious direct audio stream
  *   3rd fallback: Returns null -> caller falls back to YT Music / YouTube IFrame
  */
@@ -551,15 +750,32 @@ export async function resolveDirectAudio(
   videoIdOverride?: string,
   opts?: { skipLossless?: boolean; skipSaavn?: boolean },
 ): Promise<ResolvedStream | null> {
-  if (!opts?.skipLossless && losslessEnabled()) {
-    const flac = await resolveLosslessStream(track);
+  const net = networkMonitor.getSnapshot();
+  const adaptiveBypassLossless = Boolean(ctx.adaptiveQuality && net.tier !== 'fast');
+  const forceCompactSaavn = Boolean(ctx.adaptiveQuality && net.tier === 'slow');
+  const wantLossless = !opts?.skipLossless && losslessEnabled() && !adaptiveBypassLossless;
+
+  const vid = videoIdOverride || track.videoId || '';
+  // Launch all eligible tiers concurrently at t=0ms!
+  const losslessP = wantLossless ? resolveLosslessStream(track) : Promise.resolve(null);
+  const saavnP = opts?.skipSaavn ? Promise.resolve(null) : resolveSaavnStream(track, forceCompactSaavn);
+  const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
+
+  if (wantLossless) {
+    // Give Lossless FLAC a crisp 2.2s window while JioSaavn + Piped warm in parallel
+    const flac = await withBudget(losslessP, 2200, null);
     if (flac) return flac;
   }
-  const vid = videoIdOverride || track.videoId || '';
-  const saavnP = opts?.skipSaavn ? Promise.resolve(null) : resolveSaavnStream(track);
-  const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
+
   const saavn = await saavnP;
-  if (saavn) return { ...saavn, corsSafe: true, tier: 'saavn' };
+  if (saavn) {
+    const baseLabel = saavn.bitrate ? `JioSaavn ${Math.round(saavn.bitrate / 1000)}kbps` : 'JioSaavn';
+    const label = adaptiveBypassLossless && !opts?.skipLossless && losslessEnabled()
+      ? `${baseLabel} · Auto Net`
+      : undefined;
+    return { ...saavn, label: saavn.label || label, corsSafe: true, tier: 'saavn' };
+  }
+
   const ytStream = await ytStreamP;
   return ytStream ? { ...ytStream, corsSafe: true, tier: 'piped' } : null;
 }

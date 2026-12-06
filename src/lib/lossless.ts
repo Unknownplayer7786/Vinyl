@@ -20,6 +20,7 @@ import {
  * direct Monochrome servers in Settings -> Network & sources.
  */
 export const DEFAULT_LOSSLESS_INSTANCES = [
+  'https://bitchord-lossless-extension.vercel.app',
   'https://bitchord-lossless-extension.vercel.app/c',
 ];
 

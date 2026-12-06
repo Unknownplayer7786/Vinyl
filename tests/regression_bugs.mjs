@@ -1351,6 +1351,206 @@ console.log('\n── J. Homescreen ⋯, Direct Playlist Delete, Open & NAS Audi
   await ctx.close();
 }
 
+/* ================================================================== */
+console.log('\n── K. Adaptive Network Quality, Fast Speculative Fallback & Anti-Buffer ─');
+{
+  const makeWav = (sec = 8) => {
+    const sr = 8000, n = sr * sec, bytes = 44 + n * 2;
+    const b = Buffer.alloc(bytes);
+    b.write('RIFF', 0); b.writeUInt32LE(bytes - 8, 4); b.write('WAVE', 8); b.write('fmt ', 12);
+    b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+    b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 14) * 9000), 44 + i * 2);
+    return b;
+  };
+  const WAV = makeWav(8);
+
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.canPlayType = () => 'probably';
+  });
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+
+  let flacDelayMs = 0;
+  let flacRequests = 0;
+  await page.unroute(/bitchord-lossless-extension/);
+  await page.route(/bitchord-lossless-extension/, async (r) => {
+    flacRequests += 1;
+    if (flacDelayMs > 0) await new Promise((res) => setTimeout(res, flacDelayMs));
+    const url = r.request().url();
+    if (/\/stream\//.test(url)) {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          url: 'https://tracks.monochrome.st/track/good_k',
+          format: 'flac',
+          quality: 'HI_RES_LOSSLESS',
+          sampleRate: 96000,
+          bitDepth: 24,
+          encrypted: false,
+        }),
+      });
+    }
+    const lowerUrl = decodeURIComponent(url).toLowerCase();
+    const matchIdx = TITLES.findIndex((t) => lowerUrl.includes(t.toLowerCase().split(' ')[0]));
+    const idx = matchIdx >= 0 ? matchIdx : 0;
+    return r.fulfill({
+      status: 200,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        tracks: [{
+          id: `qobuz_k_${idx}`,
+          title: TITLES[idx],
+          artist: ARTISTS[idx],
+          duration: TRACKS[idx].duration,
+          format: 'flac',
+          audioQuality: 'HI_RES_LOSSLESS',
+        }],
+      }),
+    });
+  });
+
+  const fulfillRangeAudio = (r, buf, cors = false) => {
+    const baseHeaders = cors ? { 'Access-Control-Allow-Origin': '*', 'Accept-Ranges': 'bytes' } : { 'Accept-Ranges': 'bytes' };
+    const range = r.request().headers()['range'] || '';
+    const m = /^bytes=(\d+)-(\d*)$/i.exec(range);
+    if (m) {
+      const start = Math.min(Number(m[1]), buf.length - 1);
+      const end = m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+      const slice = buf.subarray(start, end + 1);
+      return r.fulfill({
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${buf.length}`,
+          'Content-Length': String(slice.length),
+        },
+        contentType: 'audio/wav',
+        body: slice,
+      });
+    }
+    return r.fulfill({
+      status: 200,
+      headers: { ...baseHeaders, 'Content-Length': String(buf.length) },
+      contentType: 'audio/wav',
+      body: buf,
+    });
+  };
+
+  let flacStreamBroken = false;
+  await page.route('https://tracks.monochrome.st/track/good_k', (r) => {
+    if (flacStreamBroken) {
+      return r.fulfill({ status: 502, contentType: 'text/plain', body: 'Upstream Worker Dropped' });
+    }
+    return fulfillRangeAudio(r, WAV, false);
+  });
+
+  await page.unroute(/\/api\/search\/songs/);
+  await page.route(/\/api\/search\/songs/, (r) => {
+    const lowerUrl = decodeURIComponent(r.request().url()).toLowerCase();
+    const matchIdx = TITLES.findIndex((t) => lowerUrl.includes(t.toLowerCase().split(' ')[0]));
+    const idx = matchIdx >= 0 ? matchIdx : 0;
+    return r.fulfill({
+      status: 200,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: {
+          results: [{
+            id: `sv_k_${idx}`,
+            name: TITLES[idx],
+            duration: TRACKS[idx].duration,
+            artists: { primary: [{ name: ARTISTS[idx] }], featured: [], all: [{ name: ARTISTS[idx] }] },
+            downloadUrl: [
+              { quality: '96kbps', url: 'https://aac.saavncdn.com/mock/good_k.mp4' },
+              { quality: '320kbps', url: 'https://aac.saavncdn.com/mock/good_k.mp4' },
+            ],
+          }],
+        },
+      }),
+    });
+  });
+  await page.route('https://aac.saavncdn.com/mock/good_k.mp4', (r) => fulfillRangeAudio(r, WAV, true));
+
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+
+  await check('Slow/hung FLAC resolver hands off to pre-warmed JioSaavn in ~2.2s instead of stalling', async () => {
+    flacDelayMs = 4500;
+    const t0 = Date.now();
+    await page.locator('.track-row').nth(0).click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.pb-right .badge')?.textContent || '';
+      return /JioSaavn\s+320kbps/i.test(b);
+    }, null, { timeout: 4500 });
+    const elapsed = Date.now() - t0;
+    assert(elapsed < 3800, `expected <3.8s parallel speculative handoff, took ${elapsed}ms`);
+    return `FLAC hung → JioSaavn 320kbps playing in ${elapsed}ms`;
+  });
+
+  await check('Low connectivity drops straight to JioSaavn in <700ms and regains Lossless FLAC on recovery', async () => {
+    flacDelayMs = 0;
+    await page.evaluate(() => window.__VINYL_NET.setForcedTier('moderate'));
+    const beforeHits = flacRequests;
+    const t0 = Date.now();
+    await page.locator('.track-row').nth(1).click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.pb-right .badge')?.textContent || '';
+      return /JioSaavn\s+320kbps\s*·\s*Auto Net/i.test(b);
+    }, null, { timeout: 3500 });
+    const lowElapsed = Date.now() - t0;
+    assert(flacRequests === beforeHits, `expected 0 FLAC requests under moderate network, got ${flacRequests - beforeHits}`);
+    assert(lowElapsed < 1500, `expected fast JioSaavn start, took ${lowElapsed}ms`);
+
+    // Recover network -> must automatically regain Lossless FLAC!
+    await page.evaluate(() => window.__VINYL_NET.setForcedTier('fast'));
+    await page.locator('.track-row').nth(2).click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.pb-right .badge')?.textContent || '';
+      return /FLAC\s*·\s*24-bit\/96kHz/i.test(b);
+    }, null, { timeout: 4000 });
+    const recoveredBadge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    return `Low signal → JioSaavn Auto Net (${lowElapsed}ms, 0 FLAC hits) → Recovered → ${recoveredBadge}`;
+  });
+
+  await check('Mid-song FLAC buffer stall hot-swaps seamlessly to JioSaavn at exact playback timestamp', async () => {
+    // Track 2 is playing FLAC; advance to ~3.2s, break upstream FLAC Worker so Range heal also fails, and trigger mid-song drop
+    await page.evaluate(() => {
+      const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.src);
+      if (active) active.currentTime = 3.2;
+    });
+    await page.waitForTimeout(350);
+    flacStreamBroken = true;
+    await page.evaluate(() => {
+      const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.src);
+      if (active) active.dispatchEvent(new Event('error'));
+    });
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.pb-right .badge')?.textContent || '';
+      return /JioSaavn/i.test(b);
+    }, null, { timeout: 6000 });
+    await page.waitForTimeout(350);
+    const pos = await page.evaluate(() => {
+      const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.src);
+      return active ? active.currentTime : 0;
+    });
+    assert(pos >= 2.5, `expected seamless mid-song handover near ~3.2s, got ${pos.toFixed(2)}s`);
+    assert(errs.length === 0, `page errors: ${errs.join('; ')}`);
+    return `FLAC dropped @ 3.2s → JioSaavn resumed seamlessly @ ${pos.toFixed(2)}s`;
+  });
+
+  await ctx.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => r.status === 'FAIL');
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

@@ -13,6 +13,7 @@ import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorb
 import { clamp } from '../lib/format';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
+import { networkMonitor, type NetworkTier } from '../lib/network';
 
 /** Who asked for this track: a person, or the queue rolling on by itself. */
 type Origin = 'user' | 'auto';
@@ -55,6 +56,8 @@ class PlayerController {
   private state: PlayerSnapshot;
   private resolvedCache = new Map<string, ResolvedEntry>();
   private sourceConfigKey = '';
+  private lastNetTier: NetworkTier = networkMonitor.getSnapshot().tier;
+  private prewarmedNextId = '';
 
   // ---- listening session (taste + scrobbling) ----
   private listen = new ListenTracker();
@@ -93,6 +96,7 @@ class PlayerController {
     this.audio.on((e) => this.handleEngineEvent(e, 'audio'));
     this.yt.on((e) => this.handleEngineEvent(e, 'youtube'));
     library.subscribe(() => this.applySettings());
+    networkMonitor.subscribe(() => this.onNetworkChange());
     this.applySettings();
     this.setupMediaSession();
     if (typeof window !== 'undefined') {
@@ -116,11 +120,34 @@ class PlayerController {
     this.listeners.forEach((fn) => fn());
   }
 
+  private onNetworkChange() {
+    const nextTier = networkMonitor.getSnapshot().tier;
+    if (nextTier === this.lastNetTier) return;
+    const prevTier = this.lastNetTier;
+    this.lastNetTier = nextTier;
+    const s = library.getSnapshot().settings;
+    if (!s.adaptiveQuality) return;
+    // When connectivity improves back to 'fast', evict temporary JioSaavn fallback
+    // entries so upcoming plays automatically regain Lossless FLAC!
+    if (nextTier === 'fast' && prevTier !== 'fast') {
+      for (const [id, entry] of this.resolvedCache.entries()) {
+        if (entry.tier === 'saavn') this.resolvedCache.delete(id);
+      }
+      this.prewarmedNextId = '';
+    } else if (nextTier !== 'fast' && prevTier === 'fast') {
+      for (const [id, entry] of this.resolvedCache.entries()) {
+        if (entry.tier === 'lossless') this.resolvedCache.delete(id);
+      }
+      this.prewarmedNextId = '';
+    }
+  }
+
   private applySettings() {
     const s = library.getSnapshot().settings;
-    const cfgKey = `${s.preferLossless}|${s.lowDataMode}|${(s.losslessInstances || []).join(',')}|${(s.saavnInstances || []).join(',')}|${s.pipedInstances.join(',')}|${s.customProxy}|${s.mediaServer?.url || ''}|${s.mediaServer?.enabled || false}`;
+    const cfgKey = `${s.preferLossless}|${s.adaptiveQuality}|${s.losslessQuality}|${s.lowDataMode}|${(s.losslessInstances || []).join(',')}|${(s.saavnInstances || []).join(',')}|${s.pipedInstances.join(',')}|${s.customProxy}|${s.mediaServer?.url || ''}|${s.mediaServer?.enabled || false}`;
     if (this.sourceConfigKey && this.sourceConfigKey !== cfgKey) {
       this.resolvedCache.clear();
+      this.prewarmedNextId = '';
     }
     this.sourceConfigKey = cfgKey;
     this.audio.setVolume(this.state.volume, this.state.muted);
@@ -269,6 +296,7 @@ class PlayerController {
     track: Track,
     altId: string | undefined,
     token: number,
+    startAt = 0,
   ): Promise<boolean> {
     const steps: { skipLossless: boolean; skipSaavn?: boolean }[] = [];
     if (failedTier === 'lossless') {
@@ -285,21 +313,25 @@ class PlayerController {
         if (rNext.engine !== 'audio') break;
         this.yt.stop();
         this.set({ engine: 'audio', codec: rNext.codec, loading: true, playing: true, error: null });
-        await this.audio.play(rNext.url, rNext.mime, 0, rNext.corsSafe);
+        await this.audio.play(rNext.url, rNext.mime, 0, rNext.corsSafe, startAt);
         if (token !== this.playToken) return true;
         if (!this.wantPlaying) { this.audio.pause(); this.set({ loading: false, playing: false }); return true; }
         this.errorCount = 0;
-        this.set({ loading: false, playing: true, error: null });
-        this.listen.start(Date.now(), 0);
+        if (startAt > 0.2) {
+          this.seekGuard = { target: startAt, until: Date.now() + 2000 };
+          this.listen.rebase(Date.now(), startAt);
+        } else {
+          this.listen.start(Date.now(), 0);
+        }
+        this.set({ loading: false, playing: true, error: null, time: startAt > 0.2 ? startAt : this.state.time });
         this.startPolling();
         this.updateMediaSession();
         this.prefetchNext();
-        this.scrobbleNowPlaying(track);
+        if (startAt <= 0.2) this.scrobbleNowPlaying(track);
         this.applySettings();
         return true;
       } catch (err: any) {
         if (token !== this.playToken || err instanceof StalePlayback) return true;
-        // If step 1 already skipped JioSaavn (i.e. resolved straight to Piped and failed), don't repeat Piped
         const latest = this.resolvedCache.get(track.id);
         if (latest?.tier === 'piped') break;
       }
@@ -550,17 +582,50 @@ class PlayerController {
     }
     else if (e.type === 'paused') { this.listen.pause(Date.now(), this.engineTime()); this.flushListen(false); this.set({ playing: false }); }
     else if (e.type === 'buffering') this.set({ loading: true });
+    else if (e.type === 'stalled-stream') {
+      const token = this.playToken;
+      const track = this.state.current;
+      if (!track || this.state.engine !== 'audio') return;
+      const cached = this.resolvedCache.get(track.id);
+      const resumeAt = Math.max(0, Number(e.time) || this.engineTime());
+      if (track.source === 'youtube' && (cached?.tier === 'lossless' || cached?.tier === 'saavn')) {
+        if (cached.tier === 'lossless') networkMonitor.noteFlacStall();
+        const altId = this.altIds.get(track.id);
+        void (async () => {
+          const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token, resumeAt);
+          if (recovered) {
+            toast('Buffer dip — switched seamlessly to JioSaavn (FLAC will auto-resume)', 'info');
+            return;
+          }
+          if (token !== this.playToken) return;
+          this.audio.stop();
+          this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YT Music · YouTube', corsSafe: true, tier: 'youtube' });
+          this.set({ engine: 'youtube', codec: altId ? 'YT Music · alt' : 'YT Music · YouTube', loading: true });
+          this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
+            .then((ok) => {
+              if (token === this.playToken) {
+                if (resumeAt > 1) this.yt.seek(resumeAt);
+                this.set({ playing: true, loading: !ok, error: null });
+                this.startPolling();
+                this.updateMediaSession();
+              }
+            })
+            .catch(() => { if (token === this.playToken) this.handleFailure(track, token, this.playOrigin, 'Stream stalled'); });
+        })();
+      }
+    }
     else if (e.type === 'error') {
       const token = this.playToken;
       const track = this.state.current;
       if (!track) return;
       if (this.state.engine === 'audio' && track.source === 'youtube') {
         const cached = this.resolvedCache.get(track.id);
+        const resumeAt = Math.max(0, (this.state.time || this.audio.getTime() || 0) - 0.15);
         this.audio.stop();
         const altId = this.altIds.get(track.id);
         (async () => {
           if (cached?.tier === 'lossless' || cached?.tier === 'saavn') {
-            const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token);
+            const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token, resumeAt > 1 ? resumeAt : 0);
             if (recovered) return;
           }
           if (token !== this.playToken) return;
@@ -662,11 +727,19 @@ class PlayerController {
     } catch { /* ignore */ }
   }
 
-  private prefetchNext() {
+  private prefetchNext(warmBytes = false) {
     const s = library.getSnapshot().settings;
     if (!s.prefetch) return;
     const next = this.state.queue[this.state.index + 1];
-    if (next && next.source === 'youtube') this.resolve(next, this.altIds.get(next.id)).catch(() => {});
+    if (!next) return;
+    this.resolve(next, this.altIds.get(next.id))
+      .then((r) => {
+        if (warmBytes && r.engine === 'audio' && r.url && this.prewarmedNextId !== next.id) {
+          this.prewarmedNextId = next.id;
+          this.audio.prewarm(r.url, r.corsSafe);
+        }
+      })
+      .catch(() => {});
   }
 
   toggle() { if (this.state.playing) this.pause(); else this.resume(); }
@@ -829,9 +902,17 @@ class PlayerController {
     this.listen.tick(Date.now(), this.state.playing && !this.state.loading, this.seekGuard ? null : reported);
     const heard = this.listen.snapshot().seconds;
     if (heard - this.lastFlushSeconds >= 10) { this.lastFlushSeconds = heard; this.flushListen(false); }
-    this.set({ time, duration });
-    // SponsorBlock
+    const bufferedAhead = this.state.engine === 'audio' ? this.audio.getBufferedAhead() : 0;
+    if (this.state.engine === 'audio' && this.state.playing && !this.state.loading) {
+      networkMonitor.noteHealthyBufferProgress(bufferedAhead);
+    }
+    this.set({ time, duration, bufferedAhead });
+    // Pre-warm next track's audio bytes once current track is settled (> 14s in)
     const s = library.getSnapshot().settings;
+    if (s.prefetch && !this.state.loading && time > 14) {
+      this.prefetchNext(true);
+    }
+    // SponsorBlock
     if (s.sponsorblockEnabled && this.sbSegments.length && Date.now() - this.sbLastSkip > 1500) {
       const seg = segmentAt(this.sbSegments, time);
       if (seg) { this.sbLastSkip = Date.now(); this.seek(seg.end); toast(`Skipped ${seg.category.replace('_', ' ')}`, 'info'); }

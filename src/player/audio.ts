@@ -4,8 +4,9 @@ import { transcodeAacToWavUrl } from '../lib/aacFallback';
 import { StalePlayback } from './youtube';
 
 export interface AudioEvent {
-  type: 'playing' | 'paused' | 'ended' | 'buffering' | 'error';
+  type: 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'stalled-stream';
   message?: string;
+  time?: number;
 }
 
 interface Deck {
@@ -14,6 +15,7 @@ interface Deck {
   gain: GainNode | null;
   source: MediaElementAudioSourceNode | null;
   url: string | null;
+  mime: string | undefined;
   /** Retired decks are either idle or fading out — their DOM events must never
    *  impersonate the active track. */
   retired: boolean;
@@ -22,21 +24,38 @@ interface Deck {
   settling: boolean;
   /** Crossfade envelope (0..1) for bit-perfect direct `<audio>` decks. */
   fadeFactor: number;
+  /** Mid-stream Range socket reconnect attempts on this track load. */
+  reconnects: number;
+  stallTimer: any;
+}
+
+function bufferedAheadOf(audio: HTMLAudioElement, refTime?: number): number {
+  const t = refTime ?? (audio.currentTime || 0);
+  try {
+    const b = audio.buffered;
+    for (let i = 0; i < b.length; i++) {
+      if (b.start(i) <= t + 0.5 && b.end(i) > t) {
+        return Math.max(0, b.end(i) - t);
+      }
+    }
+  } catch { /* ignore */ }
+  return 0;
 }
 
 /**
- * Dual-path, dual-deck HTML5 + Web Audio engine:
+ * Dual-path, dual-deck HTML5 + Web Audio engine with anti-buffer cushion,
+ * mid-stream Cloudflare/CDN Range socket auto-heal, and next-track byte prewarming:
  *  - WebAudio DSP decks (`corsSafe !== false`): 5-band parametric EQ, preamp,
  *    dynamics compressor/normalizer, FFT analyser, and sample-accurate gain crossfade.
  *  - Bit-perfect Direct `<audio>` decks (`corsSafe === false`): plays cross-origin
- *    lossless FLAC streams (e.g. `tracks.monochrome.st`) natively in hardware
- *    without `createMediaElementSource` / CORS restrictions, while preserving
- *    volume, mute, tempo/pitch, seek, and smooth dual-deck crossfading.
+ *    lossless FLAC streams natively in hardware without CORS restrictions.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private webDecks: Deck[] = [];
   private directDecks: Deck[] = [];
+  private warmer: HTMLAudioElement | null = null;
+  private warmedUrl = '';
   private webIdx = 0;
   private directIdx = 0;
   private currentDeck: Deck | null = null;
@@ -67,6 +86,91 @@ export class AudioEngine {
       this.webDecks.push(this.makeDeck('webaudio'));
       this.directDecks.push(this.makeDeck('direct'));
     }
+    const w = document.createElement('audio');
+    w.preload = 'auto';
+    w.muted = true;
+    w.volume = 0;
+    w.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;';
+    document.body.appendChild(w);
+    this.warmer = w;
+  }
+
+  private clearStallWatch(deck: Deck) {
+    if (deck.stallTimer) {
+      clearTimeout(deck.stallTimer);
+      deck.stallTimer = null;
+    }
+  }
+
+  private armStallWatch(deck: Deck) {
+    this.clearStallWatch(deck);
+    if (!this.expectPlaying || deck.retired || deck.settling) return;
+    const isRemote = Boolean(deck.url && /^https?:\/\//i.test(deck.url));
+    if (!isRemote) return;
+    const snapTime = deck.audio.currentTime || 0;
+    deck.stallTimer = setTimeout(() => {
+      deck.stallTimer = null;
+      if (this.currentDeck !== deck || deck.retired || deck.settling || !this.expectPlaying) return;
+      const progressed = (deck.audio.currentTime || 0) - snapTime;
+      const ahead = bufferedAheadOf(deck.audio);
+      if (progressed > 0.25 || ahead > 1.5) return;
+
+      const resumeAt = deck.audio.currentTime || snapTime;
+      // Attempt #1: re-open a fresh HTTP 206 Range socket at resumeAt to heal
+      // dropped Cloudflare Worker / proxy streams without losing FLAC quality.
+      if (deck.reconnects < 1 && resumeAt > 0.4 && deck.url) {
+        deck.reconnects += 1;
+        this.healRangeSocket(deck, resumeAt);
+        return;
+      }
+      // Attempt #2: escalate to controller so FLAC can hot-swap to JioSaavn at exact timestamp
+      this.emit({ type: 'stalled-stream', time: resumeAt });
+    }, 2000);
+  }
+
+  private healRangeSocket(deck: Deck, resumeAt: number) {
+    const src = deck.url;
+    if (!src) return;
+    try {
+      deck.settling = true;
+      deck.audio.pause();
+      deck.audio.src = src;
+      deck.audio.load();
+
+      let done = false;
+      const failOver = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        deck.settling = false;
+        if (this.currentDeck === deck && !deck.retired) {
+          this.emit({ type: 'stalled-stream', time: resumeAt });
+        }
+      };
+      const timer = setTimeout(failOver, 2200);
+      const onMeta = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        if (deck.retired || this.currentDeck !== deck) return;
+        try { deck.audio.currentTime = resumeAt; } catch { /* ignore */ }
+        deck.settling = false;
+        if (this.expectPlaying) {
+          deck.audio.play().catch(failOver);
+          this.armStallWatch(deck);
+        }
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        deck.audio.removeEventListener('loadedmetadata', onMeta);
+        deck.audio.removeEventListener('error', failOver);
+      };
+      deck.audio.addEventListener('loadedmetadata', onMeta, { once: true });
+      deck.audio.addEventListener('error', failOver, { once: true });
+    } catch {
+      deck.settling = false;
+      this.emit({ type: 'stalled-stream', time: resumeAt });
+    }
   }
 
   private makeDeck(kind: 'webaudio' | 'direct'): Deck {
@@ -81,20 +185,37 @@ export class AudioEngine {
       gain: null,
       source: null,
       url: null,
+      mime: undefined,
       retired: true,
       settling: false,
       fadeFactor: 1,
+      reconnects: 0,
+      stallTimer: null,
     };
     const isCurrent = () => this.currentDeck === deck && !deck.retired;
     audio.addEventListener('ended', () => {
+      this.clearStallWatch(deck);
       if (isCurrent()) this.emit({ type: 'ended' });
     });
     audio.addEventListener('error', () => {
+      this.clearStallWatch(deck);
       if (isCurrent() && !deck.settling) {
+        const at = audio.currentTime || 0;
+        // Mid-song socket close on a remote stream -> try seamless Range reconnect first!
+        if (at > 0.8 && deck.reconnects < 1 && deck.url && /^https?:\/\//i.test(deck.url)) {
+          deck.reconnects += 1;
+          this.healRangeSocket(deck, at);
+          return;
+        }
+        if (at > 0.8 && deck.mime && /flac/i.test(deck.mime)) {
+          this.emit({ type: 'stalled-stream', time: at });
+          return;
+        }
         this.emit({ type: 'error', message: audio.error?.message || 'Audio error' });
       }
     });
     audio.addEventListener('playing', () => {
+      this.clearStallWatch(deck);
       if (!isCurrent()) return;
       if (!this.expectPlaying) {
         try { audio.pause(); } catch { /* ignore */ }
@@ -102,10 +223,24 @@ export class AudioEngine {
       }
       this.emit({ type: 'playing' });
     });
+    audio.addEventListener('timeupdate', () => {
+      if (isCurrent() && bufferedAheadOf(audio) > 1.0) {
+        this.clearStallWatch(deck);
+      }
+    });
     audio.addEventListener('waiting', () => {
-      if (isCurrent() && !deck.settling) this.emit({ type: 'buffering' });
+      if (isCurrent() && !deck.settling) {
+        this.emit({ type: 'buffering' });
+        this.armStallWatch(deck);
+      }
+    });
+    audio.addEventListener('stalled', () => {
+      if (isCurrent() && !deck.settling) {
+        this.armStallWatch(deck);
+      }
     });
     audio.addEventListener('pause', () => {
+      this.clearStallWatch(deck);
       // HTML5 media fires `pause` right before `ended` when a track finishes
       // naturally — suppress that so we don't flicker paused before advancing.
       if (isCurrent() && !deck.settling && !audio.ended) {
@@ -131,6 +266,42 @@ export class AudioEngine {
     return this.live()?.kind === 'direct';
   }
 
+  public getBufferedAhead(): number {
+    const d = this.live();
+    return d ? bufferedAheadOf(d.audio) : 0;
+  }
+
+  /**
+   * Pre-warm the next track's HTTP connection & initial audio frames in the
+   * background while the current track is nearing completion, eliminating
+   * cold-origin FLAC startup stalls on gapless transitions.
+   */
+  public prewarm(url: string, corsSafe = true) {
+    if (!this.warmer || !url || !/^https?:\/\//i.test(url)) return;
+    if (this.warmedUrl === url) return;
+    // Only prewarm when current track already has healthy buffer headroom (>= 6s)
+    const live = this.live();
+    if (live && bufferedAheadOf(live.audio) < 6 && (live.audio.duration || 0) > 20) return;
+    try {
+      this.warmedUrl = url;
+      if (corsSafe) this.warmer.crossOrigin = 'anonymous';
+      else this.warmer.removeAttribute('crossorigin');
+      this.warmer.preload = 'auto';
+      this.warmer.src = url;
+      this.warmer.load();
+    } catch { /* ignore */ }
+  }
+
+  private stopWarmer() {
+    if (!this.warmer || !this.warmedUrl) return;
+    try {
+      this.warmedUrl = '';
+      this.warmer.pause();
+      this.warmer.removeAttribute('src');
+      this.warmer.load();
+    } catch { /* ignore */ }
+  }
+
   private ensureCtx() {
     if (this.ctx) return;
     const Ctx = window.AudioContext || (window as any).webkitAudioContext;
@@ -148,7 +319,6 @@ export class AudioEngine {
     this.master = this.ctx.createGain();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 256;
-    // chain: preamp -> filters -> compressor -> master -> analyser -> destination
     let node: AudioNode = this.preamp;
     for (const f of this.filters) { node.connect(f); node = f; }
     node.connect(this.compressor);
@@ -208,6 +378,7 @@ export class AudioEngine {
   }
 
   private unloadDeck(deck: Deck) {
+    this.clearStallWatch(deck);
     try {
       deck.audio.pause();
       deck.audio.removeAttribute('src');
@@ -215,9 +386,80 @@ export class AudioEngine {
     } catch { /* ignore */ }
   }
 
-  async play(url: string, mime: string | undefined, crossfade = 0, corsSafe = true): Promise<void> {
+  /**
+   * Wait briefly for a safe initial PCM/FLAC buffer cushion before starting
+   * playback so bursty upstream proxies (e.g. Cloudflare Workers delivering
+   * 40MB FLAC files in 1s bursts) don't underrun immediately after `canplay`.
+   */
+  private waitForFlacCushion(audio: HTMLAudioElement, startAt: number, seq: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let cushionStart = 0;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const fail = (err: any) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      // Hard 3.4s startup cap: if a FLAC host hasn't delivered playable data
+      // in 3.4s, fail fast so pre-resolved JioSaavn starts immediately!
+      const hardTimer = setTimeout(() => {
+        if (audio.readyState >= 2) done();
+        else fail(new Error('Lossless stream startup timed out'));
+      }, 3400);
+
+      const check = () => {
+        if (seq !== this.playSeq) { fail(new StalePlayback()); return; }
+        if (audio.error) { fail(new Error(audio.error.message || 'FLAC decode error')); return; }
+        if (audio.readyState >= 3) {
+          if (!cushionStart) cushionStart = Date.now();
+          const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 180;
+          const targetSec = dur <= 15 ? Math.min(1.0, dur * 0.25) : 3.2;
+          const ahead = bufferedAheadOf(audio, startAt);
+          if (ahead >= targetSec || audio.readyState >= 4 && ahead >= 2.2 || Date.now() - cushionStart >= 850) {
+            done();
+          }
+        }
+      };
+
+      const poll = setInterval(check, 60);
+      const onError = () => fail(new Error(audio.error?.message || 'FLAC error'));
+      const onMeta = () => {
+        if (startAt > 0.2) {
+          try { audio.currentTime = startAt; } catch { /* ignore */ }
+        }
+        check();
+      };
+      audio.addEventListener('loadedmetadata', onMeta);
+      audio.addEventListener('canplay', check);
+      audio.addEventListener('canplaythrough', check);
+      audio.addEventListener('progress', check);
+      audio.addEventListener('error', onError);
+
+      const cleanup = () => {
+        clearTimeout(hardTimer);
+        clearInterval(poll);
+        audio.removeEventListener('loadedmetadata', onMeta);
+        audio.removeEventListener('canplay', check);
+        audio.removeEventListener('canplaythrough', check);
+        audio.removeEventListener('progress', check);
+        audio.removeEventListener('error', onError);
+      };
+      check();
+    });
+  }
+
+  async play(url: string, mime: string | undefined, crossfade = 0, corsSafe = true, startAt = 0): Promise<void> {
     const seq = ++this.playSeq;
     this.expectPlaying = true;
+    // Free warmer bandwidth so 100% of connection capacity goes to active track
+    this.stopWarmer();
 
     let playUrl = url;
     let playMime = mime;
@@ -262,6 +504,7 @@ export class AudioEngine {
       if (d !== deck) {
         d.retired = true;
         d.settling = false;
+        this.clearStallWatch(d);
         if (crossfade <= 0 || d !== oldDeck) {
           this.unloadDeck(d);
         }
@@ -270,6 +513,8 @@ export class AudioEngine {
 
     deck.retired = false;
     deck.settling = true;
+    deck.reconnects = 0;
+    deck.mime = playMime;
     this.currentDeck = deck;
 
     if (deck.url && deck.url.startsWith('blob:') && deck.url !== playUrl) {
@@ -288,6 +533,7 @@ export class AudioEngine {
       deck.audio.removeAttribute('crossorigin');
     }
     if (playMime) deck.audio.setAttribute('type', playMime);
+    deck.audio.preload = 'auto';
     deck.audio.src = playUrl;
     deck.audio.playbackRate = this.rate;
     (deck.audio as any).preservesPitch = this.preservesPitch;
@@ -336,16 +582,40 @@ export class AudioEngine {
       return;
     }
 
+    const isRemoteHttp = /^https?:\/\//i.test(playUrl);
+    const isFlac = Boolean(playMime && /flac/i.test(playMime) && isRemoteHttp);
+
     try {
-      if (!corsSafe && /^https?:\/\//i.test(playUrl)) {
+      if (isFlac) {
+        // Build initial buffer shock-absorber (up to 850ms for ~3.2s cushion) + fast 3.4s dead-host timeout
+        await this.waitForFlacCushion(deck.audio, startAt, seq);
+        if (seq !== this.playSeq) throw new StalePlayback();
+        if (startAt > 0.2 && Math.abs((deck.audio.currentTime || 0) - startAt) > 1) {
+          try { deck.audio.currentTime = startAt; } catch { /* ignore */ }
+        }
+        await deck.audio.play();
+      } else if (isRemoteHttp) {
+        const applyStart = () => {
+          if (startAt > 0.2 && !deck.retired && this.currentDeck === deck && Math.abs((deck.audio.currentTime || 0) - startAt) > 0.6) {
+            try { deck.audio.currentTime = startAt; } catch { /* ignore */ }
+          }
+        };
+        if (startAt > 0.2) {
+          if (deck.audio.readyState >= 1) applyStart();
+          else deck.audio.addEventListener('loadedmetadata', applyStart, { once: true });
+          deck.audio.addEventListener('canplay', applyStart, { once: true });
+        }
         await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error('Lossless stream timed out')), 8000);
+          const timer = setTimeout(() => reject(new Error('Direct stream timed out')), 4200);
           deck.audio.play().then(
-            () => { clearTimeout(timer); resolve(); },
+            () => { clearTimeout(timer); applyStart(); resolve(); },
             (err) => { clearTimeout(timer); reject(err); },
           );
         });
       } else {
+        if (startAt > 0.2) {
+          try { deck.audio.currentTime = startAt; } catch { /* ignore */ }
+        }
         await deck.audio.play();
       }
     } catch (e: any) {
@@ -372,7 +642,9 @@ export class AudioEngine {
 
   pause() {
     this.expectPlaying = false;
-    try { this.live()?.audio.pause(); } catch { /* ignore */ }
+    const d = this.live();
+    if (d) this.clearStallWatch(d);
+    try { d?.audio.pause(); } catch { /* ignore */ }
   }
   resume() {
     this.expectPlaying = true;
@@ -383,6 +655,7 @@ export class AudioEngine {
   stop() {
     this.expectPlaying = false;
     this.playSeq++;
+    this.stopWarmer();
     clearTimeout(this.fadeTimer);
     clearInterval(this.fadeInterval);
     this.currentDeck = null;
@@ -392,7 +665,15 @@ export class AudioEngine {
       this.unloadDeck(d);
     }
   }
-  seek(t: number) { try { const d = this.live(); if (d) d.audio.currentTime = t; } catch { /* ignore */ } }
+  seek(t: number) {
+    try {
+      const d = this.live();
+      if (d) {
+        this.clearStallWatch(d);
+        d.audio.currentTime = t;
+      }
+    } catch { /* ignore */ }
+  }
   getTime(): number { return this.live()?.audio.currentTime || 0; }
   getDuration(): number { const d = this.live()?.audio.duration; return d !== undefined && isFinite(d) ? d : 0; }
   setVolume(v: number, muted: boolean) { this.volume = v; this.muted = muted; this.applyVolume(); }
