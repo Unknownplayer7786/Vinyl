@@ -198,7 +198,7 @@ console.log('\n── 3. Full player sheet ────────────�
 await check('Sheet opens with backdrop recession', async () => {
   await page.locator('.pb-left').first().click();
   await page.waitForSelector('.full-player.open', { timeout: 10000 });
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => Number(getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim()) > 0.95, { timeout: 5000 });
   const p = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim());
   const scale = await page.locator('.nav-layer').evaluate((el) => getComputedStyle(el).transform);
   assert(Number(p) > 0.9, `sheet progress ${p}`);

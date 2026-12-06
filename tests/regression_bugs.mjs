@@ -440,7 +440,7 @@ console.log('\n── D. Full-player controls respond (Edge included) ───�
 
   await check('Close button dismisses the sheet', async () => {
     await press('.fp-header button[aria-label="Close"]');
-    await page.waitForTimeout(900);
+    await page.waitForFunction(() => document.querySelectorAll('.full-player.open').length === 0 && Number(getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim()) < 0.05, { timeout: 5000 });
     assert(await page.locator('.full-player.open').count() === 0, 'sheet stayed open');
     const p = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim());
     assert(Number(p) < 0.05, `sheet progress stuck at ${p}`);
