@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { Play, Shuffle, Sparkles, TrendingUp, Clock, RefreshCw, Cloud, CloudOff, Search as SearchIcon } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useAccount } from '../state/account';

@@ -15,7 +15,7 @@ npm run build
 
 - Keep the app fully client-side; GitHub Pages is static hosting.
 - Preserve responsive behavior (test at 390px and 1440px widths).
-- Prefer graceful degradation: if a public API is down, the app should still work with local/demo audio.
+- Prefer graceful degradation: if a public API is down, the app should still work with fallback sources and local audio.
 - Never commit tokens, credentials, or `.env` files.
 - Run `npm run build` and `npm test` before opening a PR.
 - Be honest about feature parity in `docs/FEATURE_MAP.md`.

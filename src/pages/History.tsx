@@ -1,4 +1,3 @@
-import React from 'react';
 import { History as HistoryIcon, Trash2, Play } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { player } from '../player/controller';

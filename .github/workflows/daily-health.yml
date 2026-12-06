@@ -8,7 +8,7 @@ on:
 jobs:
   health:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -17,28 +17,44 @@ jobs:
           node-version: 20
           cache: npm
 
-      - run: npm ci
-      - run: npx tsc -b --noEmit
-      - run: npx vitest run
-      - run: npm run build
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Check live site HTTP
+      - name: Strict TypeScript & unused-code check
+        run: npx tsc -b --noEmit
+
+      - name: Unit test suite
+        run: npx vitest run
+
+      - name: Production build check
+        run: npm run build
+
+      - name: Check live site HTTP & service worker
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' https://unknownplayer7786.github.io/Vinyl/)
           echo "Live HTTP: $code"
           test "$code" = "200"
+          sw_code=$(curl -s -o /dev/null -w '%{http_code}' https://unknownplayer7786.github.io/Vinyl/sw.js)
+          echo "Live SW HTTP: $sw_code"
+          test "$sw_code" = "200"
 
       - name: Install Playwright Chromium
         run: npx playwright install chromium --with-deps
 
-      - name: Live regression suite
+      - name: Live regression & direct-audio fallback suite
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: node tests/regression_bugs.mjs
 
-      - name: Live E2E & responsive audit
+      - name: Live full functional audit (all routes & controls)
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: node tests/full_audit.mjs
+
+      - name: Live E2E, For You & multi-viewport responsive audit
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: |
           node tests/e2e.mjs
+          node tests/foryou_e2e.mjs
           node tests/responsive_audit.mjs

@@ -1,8 +1,10 @@
 import type { SearchFilter, SearchResult, Track } from './types';
 import { cleanTitle, guessArtist } from './format';
 import { chartQueriesFor, isChartSong, interleaveTracks } from './charts';
+import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, matchSaavnSong } from './saavn';
 
 export interface ApiContext {
+  saavnInstances: string[];
   pipedInstances: string[];
   invidiousInstances: string[];
   customProxy: string;
@@ -11,8 +13,9 @@ export interface ApiContext {
 }
 
 let ctx: ApiContext = {
+  saavnInstances: [...DEFAULT_SAAVN_INSTANCES],
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
-  invidiousInstances: ['https://yt.chocolatemoo53.com', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
+  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
   customProxy: '',
   country: 'US',
   safeSearch: false,
@@ -329,37 +332,92 @@ export async function channelTracks(channelId: string, fresh = false, nameHint?:
 export interface ResolvedStream { url: string; mime: string; bitrate: number; itag?: number; source: string; }
 
 /**
- * Public Piped/Invidious instances no longer expose usable audio URLs, and
- * the Invidious ones are not CORS-enabled — probing them on every play only
- * added seconds of latency and console errors before falling back to the
- * YouTube player anyway. Direct extraction is therefore opt-in: it runs when
- * the user has configured a proxy or their own instances.
+ * Direct ad-free audio extraction is enabled by default whenever JioSaavn,
+ * Piped, Invidious, or a custom CORS proxy is configured, with the YouTube
+ * IFrame player serving as the automatic fallback.
  */
 export function directStreamsEnabled(): boolean {
-  return Boolean(ctx.customProxy.trim() || ctx.pipedInstances.length > 0 || ctx.invidiousInstances.length > 0);
+  return Boolean(
+    ctx.customProxy.trim() ||
+    ctx.saavnInstances.length > 0 ||
+    ctx.pipedInstances.length > 0 ||
+    ctx.invidiousInstances.length > 0
+  );
+}
+
+export async function resolveSaavnStream(track: Track): Promise<ResolvedStream | null> {
+  if (!ctx.saavnInstances.length) return null;
+  const nativeAac = canPlayMime('audio/mp4; codecs="mp4a.40.2"');
+  const q = buildSaavnQuery(track);
+  if (!q) return null;
+  const key = `saavn:${q}:${track.duration || 0}:${nativeAac ? 'hi' : 'wasm'}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+
+  const bases = ctx.saavnInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
+  const ready = bases.filter((b) => available(`saavn:${b}`));
+  let found: ResolvedStream | null = null;
+  for (const base of ready.length ? ready : bases) {
+    try {
+      const data = await fetchJSON(`${base}/api/search/songs?query=${encodeURIComponent(q)}&limit=8`, 4000);
+      noteSuccess(`saavn:${base}`);
+      const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
+      const matched = matchSaavnSong(track, items, !nativeAac);
+      if (matched) { found = matched; break; }
+    } catch {
+      noteFailure(`saavn:${base}`);
+    }
+  }
+  cache.set(key, { at: Date.now(), data: found });
+  return found;
 }
 
 export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
+  if (!videoId) return null;
   const key = `stream:${videoId}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+  const timeout = ctx.customProxy ? 4000 : 1800;
+  const nonCorsInvidious = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
   const attempts: Promise<ResolvedStream>[] = [];
-  for (const base of ctx.pipedInstances) {
+  for (const rawBase of ctx.pipedInstances) {
+    const base = rawBase.replace(/\/$/, '');
+    if (!base || (!ctx.customProxy && !available(`stream:${base}`))) continue;
     attempts.push((async () => {
-      const data = await fetchJSON(`${base.replace(/\/$/, '')}/streams/${videoId}`, 5000);
-      const aud = (data.audioStreams || []).filter((a: any) => a.url);
+      let data: any;
+      try {
+        data = await fetchJSON(`${base}/streams/${videoId}`, timeout);
+        noteSuccess(`stream:${base}`);
+      } catch (e) {
+        noteFailure(`stream:${base}`);
+        throw e;
+      }
+      const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4'));
       if (!aud.length) throw new Error('no audio');
       aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
       const best = aud[0];
       return { url: best.url, mime: best.mimeType || 'audio/mp4', bitrate: best.bitrate || 0, itag: best.itag, source: 'piped' } as ResolvedStream;
     })());
   }
-  for (const base of ctx.invidiousInstances) {
+  for (const rawBase of ctx.invidiousInstances) {
+    const base = rawBase.replace(/\/$/, '');
+    if (!base) continue;
+    if (!ctx.customProxy && (nonCorsInvidious.has(base) || !available(`stream:${base}`))) continue;
     attempts.push((async () => {
-      const data = await fetchJSON(`${base.replace(/\/$/, '')}/api/v1/videos/${videoId}?local=true`, 5000);
-      const aud = (data.adaptiveFormats || []).filter((a: any) => (a.type || '').startsWith('audio') && a.url);
+      let data: any;
+      try {
+        data = await fetchJSON(`${base}/api/v1/videos/${videoId}?local=true`, timeout);
+        noteSuccess(`stream:${base}`);
+      } catch (e) {
+        noteFailure(`stream:${base}`);
+        throw e;
+      }
+      const aud = (data.adaptiveFormats || []).filter((a: any) => {
+        const mime = (a.type || 'audio/mp4').split(';')[0];
+        return (a.type || '').startsWith('audio') && a.url && canPlayMime(mime);
+      });
       if (!aud.length) throw new Error('no audio');
-      aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+      aud.sort((a: any, b: any) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
       const best = aud[0];
       return { url: best.url, mime: (best.type || 'audio/mp4').split(';')[0], bitrate: Number(best.bitrate) || 0, itag: best.itag, source: 'invidious' } as ResolvedStream;
     })());
@@ -370,6 +428,22 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   }
   cache.set(key, { at: Date.now(), data: result });
   return result;
+}
+
+/**
+ * Resolve an ad-free direct audio stream for a track:
+ *   1. JioSaavn (320kbps AAC, strict title + artist + variant + duration match)
+ *   2. Piped / Invidious audio streams
+ * Returns null when neither has a playable stream so the caller can fall back
+ * to the YouTube IFrame player.
+ */
+export async function resolveDirectAudio(track: Track, videoIdOverride?: string): Promise<ResolvedStream | null> {
+  const vid = videoIdOverride || track.videoId || '';
+  const saavnP = resolveSaavnStream(track);
+  const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
+  const saavn = await saavnP;
+  if (saavn) return saavn;
+  return ytStreamP;
 }
 
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {

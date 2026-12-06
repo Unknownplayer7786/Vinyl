@@ -172,7 +172,7 @@ export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState):
   return out.slice(0, 8);
 }
 
-async function candidatesFor(s: Suggestion, profile: TasteProfile, lib: LibraryState): Promise<Track[]> {
+async function candidatesFor(s: Suggestion, profile: TasteProfile, _lib: LibraryState): Promise<Track[]> {
   const queries: string[] = [];
   const topArtist = profile.artists[0]?.label;
   const topGenre = profile.genres[0] ? GENRE_BY_ID.get(profile.genres[0].key)?.query : undefined;

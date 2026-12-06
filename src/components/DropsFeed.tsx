@@ -1,4 +1,3 @@
-import React from 'react';
 import { Play, BellRing, CheckCheck, Trash2, Radio } from 'lucide-react';
 import type { Drop, Track } from '../lib/types';
 import { player } from '../player/controller';

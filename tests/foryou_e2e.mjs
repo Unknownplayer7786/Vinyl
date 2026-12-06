@@ -108,12 +108,9 @@ await page.waitForSelector('.taste-card', { timeout: 15000 });
 await page.waitForTimeout(800);
 console.log('MOBILE_NAV_VISIBLE', await page.locator('.mobile-nav').isVisible());
 console.log('MOBILE_FOR_YOU_NAV', await page.locator('.mobile-nav button', { hasText: 'For You' }).count());
-await page.screenshot({ path: 'docs/screenshot-foryou-mobile.png', fullPage: false });
 
-// Desktop screenshot of For You
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.waitForTimeout(500);
-await page.screenshot({ path: 'docs/screenshot-foryou.png', fullPage: false });
 
 console.log('CONSOLE_ERRORS', JSON.stringify(errors.slice(0, 12)));
 await browser.close();

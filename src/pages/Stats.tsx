@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { BarChart3, Clock, Music2, User, Disc3, Calendar } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { BarChart3, Clock, Music2, User } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { player } from '../player/controller';
 import { formatDurationLong, plural } from '../lib/format';

@@ -131,6 +131,8 @@ async function wire(page, cloud) {
     }
     return json({});
   });
+  await page.route(/\/api\/search\/songs/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ success: true, data: { results: [] } }) }));
+  await page.route(/\/api\/v1\/videos\//, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ adaptiveFormats: [] }) }));
   await page.route(/\/search\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: PIPED_ITEMS }) }));
   await page.route(/\/suggestions\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route(/\/streams\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ relatedStreams: PIPED_ITEMS, audioStreams: [] }) }));
@@ -675,6 +677,194 @@ console.log('\n── H. Ad break / autoplay stall does not look like a dead pla
     assert(await page.evaluate(() => window.__YT.decks.some((d) => d.state === 1)), 'resume did not reach the deck');
     return 'pause + resume';
   });
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── I. Direct ad-free audio chain & fallback ─────────────');
+{
+  // Build a valid 6-second 8kHz 16-bit mono PCM WAV in memory so WebAudio +
+  // <audio> decode and advance currentTime deterministically offline.
+  const makeWav = (sec = 6) => {
+    const sr = 8000, n = sr * sec, bytes = 44 + n * 2;
+    const b = Buffer.alloc(bytes);
+    b.write('RIFF', 0); b.writeUInt32LE(bytes - 8, 4); b.write('WAVE', 8); b.write('fmt ', 12);
+    b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+    b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 14) * 9000), 44 + i * 2);
+    return b;
+  };
+  const WAV = makeWav(6);
+
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    // Emulate full browser codec support (Edge/Chrome/Safari/Firefox support AAC;
+    // unbranded Playwright Chromium only ships PCM/Opus/Vorbis).
+    HTMLMediaElement.prototype.canPlayType = () => 'probably';
+  });
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+
+  let saavnMode = 'exact';
+  let pipedAudioUrl = '';
+  await page.unroute(/\/api\/search\/songs/);
+  await page.route(/\/api\/search\/songs/, (r) => {
+    if (saavnMode === 'exact') {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            results: [{
+              id: 's1',
+              name: TITLES[0],
+              duration: TRACKS[0].duration,
+              artists: { primary: [{ name: ARTISTS[0] }], featured: [], all: [{ name: ARTISTS[0] }] },
+              downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/mock/good_320.mp4' }],
+            }],
+          },
+        }),
+      });
+    }
+    if (saavnMode === 'wrong_variants') {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            results: [
+              {
+                id: 'bad1',
+                name: `${TITLES[1]} (Nightcore)`,
+                duration: TRACKS[1].duration,
+                artists: { primary: [{ name: ARTISTS[1] }], all: [{ name: ARTISTS[1] }] },
+                downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/mock/good_320.mp4' }],
+              },
+              {
+                id: 'bad2',
+                name: TITLES[1],
+                duration: TRACKS[1].duration,
+                artists: { primary: [{ name: 'Random Tribute Band' }], all: [{ name: 'Random Tribute Band' }] },
+                downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/mock/good_320.mp4' }],
+              },
+            ],
+          },
+        }),
+      });
+    }
+    if (saavnMode === 'broken_cdn') {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            results: [{
+              id: 's3',
+              name: TITLES[3],
+              duration: TRACKS[3].duration,
+              artists: { primary: [{ name: ARTISTS[3] }], all: [{ name: ARTISTS[3] }] },
+              downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/mock/broken_320.mp4' }],
+            }],
+          },
+        }),
+      });
+    }
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ success: true, data: { results: [] } }) });
+  });
+
+  await page.unroute(/\/streams\//);
+  await page.route(/\/streams\//, (r) => r.fulfill({
+    status: 200,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    contentType: 'application/json',
+    body: JSON.stringify({
+      relatedStreams: PIPED_ITEMS,
+      audioStreams: pipedAudioUrl ? [{ url: pipedAudioUrl, mimeType: 'audio/wav', bitrate: 128000, itag: 140 }] : [],
+    }),
+  }));
+
+  await page.route('https://aac.saavncdn.com/mock/good_320.mp4', (r) => r.fulfill({
+    status: 200,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    contentType: 'audio/wav',
+    body: WAV,
+  }));
+  await page.route('https://aac.saavncdn.com/mock/broken_320.mp4', (r) => r.fulfill({
+    status: 403,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    contentType: 'text/plain',
+    body: 'Forbidden',
+  }));
+
+  await seed(page);
+  await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 15000 });
+
+  await check('JioSaavn 320kbps plays directly via WebAudio without YouTube', async () => {
+    saavnMode = 'exact';
+    pipedAudioUrl = '';
+    await page.locator('.track-row').nth(0).click();
+    await page.waitForTimeout(1600);
+    const title = (await nowPlaying(page))?.trim();
+    assert(title === TITLES[0], `expected "${TITLES[0]}", got "${title}"`);
+    const badge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/JioSaavn\s+320kbps/i.test(badge), `expected JioSaavn 320kbps badge, got "${badge}"`);
+    const ytLoads = await loads(page);
+    assert(ytLoads.length === 0, `YouTube should not load when JioSaavn succeeds (loads=${ytLoads.join(',')})`);
+    const audioPlaying = await page.evaluate(() => Array.from(document.querySelectorAll('audio')).some((a) => !a.paused && a.currentTime > 0.2));
+    assert(audioPlaying, 'HTMLAudioElement did not advance');
+    return `${badge} · 0 YouTube loads`;
+  });
+
+  await check('Covers and Nightcore remixes on JioSaavn are rejected', async () => {
+    saavnMode = 'wrong_variants';
+    pipedAudioUrl = '';
+    await page.locator('.track-row').nth(1).click();
+    await page.waitForTimeout(1200);
+    const title = (await nowPlaying(page))?.trim();
+    assert(title === TITLES[1], `expected "${TITLES[1]}", got "${title}"`);
+    const ytLoads = await loads(page);
+    assert(ytLoads.includes(IDS[1]), `expected YouTube fallback for ${IDS[1]}, got [${ytLoads.join(',')}]`);
+    const badge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/YouTube/i.test(badge), `expected YouTube badge after rejecting covers, got "${badge}"`);
+    return 'wrong versions rejected → clean YouTube fallback';
+  });
+
+  await check('Piped direct stream plays when track is not on JioSaavn', async () => {
+    saavnMode = 'empty';
+    pipedAudioUrl = 'https://aac.saavncdn.com/mock/good_320.mp4';
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.locator('.track-row').nth(2).click();
+    await page.waitForTimeout(1500);
+    const badge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/piped\s+128kbps/i.test(badge), `expected piped 128kbps badge, got "${badge}"`);
+    const ytLoads = await loads(page);
+    assert(ytLoads.length === 0, `YouTube should not load when Piped succeeds (loads=${ytLoads.join(',')})`);
+    return `${badge} · 0 YouTube loads`;
+  });
+
+  await check('A broken direct stream silently falls back to YouTube on the same song', async () => {
+    saavnMode = 'broken_cdn';
+    pipedAudioUrl = '';
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.locator('.track-row').nth(3).click();
+    await page.waitForTimeout(1500);
+    const title = (await nowPlaying(page))?.trim();
+    assert(title === TITLES[3], `fallback drifted to "${title}"`);
+    const ytLoads = await loads(page);
+    assert(ytLoads.includes(IDS[3]), `YouTube fallback did not load ${IDS[3]}: [${ytLoads.join(',')}]`);
+    const label = await page.locator('.pb-center .play-btn').getAttribute('aria-label');
+    assert(label === 'Pause', `expected Pause after fallback, got "${label}"`);
+    return '403 stream → seamless YouTube fallback, same song';
+  });
+
   await ctx.close();
 }
 

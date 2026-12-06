@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { player } from '../player/controller';
 import { useSettings } from '../state/library';
 

@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Heart, ListMusic, Disc3, User, HardDrive, Download, Plus, Play, Shuffle } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
 import { player } from '../player/controller';
 import TrackRow from '../components/TrackRow';
-import Section from '../components/Section';
 import { shuffleArray, plural } from '../lib/format';
 
 export default function LibraryPage() {

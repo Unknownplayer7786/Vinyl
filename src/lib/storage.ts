@@ -25,7 +25,14 @@ export function removeLS(key: string): void {
 
 export function loadSettings(): Settings {
   const saved = loadJSON<Partial<Settings>>('settings', {});
-  return { ...DEFAULT_SETTINGS, ...saved, eq: { ...DEFAULT_SETTINGS.eq, ...(saved.eq || {}) } };
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    saavnInstances: Array.isArray(saved.saavnInstances) ? saved.saavnInstances : DEFAULT_SETTINGS.saavnInstances,
+    pipedInstances: Array.isArray(saved.pipedInstances) ? saved.pipedInstances : DEFAULT_SETTINGS.pipedInstances,
+    invidiousInstances: Array.isArray(saved.invidiousInstances) ? saved.invidiousInstances : DEFAULT_SETTINGS.invidiousInstances,
+    eq: { ...DEFAULT_SETTINGS.eq, ...(saved.eq || {}) },
+  };
 }
 
 export function saveSettings(s: Settings): void { saveJSON('settings', s); }

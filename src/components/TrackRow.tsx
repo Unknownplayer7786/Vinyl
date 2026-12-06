@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Heart, MoreHorizontal, Play, Volume2 } from 'lucide-react';
 import type { Track } from '../lib/types';
 import { player, usePlayer } from '../player/controller';

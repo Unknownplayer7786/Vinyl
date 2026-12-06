@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Mic2, Share2, Languages } from 'lucide-react';
 import type { Track, Lyrics } from '../lib/types';
 import { fetchLyrics, activeLineIndex, translateText, toRomaji } from '../lib/lyrics';

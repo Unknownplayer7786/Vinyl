@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Track, Playlist, HistoryEntry, PlayStat, Settings, BackupData, FollowedArtist, Drop, SyncState } from '../lib/types';
-import { loadJSON, saveJSON, loadSettings, saveSettings, buildBackup, parseBackup } from '../lib/storage';
+import { loadJSON, saveJSON, loadSettings, saveSettings, buildBackup } from '../lib/storage';
 import { uid } from '../lib/format';
 import { setApiContext } from '../lib/api';
 import { purgeDemo } from '../lib/purge';
@@ -71,6 +71,7 @@ class LibraryStore {
     };
     if (purged.changed) this.scheduleSave();
     setApiContext({
+      saavnInstances: settings.saavnInstances,
       pipedInstances: settings.pipedInstances,
       invidiousInstances: settings.invidiousInstances,
       customProxy: settings.customProxy,
@@ -323,6 +324,7 @@ class LibraryStore {
     const settings = { ...this.state.settings, ...patch, eq: { ...this.state.settings.eq, ...(patch.eq || {}) } };
     this.set({ settings, settingsUpdatedAt: Date.now() });
     setApiContext({
+      saavnInstances: settings.saavnInstances,
       pipedInstances: settings.pipedInstances,
       invidiousInstances: settings.invidiousInstances,
       customProxy: settings.customProxy,
@@ -403,7 +405,11 @@ class LibraryStore {
       history: purged.history,
       stats: purged.stats,
       searchHistory: data.searchHistory || [],
-      settings: { ...this.state.settings, ...(data.settings || {}) },
+      settings: {
+        ...this.state.settings,
+        ...(data.settings || {}),
+        saavnInstances: Array.isArray(data.settings?.saavnInstances) ? data.settings!.saavnInstances : this.state.settings.saavnInstances,
+      },
       following: data.following || [],
       drops: data.drops || [],
       sync: { ...DEFAULT_SYNC, ...(data.sync || {}), running: false },
@@ -411,6 +417,7 @@ class LibraryStore {
       settingsUpdatedAt: data.settingsUpdatedAt || this.state.settingsUpdatedAt,
     });
     setApiContext({
+      saavnInstances: this.state.settings.saavnInstances,
       pipedInstances: this.state.settings.pipedInstances,
       invidiousInstances: this.state.settings.invidiousInstances,
       customProxy: this.state.settings.customProxy,

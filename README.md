@@ -65,29 +65,29 @@ Vinyl can sync your whole library across devices using **your own GitHub account
 
 ## 🧠 How playback works
 
-Browsers cannot call YouTube's private InnerTube API directly (CORS + bot checks), and GitHub Pages is static hosting. Vinyl therefore uses a resilient, multi-path strategy:
+Browsers cannot call YouTube's private InnerTube API directly (CORS + bot checks), and GitHub Pages is static hosting. Vinyl therefore uses a resilient, multi-source audio pipeline:
 
-1. **Direct audio** when a public Piped / Invidious instance can resolve a stream (best for EQ / crossfade / offline).
-2. **YouTube IFrame fallback** for remote tracks when direct extraction is blocked — playback still works through the official embedded player.
-3. **Local audio** through the Web Audio engine, where the full equalizer, normalization and crossfade apply.
+1. **JioSaavn direct audio (default primary)** — matches the song by title, artist/label, variant parity, and duration to stream ad-free **320 kbps AAC** directly through the Web Audio engine (unlocking the 5-band EQ, loudness normalizer, crossfade, visualizer, and offline caching).
+2. **Piped / Invidious direct audio (default secondary)** — queries configured Piped and Invidious instances for direct audio streams when a track is not in JioSaavn.
+3. **YouTube IFrame fallback** — automatically falls back to the official embedded player whenever no direct audio stream is available or decodable.
+4. **Local files & offline cache** — played directly from IndexedDB through the Web Audio engine.
 
-You can add your own Piped / Invidious instances or a CORS proxy in **Settings → Network** for more reliable streaming.
+You can customize JioSaavn, Piped, and Invidious instances or add a CORS proxy in **Settings → Network & sources**.
 
-**The song you pick is the song that plays.** Every play carries a generation token, so a slow resolve can never start a track you have already navigated away from. If a video refuses to embed, Vinyl looks for another upload of the *same recording* and otherwise stops on your choice with a Retry action — it never quietly substitutes a different song. Only a queue that is rolling on by itself may skip past a failure.
+**The song you pick is the song that plays.** Direct-stream matching enforces title, artist, variant (never swapping studio tracks with remixes, nightcore, covers, or live cuts), and duration parity. Every play carries a generation token, so a slow resolve can never start a track you have already navigated away from. If a video refuses to embed, Vinyl looks for another upload of the *same recording* and otherwise stops on your choice with a Retry action — it never quietly substitutes a different song. Only a queue that is rolling on by itself may skip past a failure.
 
 **Listening is counted on the wall clock**, not on how often a timer fires, so a backgrounded or throttled tab (Edge efficiency mode, for example) still credits every second you heard. Plays reach your taste profile *while the song is playing*, and survive a pause, a tab switch or a closed window.
 
 ## ✅ Tests
 
 ```bash
-npx tsc -b --noEmit        # strict type check
-npx vitest run             # 115 unit tests
-node tests/full_audit.mjs      # 65 functional checks, every route and control
-node tests/regression_bugs.mjs # 31 checks: play ownership, sync pacing, Edge/touch sheet
+npx tsc -b --noEmit            # strict type + zero-unused check
+npx vitest run                 # 124 unit tests
+node tests/full_audit.mjs      # 66 functional checks, every route and control
+node tests/regression_bugs.mjs # 35 checks: direct audio, play ownership, sync, Edge/touch sheet
 node tests/e2e.mjs             # playback, lyrics, queue, search, settings
 node tests/foryou_e2e.mjs      # taste mixes, save-to-library
 node tests/responsive_audit.mjs# 6 viewports x 7 routes, overflow + target sizes
-node tests/design_shots.mjs    # refreshes docs/design-*.png
 ```
 
 Prefix any browser suite with `BASE=<url>` to run it against the live site.

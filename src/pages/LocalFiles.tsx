@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { HardDrive, Upload, Play, Trash2, FolderOpen } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Upload, Play } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { player } from '../player/controller';
 import { importLocalFiles } from '../lib/metadata';

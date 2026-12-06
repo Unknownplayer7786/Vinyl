@@ -126,6 +126,10 @@ export class YouTubeEngine {
       deck.nudges = 0;
       this.clearTimers(deck);
       this.settle(deck, true);
+      if (this.isCurrent(deck) && !this.expectPlaying) {
+        try { deck.player.pauseVideo(); } catch { /* ignore */ }
+        return;
+      }
       // The incoming deck is live: begin the fade and retire the outgoing one.
       if (this.isCurrent(deck) && this.fadeFrom) this.startFade(deck, this.fadeFrom);
       if (this.isCurrent(deck)) this.emit({ type: 'playing' });
@@ -259,7 +263,12 @@ export class YouTubeEngine {
   /** The live deck: never the one that is fading out. */
   private live(): Deck | undefined { return this.decks[this.active]; }
 
-  pause() { this.expectPlaying = false; try { this.live()?.player.pauseVideo(); } catch { /* ignore */ } }
+  pause() {
+    this.expectPlaying = false;
+    const d = this.live();
+    if (d?.watchdog) { clearTimeout(d.watchdog); d.watchdog = null; }
+    try { d?.player.pauseVideo(); } catch { /* ignore */ }
+  }
   resume() { this.expectPlaying = true; try { this.live()?.player.playVideo(); } catch { /* ignore */ } }
   stop() {
     this.generation++;

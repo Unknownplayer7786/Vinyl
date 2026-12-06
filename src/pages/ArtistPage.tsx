@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play, Shuffle, ListPlus, User, Search, UserPlus, UserCheck } from 'lucide-react';
 import { channelTracks } from '../lib/api';
 import { useRoute } from '../state/router';

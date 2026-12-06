@@ -5,7 +5,7 @@ import { YouTubeEngine, StalePlayback } from './youtube';
 import { ListenTracker } from './listen';
 import { library } from '../state/library';
 import { toast } from '../state/toast';
-import { resolveStream, relatedTracks, directStreamsEnabled, search } from '../lib/api';
+import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search } from '../lib/api';
 import { fileUrl, getFile, putFile } from '../lib/storage';
 import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorblock';
 import { clamp } from '../lib/format';
@@ -27,8 +27,10 @@ class PlayerController {
    *  arriving later must be attributed to the same origin, or a user's own
    *  pick would be silently skipped. */
   private playOrigin: Origin = 'user';
+  /** Tracks whether the user still wants playback — prevents an in-flight
+   *  resolve or buffering deck from unpausing after Pause was pressed. */
+  private wantPlaying = false;
   private autoSkipTimer: any = null;
-  private sleepTimer: any = null;
   private sbSegments: SbSegment[] = [];
   private sbLastSkip = 0;
   private sbKey = '';
@@ -183,7 +185,7 @@ class PlayerController {
       return r;
     }
     if (directStreamsEnabled()) {
-      const stream = await resolveStream(videoId || track.videoId || '');
+      const stream = await resolveDirectAudio(track, videoId);
       if (stream) {
         const r = { url: stream.url, mime: stream.mime, engine: 'audio' as const, codec: `${stream.source} ${stream.bitrate ? Math.round(stream.bitrate / 1000) + 'kbps' : ''}`.trim() };
         this.resolvedCache.set(track.id, r);
@@ -229,6 +231,7 @@ class PlayerController {
   private async playCurrent(crossfade: number, origin: Origin = 'auto', isRetry = false): Promise<void> {
     const token = ++this.playToken;
     this.playOrigin = origin;
+    this.wantPlaying = true;
     clearTimeout(this.autoSkipTimer);
     this.autoSkipTimer = null;
     this.seekGuard = null;
@@ -246,19 +249,28 @@ class PlayerController {
     const effective = altId ? { ...track, videoId: altId } : track;
 
     try {
+      const prevEngine = this.state.engine;
       const r = await this.resolve(track, altId);
       if (token !== this.playToken) return;
+      if (!this.wantPlaying) { this.set({ loading: false, playing: false, crossfading: false }); return; }
+      const effectiveCf = prevEngine === r.engine ? crossfade : 0;
       let confirmed = true;
       if (r.engine === 'audio') {
         this.yt.stop();
-        this.set({ engine: 'audio', codec: r.codec });
-        await this.audio.play(r.url, r.mime, crossfade);
+        this.set({ engine: 'audio', codec: r.codec, crossfading: effectiveCf > 0 });
+        await this.audio.play(r.url, r.mime, effectiveCf);
       } else {
         this.audio.stop();
-        this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : r.codec });
-        confirmed = await this.yt.play(effective, crossfade);
+        this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : r.codec, crossfading: effectiveCf > 0 });
+        confirmed = await this.yt.play(effective, effectiveCf);
       }
       if (token !== this.playToken) return;
+      if (!this.wantPlaying) {
+        this.audio.pause();
+        this.yt.pause();
+        this.set({ loading: false, playing: false, crossfading: false });
+        return;
+      }
       this.errorCount = 0;
       // "playing" is the intent the user asked for; "loading" stays on until the
       // engine confirms sound, so an ad break or a slow CDN shows a spinner on a
@@ -270,25 +282,30 @@ class PlayerController {
       this.prefetchNext();
       this.scrobbleNowPlaying(track);
       this.applySettings();
-      if (crossfade > 0) {
+      if (effectiveCf > 0) {
         clearTimeout(this.crossfadeTimer);
-        this.crossfadeTimer = setTimeout(() => { if (token === this.playToken) this.set({ crossfading: false }); }, crossfade * 1000);
+        this.crossfadeTimer = setTimeout(() => { if (token === this.playToken) this.set({ crossfading: false }); }, effectiveCf * 1000);
       }
     } catch (e: any) {
       if (token !== this.playToken || e instanceof StalePlayback) return;
-      this.set({ loading: false, playing: false });
+      this.set({ loading: false, playing: false, crossfading: false });
       // A direct stream that will not decode gets one silent retry through the
       // iframe player before we bother the user.
       if (track.source === 'youtube' && this.state.engine === 'audio') {
         try {
           this.audio.stop();
-          this.resolvedCache.delete(track.id);
-          this.set({ engine: 'youtube', codec: 'YouTube iframe' });
+          this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YouTube iframe' });
+          this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : 'YouTube iframe' });
           const ok = await this.yt.play(effective, 0);
           if (token !== this.playToken) return;
+          this.errorCount = 0;
           this.set({ playing: true, loading: !ok, error: null });
           this.listen.start(Date.now(), 0);
           this.startPolling();
+          this.updateMediaSession();
+          this.prefetchNext();
+          this.scrobbleNowPlaying(track);
+          this.applySettings();
           return;
         } catch (e2: any) {
           if (token !== this.playToken || e2 instanceof StalePlayback) return;
@@ -389,11 +406,12 @@ class PlayerController {
       const track = this.state.current;
       if (!track) return;
       if (this.state.engine === 'audio' && track.source === 'youtube') {
-        this.resolvedCache.delete(track.id);
-        this.set({ engine: 'youtube', codec: 'YouTube iframe' });
+        this.audio.stop();
+        this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YouTube iframe' });
         const altId = this.altIds.get(track.id);
+        this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : 'YouTube iframe', loading: true });
         this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
-          .then((ok) => { if (token === this.playToken) { this.set({ playing: true, loading: !ok, error: null }); this.startPolling(); } })
+          .then((ok) => { if (token === this.playToken) { this.set({ playing: true, loading: !ok, error: null }); this.startPolling(); this.updateMediaSession(); } })
           .catch(() => { if (token === this.playToken) this.handleFailure(track, token, this.playOrigin, e.message || `Playback error ${e.code || ''}`); });
       } else {
         this.handleFailure(track, token, this.playOrigin, e.message || `Playback error ${e.code || ''}`);
@@ -492,11 +510,12 @@ class PlayerController {
 
   toggle() { if (this.state.playing) this.pause(); else this.resume(); }
   pause() {
+    this.wantPlaying = false;
     if (this.state.engine === 'audio') this.audio.pause();
     else if (this.state.engine === 'youtube') this.yt.pause();
     this.listen.pause(Date.now(), this.engineTime());
     this.flushListen(false);
-    this.set({ playing: false });
+    this.set({ playing: false, loading: false });
     this.stopPolling();
     this.updateMediaSession();
   }
@@ -505,6 +524,7 @@ class PlayerController {
     // A queue restored from storage has no engine yet: pressing play has to
     // load the track, not just flip the icon to "playing".
     if (this.state.engine === 'none') { this.playCurrent(0, 'user'); return; }
+    this.wantPlaying = true;
     if (this.state.engine === 'audio') this.audio.resume();
     else if (this.state.engine === 'youtube') this.yt.resume();
     if (!this.listen.active) this.beginSession();

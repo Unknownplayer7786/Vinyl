@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useLibrary, library } from '../state/library';

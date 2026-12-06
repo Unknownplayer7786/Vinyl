@@ -1,15 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Search as SearchIcon, Music2, Disc3, User, ListMusic, Video, Clock, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Search as SearchIcon, Music2, Disc3, User, ListMusic, Video, Clock } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { useLibrary, library } from '../state/library';
 import { search } from '../lib/api';
 import type { SearchFilter, SearchResult } from '../lib/types';
 import { player } from '../player/controller';
 import TrackRow from '../components/TrackRow';
-import TrackCard from '../components/TrackCard';
 import Section from '../components/Section';
 import { MOODS } from '../lib/defaults';
-import { formatTime } from '../lib/format';
 import Artwork from '../components/Artwork';
 
 const FILTERS: { id: SearchFilter; label: string; icon: any }[] = [
@@ -40,7 +38,7 @@ export default function Search() {
     setLoading(true); setError(null);
     library.addSearchHistory(q);
     search(q, filter).then((r) => { if (!cancelled) { setResults(r); setLoading(false); } })
-      .catch((e) => { if (!cancelled) { setError('Search is unavailable. Check your network or try another instance in Settings → Network.'); setLoading(false); } });
+      .catch(() => { if (!cancelled) { setError('Search is unavailable. Check your network or try another instance in Settings → Network.'); setLoading(false); } });
     return () => { cancelled = true; };
   }, [q, filter]);
 

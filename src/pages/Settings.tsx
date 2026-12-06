@@ -117,7 +117,7 @@ export default function Settings() {
           <button className="btn secondary small" onClick={() => syncNow()} disabled={lib.sync.running}><Radio size={14} /> {lib.sync.running ? 'Syncing…' : 'Sync now'}</button>
           <button className="btn ghost small" onClick={() => navigate('/foryou')}>View drops</button>
         </div>
-        <div className="setting-desc" style={{ marginTop: 10 }}>Sync runs entirely in your browser against public catalog instances. There is no server and no account — data stays on this device. Cross-device sync is intentionally not included.</div>
+        <div className="setting-desc" style={{ marginTop: 10 }}>Release radar runs directly in your browser against public catalog instances. For cross-device library and taste sync, connect your Cloud account.</div>
       </div>
 
       <div className="settings-section">
@@ -131,6 +131,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><Network size={17} /> Network & sources</h3>
+        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Piped instances (one per line)</label><textarea className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Invidious instances (one per line)</label><textarea className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>

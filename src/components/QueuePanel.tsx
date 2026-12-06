@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Trash2, GripVertical, Play } from 'lucide-react';
+import { useState } from 'react';
+import { X, Trash2, GripVertical } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';

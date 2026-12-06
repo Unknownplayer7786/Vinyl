@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Sparkles, RefreshCw, Radio, X, Play, BookmarkPlus, Settings as SettingsIcon, BellRing } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useTaste } from '../lib/taste';

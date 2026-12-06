@@ -15,6 +15,9 @@ vi.mock('../src/lib/api', () => ({
   relatedTracks: vi.fn(async () => []),
   suggestions: vi.fn(async () => []),
   resolveStream: vi.fn(async () => null),
+  resolveSaavnStream: vi.fn(async () => null),
+  resolveDirectAudio: vi.fn(async () => null),
+  directStreamsEnabled: vi.fn(() => true),
   setApiContext: vi.fn(),
   clearApiCache: vi.fn(),
 }));

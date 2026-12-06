@@ -1,4 +1,3 @@
-import React from 'react';
 import { Home, Search, Library, Sparkles, Settings } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { useLibrary } from '../state/library';

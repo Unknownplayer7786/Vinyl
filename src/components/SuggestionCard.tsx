@@ -1,5 +1,4 @@
-import React from 'react';
-import { Play, BookmarkPlus, ListMusic, RefreshCw } from 'lucide-react';
+import { Play, BookmarkPlus, ListMusic } from 'lucide-react';
 import type { Suggestion } from '../lib/recommend';
 import { plural } from '../lib/format';
 

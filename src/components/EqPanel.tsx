@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+// Audio Lab / EQ controls
 import { SlidersHorizontal, Moon, Gauge } from 'lucide-react';
 import { useSettings, library } from '../state/library';
 import { player, usePlayer } from '../player/controller';
@@ -12,7 +12,6 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 export default function EqPanel() {
   const settings = useSettings();
   const snap = usePlayer();
-  const [sleepMin, setSleepMin] = useState(15);
   const eq = settings.eq;
   const setBand = (i: number, v: number) => {
     const bands = eq.bands.slice(); bands[i] = v;

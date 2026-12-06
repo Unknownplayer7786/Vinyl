@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play, Shuffle, Pencil, ListPlus, Clock, Radio, RefreshCw } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useUI } from '../state/ui';

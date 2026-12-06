@@ -1,4 +1,3 @@
-import React from 'react';
 import { Github, Heart, Shield, Music2 } from 'lucide-react';
 
 export default function About() {
@@ -12,8 +11,9 @@ export default function About() {
           queues, synced lyrics, an audio lab, local files, playlists and listening stats — to any modern browser on desktop and mobile.
         </p>
         <p style={{ color: 'var(--muted)', lineHeight: 1.7 }}>
-          Vinyl is a client-side app. Your library, settings and history live in your browser. Remote catalog data comes from public
-          Piped / Invidious instances; lyrics from LRCLIB; segment skipping from SponsorBlock. No account is required and no telemetry is collected.
+          Vinyl is a client-side app. Your library, settings and history live in your browser, with optional cross-device sync
+          through your own private GitHub repository. Remote catalog data comes from public Piped / Invidious instances, direct
+          ad-free audio from JioSaavn and Piped/Invidious with YouTube IFrame fallback, lyrics from LRCLIB, and segment skipping from SponsorBlock.
         </p>
       </div>
       <div className="settings-section">

@@ -119,6 +119,7 @@ export interface Settings {
   language: string;
   hideExplicit: boolean;
   safeSearch: boolean;
+  saavnInstances: string[];
   pipedInstances: string[];
   invidiousInstances: string[];
   customProxy: string;

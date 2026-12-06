@@ -3,7 +3,8 @@
 ```
 src/
   lib/          types, defaults, storage (localStorage + IndexedDB), API clients,
-                lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, demo, color,
+                saavn.ts (strict JioSaavn 320kbps AAC resolver), charts.ts, feed.ts,
+                lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, purge, color,
                 taste.ts (local taste engine), recommend.ts (For You mix generator),
                 sync.ts (background auto-sync / release radar), syncUtils.ts (pure diff helpers),
                 cloud.ts (GitHub private-repo cloud client), merge.ts (tombstone-aware library merge)
@@ -23,9 +24,9 @@ public/         manifest, service worker, icons
 ## Playback pipeline
 
 1. `PlayerController.playCurrent(track)` resolves a source:
-   - local/demo → blob/direct URL → `AudioEngine`
-   - YouTube → offline IndexedDB cache → Piped/Invidious direct stream → `AudioEngine`
-   - otherwise → `YouTubeEngine` (official IFrame API)
+   - local file → IndexedDB blob / direct URL → `AudioEngine`
+   - remote track → offline IndexedDB cache → JioSaavn 320kbps AAC (`saavn.ts`, strict title + artist/label + variant + duration match) → Piped/Invidious direct stream → `AudioEngine`
+   - fallback (or if a direct stream fails to decode) → `YouTubeEngine` (official IFrame API)
 2. `AudioEngine` routes two `<audio>` decks through per-deck gains → preamp → 5 biquad filters → compressor → master gain → analyser → destination. Crossfades ramp deck gains.
 3. `YouTubeEngine` keeps two hidden IFrame players and crossfades via `setVolume`.
 4. The controller polls time, drives SponsorBlock skips, crossfade triggers, sleep timer, Media Session position, and records listening stats.

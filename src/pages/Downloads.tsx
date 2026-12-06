@@ -1,11 +1,10 @@
 import React from 'react';
-import { Download, Play, Trash2 } from 'lucide-react';
+import { Download, Play } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { player } from '../player/controller';
 import { deleteFile, storageEstimate } from '../lib/storage';
 import { toast } from '../state/toast';
 import TrackRow from '../components/TrackRow';
-import { plural } from '../lib/format';
 
 export default function Downloads() {
   const lib = useLibrary();

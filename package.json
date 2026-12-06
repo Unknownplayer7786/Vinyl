@@ -12,6 +12,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@audio/decode-aac": "^1.6.0",
     "idb-keyval": "^6.3.0",
     "jsmediatags": "^3.9.7",
     "lucide-react": "^0.468.0",

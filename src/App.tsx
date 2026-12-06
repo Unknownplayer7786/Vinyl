@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRoute, navigate } from './state/router';
-import { useLibrary, useSettings, library } from './state/library';
+import { useSettings, library } from './state/library';
 import { usePlayer, player } from './player/controller';
 import { useUI } from './state/ui';
 import Sidebar from './components/Sidebar';
@@ -49,7 +49,6 @@ function applyTheme() {
 
 export default function App() {
   const route = useRoute();
-  const lib = useLibrary();
   const settings = useSettings();
   const snap = usePlayer();
   const ui = useUI();

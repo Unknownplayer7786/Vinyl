@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { X, Plus, ListMusic } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useLibrary, library } from '../state/library';

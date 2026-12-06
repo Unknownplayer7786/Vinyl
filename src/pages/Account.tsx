@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Cloud, Github, ShieldCheck, RefreshCw, Upload, Download, LogOut, ExternalLink, CheckCircle2, AlertTriangle, Smartphone, KeyRound } from 'lucide-react';
 import { useAccount, account, cloudRepoUrl } from '../state/account';
 import { formatRelative } from '../lib/format';

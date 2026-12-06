@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Search, X, Clock, TrendingUp } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { library } from '../state/library';

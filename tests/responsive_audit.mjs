@@ -51,22 +51,15 @@ for (const vp of viewports) {
   await page.close();
 }
 
-// Phone screenshots of key surfaces
+// Phone full-player overflow check
 const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-await phone.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' }); await phone.waitForTimeout(1200);
-await phone.screenshot({ path: 'docs/screenshot-mobile-home.png' });
-await phone.goto(BASE + '/#/foryou', { waitUntil: 'domcontentloaded' }); await phone.waitForTimeout(1200);
-await phone.screenshot({ path: 'docs/screenshot-mobile-foryou.png' });
-await phone.goto(BASE + '/#/account', { waitUntil: 'domcontentloaded' }); await phone.waitForTimeout(800);
-await phone.screenshot({ path: 'docs/screenshot-mobile-account.png' });
-// open full player on phone
 await phone.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' }); await phone.waitForTimeout(800);
 await phone.waitForSelector('.card', { timeout: 25000 });
 await phone.locator('.card').first().click(); await phone.waitForTimeout(8000);
 await phone.locator('.pb-left').first().click(); await phone.waitForTimeout(900);
 const fpOverflow = await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 console.log('FULL_PLAYER_PHONE_OVERFLOW', fpOverflow);
-await phone.screenshot({ path: 'docs/screenshot-mobile-player.png' });
+if (fpOverflow > 0) failures++;
 await phone.close();
 
 await browser.close();

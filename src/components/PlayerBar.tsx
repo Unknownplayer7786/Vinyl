@@ -1,4 +1,3 @@
-import React from 'react';
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Mic2, Loader2 } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library } from '../state/library';

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play, Shuffle, ListPlus, Disc3 } from 'lucide-react';
 import { playlistTracks } from '../lib/api';
 import { library } from '../state/library';
