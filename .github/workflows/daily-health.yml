@@ -1,0 +1,28 @@
+name: Daily Health Check
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npx tsc -b --noEmit
+      - run: npx vitest run
+      - run: npm run build
+
+      - name: Check live site
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://unknownplayer7786.github.io/Vinyl/)
+          echo "Live HTTP: $code"
+          test "$code" = "200"
