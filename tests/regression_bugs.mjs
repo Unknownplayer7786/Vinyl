@@ -461,7 +461,13 @@ console.log('\n── D. Full-player controls respond (Edge included) ───�
   await check('Grabber drag still dismisses the sheet', async () => {
     await page.locator('.pb-left').click();
     await page.waitForSelector('.full-player.open', { timeout: 10000 });
-    await page.waitForTimeout(700);
+    await page.waitForFunction(() => {
+      const g = document.querySelector('.fp-grabber');
+      if (!g) return false;
+      const r = g.getBoundingClientRect();
+      return r.width > 0 && r.top >= 0 && r.bottom < window.innerHeight * 0.5;
+    }, { timeout: 5000 });
+    await page.waitForTimeout(150);
     const box = await page.locator('.fp-grabber').boundingBox();
     const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
     const hit = await page.evaluate(({ x, y }) => {

@@ -506,7 +506,12 @@ await check('Direct audio sources configured by default', async () => {
 console.log('\n── 9. Keyboard shortcuts ────────────────────────');
 await go('/', 3000);
 await check('Space toggles playback', async () => {
-  await page.locator('.card').first().click(); await page.waitForTimeout(7000);
+  const trendingSection = page.locator('.section', { hasText: /Trending/i }).first();
+  const targetCard = (await trendingSection.locator('.card').count())
+    ? trendingSection.locator('.card').first()
+    : page.locator('.card').last();
+  await targetCard.click();
+  await page.waitForTimeout(4500);
   const before = await attr('.pb-center .play-btn', 'aria-label');
   await page.locator('body').click({ position: { x: 5, y: 400 } });
   await page.keyboard.press('Space'); await page.waitForTimeout(1500);

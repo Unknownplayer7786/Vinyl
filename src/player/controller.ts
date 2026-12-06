@@ -449,6 +449,7 @@ class PlayerController {
       this.flushListen(true, quick);
     } else this.flushListen(true);
 
+    const tokenAtEntry = this.playToken;
     let nextIndex = index + 1;
     if (shuffle) {
       if (!this.shuffleSeed.length || this.shuffleSeed.length !== queue.length) this.shuffleSeed = this.makeShuffleOrder(queue.length, index);
@@ -458,7 +459,9 @@ class PlayerController {
     if (nextIndex >= queue.length) {
       if (repeat === 'all') nextIndex = 0;
       else if (library.getSnapshot().settings.automix && this.state.current) {
-        await this.extendAutomix();
+        await this.extendAutomix(tokenAtEntry);
+        if (tokenAtEntry !== this.playToken) return;
+        if (auto && !this.wantPlaying) return;
         nextIndex = index + 1;
         if (nextIndex >= this.state.queue.length) { this.pause(); return; }
       } else { this.pause(); return; }
@@ -486,11 +489,12 @@ class PlayerController {
     return [current, ...arr];
   }
 
-  private async extendAutomix() {
+  private async extendAutomix(expectedToken = this.playToken) {
     const cur = this.state.current;
     if (!cur) return;
     try {
       const rel = await relatedTracks(cur.videoId || '', `${cur.artist} ${cur.title}`);
+      if (expectedToken !== this.playToken) return;
       const existing = new Set(this.state.queue.map((t) => t.id));
       const libSnap = library.getSnapshot();
       const profile = buildTasteProfile(libSnap);
