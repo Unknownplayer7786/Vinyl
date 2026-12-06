@@ -119,6 +119,8 @@ export interface Settings {
   language: string;
   hideExplicit: boolean;
   safeSearch: boolean;
+  preferLossless: boolean;
+  losslessInstances: string[];
   saavnInstances: string[];
   pipedInstances: string[];
   invidiousInstances: string[];

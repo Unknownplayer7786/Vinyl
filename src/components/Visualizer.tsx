@@ -24,26 +24,39 @@ export default function Visualizer({ playing }: { playing: boolean }) {
     };
 
     const analyser = player.getAnalyser();
-    // No animation loop when paused, and none when the engine has no analyser
-    // (YouTube playback) — a static idle row is all there is to show.
-    if (!playing || !analyser || !settings.animations) { idle(); return; }
+    const bitPerfect = player.isBitPerfect();
+    if (!playing || !settings.animations || (!analyser && !bitPerfect)) { idle(); return; }
 
-    const data = new Uint8Array(analyser.frequencyBinCount);
+    const data = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
     let raf = 0;
-    const draw = () => {
+    const draw = (ts: number) => {
       raf = requestAnimationFrame(draw);
       ctx.clearRect(0, 0, w, h);
-      analyser.getByteFrequencyData(data);
-      const step = Math.max(1, Math.floor(data.length / bars));
       ctx.fillStyle = accent;
-      for (let i = 0; i < bars; i++) {
-        const v = data[i * step] / 255;
-        const bh = Math.max(2, v * h);
-        ctx.globalAlpha = 0.5 + v * 0.5;
-        ctx.fillRect(i * (w / bars) + 1, h - bh, w / bars - 2, bh);
+      if (analyser && data) {
+        analyser.getByteFrequencyData(data);
+        const step = Math.max(1, Math.floor(data.length / bars));
+        for (let i = 0; i < bars; i++) {
+          const v = data[i * step] / 255;
+          const bh = Math.max(2, v * h);
+          ctx.globalAlpha = 0.5 + v * 0.5;
+          ctx.fillRect(i * (w / bars) + 1, h - bh, w / bars - 2, bh);
+        }
+      } else {
+        // Bit-perfect cross-origin FLAC bypasses AudioContext — animate a gentle
+        // audiophile pulse envelope while sound is actively playing.
+        const t = ts * 0.0036;
+        for (let i = 0; i < bars; i++) {
+          const center = 1 - Math.abs((i / (bars - 1)) * 2 - 1) * 0.55;
+          const wave = 0.45 + 0.35 * Math.sin(t + i * 0.48) + 0.2 * Math.cos(t * 1.7 - i * 0.31);
+          const v = Math.max(0.1, Math.min(0.95, wave * center));
+          const bh = Math.max(3, v * h);
+          ctx.globalAlpha = 0.45 + v * 0.5;
+          ctx.fillRect(i * (w / bars) + 1, h - bh, w / bars - 2, bh);
+        }
       }
     };
-    draw();
+    raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, [playing, settings.animations, settings.accent]);
   return <canvas ref={ref} width={280} height={34} style={{ width: '100%', maxWidth: 280, height: 34 }} aria-hidden="true" />;

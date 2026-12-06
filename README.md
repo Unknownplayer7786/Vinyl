@@ -67,12 +67,13 @@ Vinyl can sync your whole library across devices using **your own GitHub account
 
 Browsers cannot call YouTube's private InnerTube API directly (CORS + bot checks), and GitHub Pages is static hosting. Vinyl therefore uses a resilient, multi-source audio pipeline:
 
-1. **JioSaavn direct audio (default primary)** — matches the song by title, artist/label, variant parity, and duration to stream ad-free **320 kbps AAC** directly through the Web Audio engine (unlocking the 5-band EQ, loudness normalizer, crossfade, visualizer, and offline caching).
-2. **Piped / Invidious direct audio (default secondary)** — queries configured Piped and Invidious instances for direct audio streams when a track is not in JioSaavn.
-3. **YouTube IFrame fallback** — automatically falls back to the official embedded player whenever no direct audio stream is available or decodable.
-4. **Local files & offline cache** — played directly from IndexedDB through the Web Audio engine.
+1. **Lossless FLAC (default Tier 1)** — matches the song by title, artist, variant parity, and duration against Monochrome / BitChord / EchoMusic Hi-Res addons to stream bit-perfect **Lossless FLAC** (`16-bit/44.1kHz` & `24-bit/96kHz`) through dedicated direct `<audio>` decks (or WebAudio DSP when routed through a CORS proxy).
+2. **JioSaavn 320 kbps AAC (Tier 2)** — streams CORS-open, ad-free **320 kbps AAC** directly through the Web Audio DSP engine (5-band EQ, loudness normalizer, FFT visualizer, crossfade, and offline caching).
+3. **Piped / Invidious direct audio (Tier 3)** — queries configured Piped and Invidious instances for direct audio streams when a track is not in Lossless FLAC or JioSaavn.
+4. **YouTube IFrame fallback (Tier 4)** — automatically falls back to the official embedded player whenever no direct audio stream is available or decodable.
+5. **Local files & offline cache** — played directly from IndexedDB through the Web Audio engine.
 
-You can customize JioSaavn, Piped, and Invidious instances or add a CORS proxy in **Settings → Network & sources**.
+You can toggle **Lossless FLAC (Hi-Res)** in the **Audio Lab** or **Settings → Playback**, and customize Lossless FLAC, JioSaavn, Piped, and Invidious instances or add a CORS proxy in **Settings → Network & sources**.
 
 **The song you pick is the song that plays.** Direct-stream matching enforces title, artist, variant (never swapping studio tracks with remixes, nightcore, covers, or live cuts), and duration parity. Every play carries a generation token, so a slow resolve can never start a track you have already navigated away from. If a video refuses to embed, Vinyl looks for another upload of the *same recording* and otherwise stops on your choice with a Retry action — it never quietly substitutes a different song. Only a queue that is rolling on by itself may skip past a failure.
 

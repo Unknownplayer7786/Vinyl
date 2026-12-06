@@ -71,6 +71,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
+        <Row label="Lossless FLAC (Hi-Res)" desc="Prefer bit-perfect lossless FLAC streams (Monochrome / Hi-Res) before 320kbps AAC & YouTube"><Toggle checked={s.preferLossless} onChange={(v) => set({ preferLossless: v })} /></Row>
         <Row label="Crossfade" desc="Seconds of overlap between tracks"><Range value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
         <Row label="Gapless playback"><Toggle checked={s.gapless} onChange={(v) => set({ gapless: v })} /></Row>
         <Row label="Automix" desc="Keep the music going with related tracks"><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
@@ -131,6 +132,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><Network size={17} /> Network & sources</h3>
+        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)</label><textarea className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Piped instances (one per line)</label><textarea className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Invidious instances (one per line)</label><textarea className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
@@ -155,7 +157,7 @@ export default function Settings() {
         <Row label="ListenBrainz scrobbling"><Toggle checked={s.listenbrainzEnabled} onChange={(v) => set({ listenbrainzEnabled: v })} /></Row>
         {s.listenbrainzEnabled && <div className="form-field"><label>User token</label><input className="input" type="password" defaultValue={s.listenbrainzToken} onBlur={(e) => set({ listenbrainzToken: e.target.value.trim() })} placeholder="ListenBrainz token" /></div>}
         <Row label="Scrobble threshold" desc="Seconds before a play counts"><Range value={s.scrobbleThreshold} min={5} max={120} step={5} onChange={(v) => set({ scrobbleThreshold: v })} suffix="s" /></Row>
-        <div className="setting-desc">Spotify / Qobuz / Discord RPC require native credentials or a desktop bridge and are not available in the static web build. Use local files and the YouTube catalog instead.</div>
+        <div className="setting-desc">Audio resolves automatically through Lossless FLAC (Monochrome / Hi-Res addons) → JioSaavn 320kbps AAC → Piped / Invidious → YouTube IFrame fallback.</div>
       </div>
 
       <div className="settings-section">

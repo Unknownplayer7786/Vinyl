@@ -497,10 +497,15 @@ await check('Crossfade + volume ranges', async () => {
   return 'persisted';
 });
 await check('Direct audio sources configured by default', async () => {
+  const flacField = page.locator('.form-field', { hasText: 'Lossless FLAC instances' }).locator('textarea');
+  const flacVal = await flacField.inputValue();
+  assert(flacVal.includes('https://'), `Lossless FLAC instances empty: "${flacVal}"`);
   const saavnField = page.locator('.form-field', { hasText: 'JioSaavn instances' }).locator('textarea');
   const val = await saavnField.inputValue();
   assert(val.includes('https://'), `JioSaavn instances empty: "${val}"`);
-  return val.split('\n').filter(Boolean).length + ' JioSaavn mirror(s)';
+  const flacToggle = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:settings') || '{}').preferLossless);
+  assert(flacToggle !== false, 'preferLossless should default to true');
+  return `${flacVal.split('\n').filter(Boolean).length} FLAC + ${val.split('\n').filter(Boolean).length} JioSaavn mirror(s)`;
 });
 
 console.log('\n── 9. Keyboard shortcuts ────────────────────────');

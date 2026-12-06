@@ -1,5 +1,5 @@
 // Audio Lab / EQ controls
-import { SlidersHorizontal, Moon, Gauge } from 'lucide-react';
+import { SlidersHorizontal, Moon, Gauge, Sparkles } from 'lucide-react';
 import { useSettings, library } from '../state/library';
 import { player, usePlayer } from '../player/controller';
 import { EQ_FREQS, EQ_PRESETS } from '../lib/defaults';
@@ -18,9 +18,18 @@ export default function EqPanel() {
     library.updateSettings({ eq: { ...eq, bands } });
   };
   const audioOnly = snap.engine === 'audio';
+  const bitPerfect = player.isBitPerfect();
   return (
     <div className="eq">
+      <div className="toggle-row">
+        <div>
+          <div className="setting-label"><Sparkles size={15} style={{ verticalAlign: -2 }} /> Lossless FLAC (Hi-Res)</div>
+          <div className="setting-desc">Prefer bit-perfect lossless FLAC streams before 320kbps AAC & YouTube</div>
+        </div>
+        <Toggle checked={settings.preferLossless} onChange={(v) => library.updateSettings({ preferLossless: v })} />
+      </div>
       {!audioOnly && <div className="badge" style={{ alignSelf: 'flex-start' }}>EQ / normalization apply to direct & local audio. YouTube iframe playback uses its own audio path.</div>}
+      {audioOnly && bitPerfect && <div className="badge lossless" style={{ alignSelf: 'flex-start', textTransform: 'none', letterSpacing: 0 }}>Bit-perfect Lossless FLAC active — hardware decoded directly. Disable Lossless FLAC or add a CORS proxy to route through WebAudio EQ.</div>}
       <div className="toggle-row">
         <div><div className="setting-label"><SlidersHorizontal size={15} style={{ verticalAlign: -2 }} /> 5-band equalizer</div><div className="setting-desc">Web Audio biquad filters</div></div>
         <Toggle checked={eq.enabled} onChange={(v) => library.updateSettings({ eq: { ...eq, enabled: v } })} />

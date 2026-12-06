@@ -134,6 +134,7 @@ async function wire(page, cloud) {
   await page.route(/\/api\/search\/songs/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ success: true, data: { results: [] } }) }));
   await page.route(/\/api\/v1\/videos\//, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ adaptiveFormats: [] }) }));
   await page.route(/\/search\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: PIPED_ITEMS }) }));
+  await page.route(/bitchord-lossless-extension/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) }));
   await page.route(/\/suggestions\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route(/\/streams\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ relatedStreams: PIPED_ITEMS, audioStreams: [] }) }));
   await page.route(/\/channels\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Artist', relatedStreams: PIPED_ITEMS }) }));
@@ -712,10 +713,98 @@ console.log('\n── I. Direct ad-free audio chain & fallback ─────�
   });
   await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
 
+  let losslessMode = 'none';
   let saavnMode = 'exact';
   let pipedAudioUrl = '';
+  await page.unroute(/bitchord-lossless-extension/);
+  await page.route(/bitchord-lossless-extension/, (r) => {
+    const url = r.request().url();
+    if (/\/stream\//.test(url)) {
+      const flacUrl = losslessMode === 'broken_flac'
+        ? 'https://tracks.monochrome.st/track/broken'
+        : 'https://tracks.monochrome.st/track/good';
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          url: flacUrl,
+          format: 'flac',
+          quality: 'HI_RES_LOSSLESS',
+          sampleRate: 96000,
+          bitDepth: 24,
+          encrypted: false,
+        }),
+      });
+    }
+    if (losslessMode === 'hires') {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tracks: [{
+            id: 'flac4',
+            title: TITLES[4],
+            artist: ARTISTS[4],
+            duration: TRACKS[4].duration,
+            format: 'FLAC',
+            audioQuality: 'HI_RES_LOSSLESS',
+          }],
+        }),
+      });
+    }
+    if (losslessMode === 'broken_flac') {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tracks: [{
+            id: 'flac5',
+            title: TITLES[5],
+            artist: ARTISTS[5],
+            duration: TRACKS[5].duration,
+            format: 'FLAC',
+            audioQuality: 'LOSSLESS',
+          }],
+        }),
+      });
+    }
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) });
+  });
+  // Intentionally omit Access-Control-Allow-Origin to verify bit-perfect non-CORS <audio> playback!
+  await page.route('https://tracks.monochrome.st/track/good', (r) => r.fulfill({
+    status: 200,
+    contentType: 'audio/wav',
+    body: WAV,
+  }));
+  await page.route('https://tracks.monochrome.st/track/broken', (r) => r.fulfill({
+    status: 404,
+    contentType: 'text/plain',
+    body: 'Not Found',
+  }));
   await page.unroute(/\/api\/search\/songs/);
   await page.route(/\/api\/search\/songs/, (r) => {
+    if (saavnMode === 'exact_5') {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            results: [{
+              id: 's5',
+              name: TITLES[5],
+              duration: TRACKS[5].duration,
+              artists: { primary: [{ name: ARTISTS[5] }], featured: [], all: [{ name: ARTISTS[5] }] },
+              downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/mock/good_320.mp4' }],
+            }],
+          },
+        }),
+      });
+    }
     if (saavnMode === 'exact') {
       return r.fulfill({
         status: 200,
@@ -869,6 +958,46 @@ console.log('\n── I. Direct ad-free audio chain & fallback ─────�
     const label = await page.locator('.pb-center .play-btn').getAttribute('aria-label');
     assert(label === 'Pause', `expected Pause after fallback, got "${label}"`);
     return '403 stream → seamless YouTube fallback, same song';
+  });
+
+  await check('Lossless FLAC plays bit-perfectly via direct <audio> even without CORS headers', async () => {
+    losslessMode = 'hires';
+    saavnMode = 'empty';
+    pipedAudioUrl = '';
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.locator('.track-row').nth(4).click();
+    await page.waitForTimeout(1600);
+    const title = (await nowPlaying(page))?.trim();
+    assert(title === TITLES[4], `expected "${TITLES[4]}", got "${title}"`);
+    const badgeEl = page.locator('.pb-right .badge').first();
+    const badge = (await badgeEl.textContent())?.trim() || '';
+    const cls = (await badgeEl.getAttribute('class')) || '';
+    assert(/FLAC\s*·\s*24-bit\/96kHz/i.test(badge), `expected Hi-Res FLAC badge, got "${badge}"`);
+    assert(cls.includes('lossless'), `expected .lossless badge class, got "${cls}"`);
+    const ytLoads = await loads(page);
+    assert(ytLoads.length === 0, `YouTube should not load when Lossless FLAC succeeds (loads=${ytLoads.join(',')})`);
+    const directInfo = await page.evaluate(() => {
+      const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.currentTime > 0.2);
+      return active ? { hasCrossOrigin: active.hasAttribute('crossorigin'), src: active.src } : null;
+    });
+    assert(directInfo && !directInfo.hasCrossOrigin, `expected direct <audio> without crossorigin, got ${JSON.stringify(directInfo)}`);
+    return `${badge} · bit-perfect direct <audio> · 0 YouTube loads`;
+  });
+
+  await check('Broken Lossless FLAC falls down to JioSaavn 320kbps before YouTube', async () => {
+    losslessMode = 'broken_flac';
+    saavnMode = 'exact_5';
+    pipedAudioUrl = '';
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.locator('.track-row').nth(5).click();
+    await page.waitForTimeout(1800);
+    const title = (await nowPlaying(page))?.trim();
+    assert(title === TITLES[5], `expected "${TITLES[5]}", got "${title}"`);
+    const badge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/JioSaavn\s+320kbps/i.test(badge), `expected fallback to JioSaavn 320kbps, got "${badge}"`);
+    const ytLoads = await loads(page);
+    assert(ytLoads.length === 0, `expected Tier-2 JioSaavn to catch broken FLAC without YouTube (loads=${ytLoads.join(',')})`);
+    return `404 FLAC → ${badge} · 0 YouTube loads`;
   });
 
   await ctx.close();

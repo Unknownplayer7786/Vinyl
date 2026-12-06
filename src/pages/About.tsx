@@ -12,8 +12,9 @@ export default function About() {
         </p>
         <p style={{ color: 'var(--muted)', lineHeight: 1.7 }}>
           Vinyl is a client-side app. Your library, settings and history live in your browser, with optional cross-device sync
-          through your own private GitHub repository. Remote catalog data comes from public Piped / Invidious instances, direct
-          ad-free audio from JioSaavn and Piped/Invidious with YouTube IFrame fallback, lyrics from LRCLIB, and segment skipping from SponsorBlock.
+          through your own private GitHub repository. Remote catalog data comes from public Piped / Invidious instances, lossless
+          FLAC streams from Monochrome / Hi-Res addons, 320kbps AAC from JioSaavn with Piped/Invidious and YouTube IFrame fallback,
+          lyrics from LRCLIB, and segment skipping from SponsorBlock.
         </p>
       </div>
       <div className="settings-section">

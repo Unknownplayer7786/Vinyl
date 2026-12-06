@@ -28,6 +28,7 @@ export function loadSettings(): Settings {
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    losslessInstances: Array.isArray(saved.losslessInstances) ? saved.losslessInstances : DEFAULT_SETTINGS.losslessInstances,
     saavnInstances: Array.isArray(saved.saavnInstances) ? saved.saavnInstances : DEFAULT_SETTINGS.saavnInstances,
     pipedInstances: Array.isArray(saved.pipedInstances) ? saved.pipedInstances : DEFAULT_SETTINGS.pipedInstances,
     invidiousInstances: Array.isArray(saved.invidiousInstances) ? saved.invidiousInstances : DEFAULT_SETTINGS.invidiousInstances,

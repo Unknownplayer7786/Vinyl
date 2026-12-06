@@ -2,8 +2,17 @@ import type { SearchFilter, SearchResult, Track } from './types';
 import { cleanTitle, guessArtist } from './format';
 import { chartQueriesFor, isChartSong, interleaveTracks } from './charts';
 import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, matchSaavnSong } from './saavn';
+import {
+  DEFAULT_LOSSLESS_INSTANCES,
+  buildLosslessQuery,
+  formatLosslessLabel,
+  isLosslessCorsSafe,
+  matchLosslessTrack,
+} from './lossless';
 
 export interface ApiContext {
+  preferLossless: boolean;
+  losslessInstances: string[];
   saavnInstances: string[];
   pipedInstances: string[];
   invidiousInstances: string[];
@@ -13,6 +22,8 @@ export interface ApiContext {
 }
 
 let ctx: ApiContext = {
+  preferLossless: true,
+  losslessInstances: [...DEFAULT_LOSSLESS_INSTANCES],
   saavnInstances: [...DEFAULT_SAAVN_INSTANCES],
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
   invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
@@ -329,15 +340,104 @@ export async function channelTracks(channelId: string, fresh = false, nameHint?:
   }, fresh);
 }
 
-export interface ResolvedStream { url: string; mime: string; bitrate: number; itag?: number; source: string; }
+export interface ResolvedStream {
+  url: string;
+  mime: string;
+  bitrate: number;
+  itag?: number;
+  source: string;
+  label?: string;
+  corsSafe?: boolean;
+  tier?: 'lossless' | 'direct';
+}
+
+export function losslessEnabled(): boolean {
+  return Boolean(ctx.preferLossless && ctx.losslessInstances.length > 0 && canPlayMime('audio/flac'));
+}
+
+export async function resolveLosslessStream(track: Track): Promise<ResolvedStream | null> {
+  if (!losslessEnabled()) return null;
+  const q = buildLosslessQuery(track);
+  if (!q) return null;
+  const key = `lossless:${q}:${track.duration || 0}:${ctx.customProxy ? 'p' : 'd'}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+
+  const bases = ctx.losslessInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
+  const ready = bases.filter((b) => available(`lossless:${b}`));
+  let found: ResolvedStream | null = null;
+
+  for (const base of ready.length ? ready : bases) {
+    const isDirectMonochrome = /monochrome\.st$/i.test(base);
+    try {
+      if (isDirectMonochrome) {
+        const data = await fetchJSON(`${base}/search/tracks?q=${encodeURIComponent(q)}&limit=8`, 3800);
+        noteSuccess(`lossless:${base}`);
+        const matched = matchLosslessTrack(track, data?.tracks || []);
+        if (matched) {
+          const rawUrl = `${base}/track/${encodeURIComponent(matched.id)}`;
+          const finalUrl = proxied(rawUrl);
+          found = {
+            url: finalUrl,
+            mime: 'audio/flac',
+            bitrate: 1411000,
+            source: 'FLAC',
+            label: 'FLAC · Lossless',
+            corsSafe: Boolean(ctx.customProxy.trim()),
+            tier: 'lossless',
+          };
+          break;
+        }
+      } else {
+        const data = await fetchJSON(`${base}/search?q=${encodeURIComponent(q)}&quality=HI_RES_LOSSLESS`, 3800);
+        noteSuccess(`lossless:${base}`);
+        const items = Array.isArray(data?.tracks) ? data.tracks : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+        const matched = matchLosslessTrack(track, items);
+        if (!matched) continue;
+
+        const st = matched.directUrl
+          ? { url: matched.directUrl, format: 'flac', quality: 'LOSSLESS', encrypted: false, manifest: 'none' }
+          : await fetchJSON(`${base}/stream/${encodeURIComponent(matched.id)}?quality=HI_RES_LOSSLESS`, 3000);
+        const rawUrl: string = st?.url || '';
+        if (
+          !rawUrl ||
+          !/^https?:\/\//i.test(rawUrl) ||
+          st?.encrypted === true ||
+          st?.manifest === 'dash' ||
+          st?.manifest === 'hls' ||
+          (st?.format && !/flac|alac|wav|x-flac/i.test(String(st.format)))
+        ) {
+          continue;
+        }
+        const finalUrl = proxied(rawUrl.replace(/^http:\/\//i, 'https://'));
+        found = {
+          url: finalUrl,
+          mime: 'audio/flac',
+          bitrate: Number(st?.bitrate) || 1411000,
+          source: 'FLAC',
+          label: formatLosslessLabel(st),
+          corsSafe: isLosslessCorsSafe(finalUrl, base, ctx.customProxy),
+          tier: 'lossless',
+        };
+        break;
+      }
+    } catch {
+      noteFailure(`lossless:${base}`);
+    }
+  }
+
+  cache.set(key, { at: Date.now(), data: found });
+  return found;
+}
 
 /**
- * Direct ad-free audio extraction is enabled by default whenever JioSaavn,
- * Piped, Invidious, or a custom CORS proxy is configured, with the YouTube
- * IFrame player serving as the automatic fallback.
+ * Direct ad-free audio extraction is enabled by default whenever Lossless FLAC,
+ * JioSaavn, Piped, Invidious, or a custom CORS proxy is configured, with the
+ * YouTube IFrame player serving as the automatic fallback.
  */
 export function directStreamsEnabled(): boolean {
   return Boolean(
+    losslessEnabled() ||
     ctx.customProxy.trim() ||
     ctx.saavnInstances.length > 0 ||
     ctx.pipedInstances.length > 0 ||
@@ -432,18 +532,28 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
 
 /**
  * Resolve an ad-free direct audio stream for a track:
- *   1. JioSaavn (320kbps AAC, strict title + artist + variant + duration match)
- *   2. Piped / Invidious audio streams
- * Returns null when neither has a playable stream so the caller can fall back
+ *   1. Lossless FLAC (Monochrome / Hi-Res addon, bit-perfect FLAC)
+ *   2. JioSaavn (320kbps AAC, strict title + artist + variant + duration match)
+ *   3. Piped / Invidious audio streams
+ * Returns null when none has a playable stream so the caller can fall back
  * to the YouTube IFrame player.
  */
-export async function resolveDirectAudio(track: Track, videoIdOverride?: string): Promise<ResolvedStream | null> {
+export async function resolveDirectAudio(
+  track: Track,
+  videoIdOverride?: string,
+  opts?: { skipLossless?: boolean },
+): Promise<ResolvedStream | null> {
+  if (!opts?.skipLossless && losslessEnabled()) {
+    const flac = await resolveLosslessStream(track);
+    if (flac) return flac;
+  }
   const vid = videoIdOverride || track.videoId || '';
   const saavnP = resolveSaavnStream(track);
   const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
   const saavn = await saavnP;
-  if (saavn) return saavn;
-  return ytStreamP;
+  if (saavn) return { ...saavn, corsSafe: true, tier: 'direct' };
+  const ytStream = await ytStreamP;
+  return ytStream ? { ...ytStream, corsSafe: true, tier: 'direct' } : null;
 }
 
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {

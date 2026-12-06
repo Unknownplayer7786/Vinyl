@@ -271,6 +271,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
 .loading-wrap { display: flex; align-items: center; justify-content: center; padding: 50px; gap: 12px; color: var(--muted); }
 .badge { font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: var(--surface3); color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
 .badge.accent { background: var(--accent-soft); color: var(--accent); }
+.badge.lossless { background: rgba(245, 196, 81, 0.16); color: #f6c95e; border: 1px solid rgba(245, 196, 81, 0.36); }
+html[data-theme="light"] .badge.lossless { background: rgba(212, 150, 12, 0.14); color: #946300; border-color: rgba(212, 150, 12, 0.34); }
 .visualizer { display: flex; align-items: flex-end; gap: 3px; height: 34px; }
 .visualizer span { width: 4px; background: var(--accent); border-radius: 2px; animation: viz 1s ease-in-out infinite; }
 @keyframes viz { 0%,100% { height: 20%; } 50% { height: 100%; } }

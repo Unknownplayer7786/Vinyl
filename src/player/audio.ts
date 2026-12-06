@@ -3,35 +3,50 @@ import { canPlayMime } from '../lib/saavn';
 import { transcodeAacToWavUrl } from '../lib/aacFallback';
 import { StalePlayback } from './youtube';
 
-export type AudioEvent =
-  | { type: 'ended' }
-  | { type: 'error'; message: string }
-  | { type: 'playing' }
-  | { type: 'paused' }
-  | { type: 'buffering' };
+export interface AudioEvent {
+  type: 'playing' | 'paused' | 'ended' | 'buffering' | 'error';
+  message?: string;
+}
 
 interface Deck {
+  kind: 'webaudio' | 'direct';
   audio: HTMLAudioElement;
   gain: GainNode | null;
   source: MediaElementAudioSourceNode | null;
   url: string | null;
-  /** Outgoing or stopped deck: its events must never drive controller state. */
+  /** Retired decks are either idle or fading out — their DOM events must never
+   *  impersonate the active track. */
   retired: boolean;
-  /** True while `play()` is awaiting initial media start — errors reject the
-   *  promise directly instead of also firing an async engine error event. */
+  /** True while `play()` is still awaiting initial `audio.play()` — errors in
+   *  this window are surfaced via the rejected promise, never double-emitted. */
   settling: boolean;
+  /** Crossfade envelope (0..1) for bit-perfect direct `<audio>` decks. */
+  fadeFactor: number;
 }
 
+/**
+ * Dual-path, dual-deck HTML5 + Web Audio engine:
+ *  - WebAudio DSP decks (`corsSafe !== false`): 5-band parametric EQ, preamp,
+ *    dynamics compressor/normalizer, FFT analyser, and sample-accurate gain crossfade.
+ *  - Bit-perfect Direct `<audio>` decks (`corsSafe === false`): plays cross-origin
+ *    lossless FLAC streams (e.g. `tracks.monochrome.st`) natively in hardware
+ *    without `createMediaElementSource` / CORS restrictions, while preserving
+ *    volume, mute, tempo/pitch, seek, and smooth dual-deck crossfading.
+ */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
-  private decks: Deck[] = [];
-  private active = 0;
+  private webDecks: Deck[] = [];
+  private directDecks: Deck[] = [];
+  private webIdx = 0;
+  private directIdx = 0;
+  private currentDeck: Deck | null = null;
   private playSeq = 0;
-  private master: GainNode | null = null;
   private preamp: GainNode | null = null;
   private filters: BiquadFilterNode[] = [];
   private compressor: DynamicsCompressorNode | null = null;
-  analyser: AnalyserNode | null = null;
+  private master: GainNode | null = null;
+  public analyser: AnalyserNode | null = null;
+
   private volume = 0.85;
   private muted = false;
   private rate = 1;
@@ -42,53 +57,77 @@ export class AudioEngine {
   private normalize = true;
   private listeners = new Set<(e: AudioEvent) => void>();
   private fadeTimer: any = null;
+  private fadeInterval: any = null;
   private objectUrls: string[] = [];
   private expectPlaying = false;
 
   constructor() {
     for (let i = 0; i < 2; i++) {
-      const audio = document.createElement('audio');
-      audio.preload = 'auto';
-      audio.crossOrigin = 'anonymous';
-      audio.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;';
-      document.body.appendChild(audio);
-      const deck: Deck = { audio, gain: null, source: null, url: null, retired: true, settling: false };
-      const isCurrent = () => this.decks[this.active] === deck && !deck.retired;
-      audio.addEventListener('ended', () => {
-        if (isCurrent()) this.emit({ type: 'ended' });
-      });
-      audio.addEventListener('error', () => {
-        if (isCurrent() && !deck.settling) {
-          this.emit({ type: 'error', message: audio.error?.message || 'Audio error' });
-        }
-      });
-      audio.addEventListener('playing', () => {
-        if (!isCurrent()) return;
-        if (!this.expectPlaying) {
-          try { audio.pause(); } catch { /* ignore */ }
-          return;
-        }
-        this.emit({ type: 'playing' });
-      });
-      audio.addEventListener('waiting', () => {
-        if (isCurrent() && !deck.settling) this.emit({ type: 'buffering' });
-      });
-      audio.addEventListener('pause', () => {
-        // HTML5 media fires `pause` right before `ended` when a track finishes
-        // naturally — suppress that so we don't flicker paused before advancing.
-        if (isCurrent() && !deck.settling && !audio.ended) {
-          this.emit({ type: 'paused' });
-        }
-      });
-      this.decks.push(deck);
+      this.webDecks.push(this.makeDeck('webaudio'));
+      this.directDecks.push(this.makeDeck('direct'));
     }
   }
+
+  private makeDeck(kind: 'webaudio' | 'direct'): Deck {
+    const audio = document.createElement('audio');
+    audio.preload = 'auto';
+    if (kind === 'webaudio') audio.crossOrigin = 'anonymous';
+    audio.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;';
+    document.body.appendChild(audio);
+    const deck: Deck = {
+      kind,
+      audio,
+      gain: null,
+      source: null,
+      url: null,
+      retired: true,
+      settling: false,
+      fadeFactor: 1,
+    };
+    const isCurrent = () => this.currentDeck === deck && !deck.retired;
+    audio.addEventListener('ended', () => {
+      if (isCurrent()) this.emit({ type: 'ended' });
+    });
+    audio.addEventListener('error', () => {
+      if (isCurrent() && !deck.settling) {
+        this.emit({ type: 'error', message: audio.error?.message || 'Audio error' });
+      }
+    });
+    audio.addEventListener('playing', () => {
+      if (!isCurrent()) return;
+      if (!this.expectPlaying) {
+        try { audio.pause(); } catch { /* ignore */ }
+        return;
+      }
+      this.emit({ type: 'playing' });
+    });
+    audio.addEventListener('waiting', () => {
+      if (isCurrent() && !deck.settling) this.emit({ type: 'buffering' });
+    });
+    audio.addEventListener('pause', () => {
+      // HTML5 media fires `pause` right before `ended` when a track finishes
+      // naturally — suppress that so we don't flicker paused before advancing.
+      if (isCurrent() && !deck.settling && !audio.ended) {
+        this.emit({ type: 'paused' });
+      }
+    });
+    return deck;
+  }
+
+  private allDecks(): Deck[] { return [...this.webDecks, ...this.directDecks]; }
 
   on(fn: (e: AudioEvent) => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   private emit(e: AudioEvent) { this.listeners.forEach((fn) => fn(e)); }
   private live(): Deck | null {
-    const d = this.decks[this.active];
-    return d && !d.retired ? d : null;
+    return this.currentDeck && !this.currentDeck.retired ? this.currentDeck : null;
+  }
+
+  public activeAnalyser(): AnalyserNode | null {
+    return this.live()?.kind === 'webaudio' ? this.analyser : null;
+  }
+
+  public isBitPerfect(): boolean {
+    return this.live()?.kind === 'direct';
   }
 
   private ensureCtx() {
@@ -115,7 +154,7 @@ export class AudioEngine {
     this.compressor.connect(this.master);
     this.master.connect(this.analyser);
     this.analyser.connect(this.ctx.destination);
-    for (const deck of this.decks) {
+    for (const deck of this.webDecks) {
       deck.source = this.ctx.createMediaElementSource(deck.audio);
       deck.gain = this.ctx.createGain();
       deck.gain.gain.value = 0;
@@ -127,10 +166,20 @@ export class AudioEngine {
     this.applyVolume();
   }
 
+  private syncDirectVolumes() {
+    const base = this.muted ? 0 : Math.max(0, Math.min(1, this.volume));
+    for (const d of this.directDecks) {
+      d.audio.muted = this.muted;
+      d.audio.volume = Math.max(0, Math.min(1, base * d.fadeFactor));
+    }
+  }
+
   private applyVolume() {
-    if (!this.master || !this.ctx) return;
-    const v = this.muted ? 0 : this.volume;
-    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    if (this.master && this.ctx) {
+      const v = this.muted ? 0 : this.volume;
+      this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    }
+    this.syncDirectVolumes();
   }
 
   private applyEq() {
@@ -165,56 +214,77 @@ export class AudioEngine {
     } catch { /* ignore */ }
   }
 
-  async play(url: string, mime: string | undefined, crossfade = 0): Promise<void> {
+  async play(url: string, mime: string | undefined, crossfade = 0, corsSafe = true): Promise<void> {
     const seq = ++this.playSeq;
     this.expectPlaying = true;
-    this.ensureCtx();
-    if (this.ctx!.state === 'suspended') {
-      try { await this.ctx!.resume(); } catch { /* ignore */ }
-    }
-    if (seq !== this.playSeq) throw new StalePlayback();
 
     let playUrl = url;
     let playMime = mime;
-    const needsWasmAac =
-      Boolean(mime && /mp4|aac|m4a/i.test(mime)) &&
-      !url.startsWith('data:') &&
-      !canPlayMime('audio/mp4; codecs="mp4a.40.2"');
-    if (needsWasmAac) {
-      playUrl = await transcodeAacToWavUrl(url);
-      this.objectUrls.push(playUrl);
-      playMime = 'audio/wav';
-      if (seq !== this.playSeq) {
-        URL.revokeObjectURL(playUrl);
-        this.objectUrls = this.objectUrls.filter((u) => u !== playUrl);
-        throw new StalePlayback();
+
+    if (corsSafe) {
+      this.ensureCtx();
+      if (this.ctx!.state === 'suspended') {
+        try { await this.ctx!.resume(); } catch { /* ignore */ }
+      }
+      if (seq !== this.playSeq) throw new StalePlayback();
+
+      const needsWasmAac =
+        Boolean(mime && /mp4|aac|m4a/i.test(mime)) &&
+        !url.startsWith('data:') &&
+        !canPlayMime('audio/mp4; codecs="mp4a.40.2"');
+      if (needsWasmAac) {
+        playUrl = await transcodeAacToWavUrl(url);
+        this.objectUrls.push(playUrl);
+        playMime = 'audio/wav';
+        if (seq !== this.playSeq) {
+          URL.revokeObjectURL(playUrl);
+          this.objectUrls = this.objectUrls.filter((u) => u !== playUrl);
+          throw new StalePlayback();
+        }
       }
     }
 
     clearTimeout(this.fadeTimer);
-    const nextIdx = 1 - this.active;
-    const deck = this.decks[nextIdx];
-    const oldDeck = this.decks[this.active];
+    clearInterval(this.fadeInterval);
 
-    oldDeck.retired = true;
-    oldDeck.settling = false;
+    const oldDeck = this.currentDeck;
+    let deck: Deck;
+    if (corsSafe) {
+      this.webIdx = 1 - this.webIdx;
+      deck = this.webDecks[this.webIdx];
+    } else {
+      this.directIdx = 1 - this.directIdx;
+      deck = this.directDecks[this.directIdx];
+    }
+
+    for (const d of this.allDecks()) {
+      if (d !== deck) {
+        d.retired = true;
+        d.settling = false;
+        if (crossfade <= 0 || d !== oldDeck) {
+          this.unloadDeck(d);
+        }
+      }
+    }
+
     deck.retired = false;
     deck.settling = true;
-    this.active = nextIdx;
-
-    if (crossfade <= 0 && oldDeck !== deck) {
-      this.unloadDeck(oldDeck);
-    }
+    this.currentDeck = deck;
 
     if (deck.url && deck.url.startsWith('blob:') && deck.url !== playUrl) {
       URL.revokeObjectURL(deck.url);
       this.objectUrls = this.objectUrls.filter((u) => u !== deck.url);
     }
     deck.url = playUrl;
-    if (playUrl.startsWith('blob:') || playUrl.startsWith('data:')) {
-      deck.audio.removeAttribute('crossorigin');
+
+    if (deck.kind === 'webaudio') {
+      if (playUrl.startsWith('blob:') || playUrl.startsWith('data:')) {
+        deck.audio.removeAttribute('crossorigin');
+      } else {
+        deck.audio.crossOrigin = 'anonymous';
+      }
     } else {
-      deck.audio.crossOrigin = 'anonymous';
+      deck.audio.removeAttribute('crossorigin');
     }
     if (playMime) deck.audio.setAttribute('type', playMime);
     deck.audio.src = playUrl;
@@ -222,25 +292,61 @@ export class AudioEngine {
     (deck.audio as any).preservesPitch = this.preservesPitch;
     deck.audio.load();
 
-    const target = 1;
-    const now = this.ctx!.currentTime;
-    deck.gain!.gain.cancelScheduledValues(now);
-    deck.gain!.gain.setValueAtTime(crossfade > 0 ? 0 : target, now);
-    if (crossfade > 0) deck.gain!.gain.linearRampToValueAtTime(target, now + crossfade);
+    // Set up gain / volume crossfade across either WebAudio or Direct decks
+    if (deck.kind === 'webaudio' && this.ctx && deck.gain) {
+      const now = this.ctx.currentTime;
+      deck.gain.gain.cancelScheduledValues(now);
+      deck.gain.gain.setValueAtTime(crossfade > 0 ? 0 : 1, now);
+      if (crossfade > 0) deck.gain.gain.linearRampToValueAtTime(1, now + crossfade);
+    } else {
+      deck.fadeFactor = crossfade > 0 ? 0 : 1;
+    }
+
+    const oldStartFade = oldDeck && oldDeck !== deck ? oldDeck.fadeFactor : 0;
     if (oldDeck && oldDeck !== deck) {
-      oldDeck.gain!.gain.cancelScheduledValues(now);
-      oldDeck.gain!.gain.setValueAtTime(oldDeck.gain!.gain.value, now);
-      if (crossfade > 0) oldDeck.gain!.gain.linearRampToValueAtTime(0, now + crossfade);
-      else oldDeck.gain!.gain.setValueAtTime(0, now);
+      if (oldDeck.kind === 'webaudio' && this.ctx && oldDeck.gain) {
+        const now = this.ctx.currentTime;
+        oldDeck.gain.gain.cancelScheduledValues(now);
+        oldDeck.gain.gain.setValueAtTime(oldDeck.gain.gain.value, now);
+        if (crossfade > 0) oldDeck.gain.gain.linearRampToValueAtTime(0, now + crossfade);
+        else oldDeck.gain.gain.setValueAtTime(0, now);
+      } else if (crossfade <= 0) {
+        oldDeck.fadeFactor = 0;
+      }
+    }
+    this.syncDirectVolumes();
+
+    if (crossfade > 0 && (deck.kind === 'direct' || (oldDeck && oldDeck !== deck && oldDeck.kind === 'direct'))) {
+      const started = Date.now();
+      const totalMs = crossfade * 1000;
+      this.fadeInterval = setInterval(() => {
+        const p = Math.min(1, (Date.now() - started) / totalMs);
+        if (deck.kind === 'direct' && !deck.retired) deck.fadeFactor = p;
+        if (oldDeck && oldDeck !== deck && oldDeck.kind === 'direct') oldDeck.fadeFactor = oldStartFade * (1 - p);
+        this.syncDirectVolumes();
+        if (p >= 1) clearInterval(this.fadeInterval);
+      }, 40);
     }
 
     if (!this.expectPlaying) {
+      deck.fadeFactor = 1;
+      this.syncDirectVolumes();
       deck.settling = false;
       return;
     }
 
     try {
-      await deck.audio.play();
+      if (!corsSafe && /^https?:\/\//i.test(playUrl)) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Lossless stream timed out')), 8000);
+          deck.audio.play().then(
+            () => { clearTimeout(timer); resolve(); },
+            (err) => { clearTimeout(timer); reject(err); },
+          );
+        });
+      } else {
+        await deck.audio.play();
+      }
     } catch (e: any) {
       deck.settling = false;
       if (seq !== this.playSeq) throw new StalePlayback();
@@ -269,7 +375,7 @@ export class AudioEngine {
   }
   resume() {
     this.expectPlaying = true;
-    this.ctx?.resume().catch(() => {});
+    if (this.live()?.kind === 'webaudio') this.ctx?.resume().catch(() => {});
     const d = this.live();
     if (d) d.audio.play().catch(() => {});
   }
@@ -277,7 +383,9 @@ export class AudioEngine {
     this.expectPlaying = false;
     this.playSeq++;
     clearTimeout(this.fadeTimer);
-    for (const d of this.decks) {
+    clearInterval(this.fadeInterval);
+    this.currentDeck = null;
+    for (const d of this.allDecks()) {
       d.retired = true;
       d.settling = false;
       this.unloadDeck(d);
@@ -289,7 +397,7 @@ export class AudioEngine {
   setVolume(v: number, muted: boolean) { this.volume = v; this.muted = muted; this.applyVolume(); }
   setRate(r: number, preservesPitch: boolean) {
     this.rate = r; this.preservesPitch = preservesPitch;
-    this.decks.forEach((d) => { d.audio.playbackRate = r; (d.audio as any).preservesPitch = preservesPitch; });
+    this.allDecks().forEach((d) => { d.audio.playbackRate = r; (d.audio as any).preservesPitch = preservesPitch; });
   }
   setEq(enabled: boolean, bands: number[], preamp: number) { this.eqEnabled = enabled; this.eqBands = bands; this.eqPreamp = preamp; this.applyEq(); }
   setNormalize(on: boolean) { this.normalize = on; this.applyNormalize(); }

@@ -49,7 +49,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 
 - GitHub Pages is **static hosting**; there is no server to proxy YouTube's private API. Vinyl relies on public Piped / Invidious instances and the official YouTube IFrame fallback.
 - Public instances can be rate-limited or bot-blocked. Add your own instances or a CORS proxy in Settings → Network.
-- EQ / normalization / true crossfade apply to the Web Audio path (JioSaavn 320kbps AAC, Piped/Invidious direct streams, offline cache, local files). The YouTube IFrame fallback uses its own audio pipeline.
+- Cross-origin Lossless FLAC streams without `Access-Control-Allow-Origin` play bit-perfectly via direct `<audio>` decks (volume, tempo/pitch, seek, and crossfade work; 5-band WebAudio EQ applies automatically to JioSaavn 320kbps AAC, Piped/Invidious direct streams, offline cache, local files, or CORS-proxied FLAC). The YouTube IFrame fallback uses its own audio pipeline.
 - No telemetry, no accounts, no bundled credentials.
 - Taste mapping and the release radar are computed **local to the browser/device**. Optional cloud sync uses your own private GitHub repo (`vinyl-cloud`) — free forever, no third-party service. Without an account, use JSON backup/restore to move your profile manually.
 - Auto-sync depends on the same public Piped / Invidious instances as search; when they are unreachable, sync reports a non-fatal error and retries on the next interval.

@@ -27,6 +27,7 @@ const VARIANT_PATTERNS: [string, RegExp][] = [
   ['male', /\bmale\s+version\b/i],
   ['club mix', /\b(trance|club|psy|electro|extended|vip)\s+mix\b/i],
   ['bootleg', /\b(bootleg|flip)\b/i],
+  ['radio edit', /\bradio\s+edit\b/i],
 ];
 
 const LABEL_STOPWORDS = new Set([
@@ -83,7 +84,7 @@ export function extractVariants(title: string): Set<string> {
   return out;
 }
 
-function sameSet(a: Set<string>, b: Set<string>): boolean {
+export function sameSet(a: Set<string>, b: Set<string>): boolean {
   if (a.size !== b.size) return false;
   for (const v of a) if (!b.has(v)) return false;
   return true;
@@ -102,9 +103,10 @@ export function coreTitle(raw: string): string {
   return normWords(s);
 }
 
-function splitArtistCredits(raw: string): string[] {
+export function splitArtistCredits(raw: string): string[] {
   const cleaned = decodeHtml(raw)
     .replace(/\s*-\s*topic$/i, '')
+    .replace(/vevo$/i, ' ')
     .replace(/\b(vevo|official\s+channel|official)\b/gi, ' ');
   return cleaned
     .split(/[,;&/|×]+|\b(?:feat\.?|ft\.?|featuring|with|and|x)\b/i)
@@ -112,7 +114,7 @@ function splitArtistCredits(raw: string): string[] {
     .filter(Boolean);
 }
 
-function featuredInTitle(title: string): string[] {
+export function featuredInTitle(title: string): string[] {
   const decoded = decodeHtml(title);
   const out: string[] = [];
   const re = /\b(?:feat\.?|ft\.?|featuring)\s+([^\)\]\-]+)/gi;
@@ -123,7 +125,7 @@ function featuredInTitle(title: string): string[] {
   return out;
 }
 
-function tokensMatch(want: string, got: string): boolean {
+export function tokensMatch(want: string, got: string): boolean {
   if (!want || !got) return false;
   if (want === got) return true;
   const wWords = want.split(' ').filter(Boolean);
@@ -195,12 +197,24 @@ function pickBestDownload(item: any, preferCompact = false): { url: string; bitr
  * Never returns a cover, remix, nightcore, live version, or unrelated song:
  * core title, variant tags, artist/label credit, and duration must all agree.
  */
+export function stripArtistPrefix(rawTitle: string, rawArtist: string): string {
+  const parts = decodeHtml(rawTitle).split(/\s+[-–—]\s+/);
+  if (parts.length < 2) return rawTitle;
+  const credits = splitArtistCredits(rawArtist);
+  const head = splitArtistCredits(parts[0]);
+  if (head.length > 0 && credits.length > 0 && head.some((h) => credits.some((c) => tokensMatch(h, c)))) {
+    return parts.slice(1).join(' - ');
+  }
+  return rawTitle;
+}
+
 export function matchSaavnSong(track: Track, items: any[], preferCompact = false): ResolvedStream | null {
   if (!Array.isArray(items) || !items.length) return null;
-  const wantTitle = coreTitle(track.title);
+  const cleanTrackTitle = stripArtistPrefix(track.title || '', track.artist || '');
+  const wantTitle = coreTitle(cleanTrackTitle);
   if (!wantTitle) return null;
   const wantWords = new Set(wantTitle.split(' ').filter((w) => w.length > 0));
-  const wantVariants = extractVariants(track.title);
+  const wantVariants = extractVariants(cleanTrackTitle);
   const wantCredits = Array.from(new Set([
     ...splitArtistCredits(track.artist || ''),
     ...featuredInTitle(track.title || ''),
@@ -282,8 +296,9 @@ export function matchSaavnSong(track: Track, items: any[], preferCompact = false
 }
 
 export function buildSaavnQuery(track: Track): string {
-  const t = coreTitle(track.title) || normWords(track.title);
+  const cleanTrackTitle = stripArtistPrefix(track.title || '', track.artist || '');
+  const t = coreTitle(cleanTrackTitle) || normWords(cleanTrackTitle);
   const primaryArtist = splitArtistCredits(track.artist || '')[0] || '';
-  const vars = Array.from(extractVariants(track.title)).join(' ');
+  const vars = Array.from(extractVariants(cleanTrackTitle)).join(' ');
   return [t, vars, primaryArtist].filter(Boolean).join(' ').trim();
 }

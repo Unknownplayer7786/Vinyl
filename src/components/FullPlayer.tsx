@@ -158,9 +158,12 @@ export default function FullPlayer() {
             <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={26} fill="currentColor" /></button>
             <button className={`icon-btn ${snap.repeat !== 'off' ? 'active' : ''}`} onClick={() => player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off')} aria-label="Repeat"><RepeatIcon size={20} /></button>
           </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
             <button className={`icon-btn ${liked ? 'liked' : ''}`} onClick={() => t && library.toggleLike(t.id)} aria-label="Like"><Heart size={20} fill={liked ? 'currentColor' : 'none'} /></button>
             <button className="icon-btn" onClick={() => ui.setPlayerTab('lyrics')} aria-label="Lyrics"><ListMusic size={20} /></button>
+            {settings.showCodecInfo && snap.codec && (
+              <span className={`badge ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Audio source">{snap.codec}</span>
+            )}
             {snap.sleepRemaining > 0 && <span className="badge accent">Sleep {formatTime(snap.sleepRemaining)}</span>}
             {snap.crossfading && <span className="badge accent">Crossfade</span>}
           </div>

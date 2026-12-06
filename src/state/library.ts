@@ -71,6 +71,8 @@ class LibraryStore {
     };
     if (purged.changed) this.scheduleSave();
     setApiContext({
+      preferLossless: settings.preferLossless,
+      losslessInstances: settings.losslessInstances,
       saavnInstances: settings.saavnInstances,
       pipedInstances: settings.pipedInstances,
       invidiousInstances: settings.invidiousInstances,
@@ -324,6 +326,8 @@ class LibraryStore {
     const settings = { ...this.state.settings, ...patch, eq: { ...this.state.settings.eq, ...(patch.eq || {}) } };
     this.set({ settings, settingsUpdatedAt: Date.now() });
     setApiContext({
+      preferLossless: settings.preferLossless,
+      losslessInstances: settings.losslessInstances,
       saavnInstances: settings.saavnInstances,
       pipedInstances: settings.pipedInstances,
       invidiousInstances: settings.invidiousInstances,
@@ -408,6 +412,8 @@ class LibraryStore {
       settings: {
         ...this.state.settings,
         ...(data.settings || {}),
+        preferLossless: typeof data.settings?.preferLossless === 'boolean' ? data.settings.preferLossless : this.state.settings.preferLossless,
+        losslessInstances: Array.isArray(data.settings?.losslessInstances) ? data.settings!.losslessInstances : this.state.settings.losslessInstances,
         saavnInstances: Array.isArray(data.settings?.saavnInstances) ? data.settings!.saavnInstances : this.state.settings.saavnInstances,
       },
       following: data.following || [],
@@ -417,6 +423,8 @@ class LibraryStore {
       settingsUpdatedAt: data.settingsUpdatedAt || this.state.settingsUpdatedAt,
     });
     setApiContext({
+      preferLossless: this.state.settings.preferLossless,
+      losslessInstances: this.state.settings.losslessInstances,
       saavnInstances: this.state.settings.saavnInstances,
       pipedInstances: this.state.settings.pipedInstances,
       invidiousInstances: this.state.settings.invidiousInstances,

@@ -3,7 +3,8 @@
 ```
 src/
   lib/          types, defaults, storage (localStorage + IndexedDB), API clients,
-                saavn.ts (strict JioSaavn 320kbps AAC resolver), charts.ts, feed.ts,
+                lossless.ts (Monochrome / Hi-Res FLAC resolver), saavn.ts (strict JioSaavn 320kbps AAC resolver),
+                aacFallback.ts (lazy WASM AAC decoder), charts.ts, feed.ts,
                 lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, purge, color,
                 taste.ts (local taste engine), recommend.ts (For You mix generator),
                 sync.ts (background auto-sync / release radar), syncUtils.ts (pure diff helpers),
@@ -24,10 +25,10 @@ public/         manifest, service worker, icons
 ## Playback pipeline
 
 1. `PlayerController.playCurrent(track)` resolves a source:
-   - local file → IndexedDB blob / direct URL → `AudioEngine`
-   - remote track → offline IndexedDB cache → JioSaavn 320kbps AAC (`saavn.ts`, strict title + artist/label + variant + duration match) → Piped/Invidious direct stream → `AudioEngine`
-   - fallback (or if a direct stream fails to decode) → `YouTubeEngine` (official IFrame API)
-2. `AudioEngine` routes two `<audio>` decks through per-deck gains → preamp → 5 biquad filters → compressor → master gain → analyser → destination. Crossfades ramp deck gains.
+   - local file → IndexedDB blob / direct URL → `AudioEngine` (WebAudio DSP)
+   - remote track → offline IndexedDB cache → Lossless FLAC (`lossless.ts`, Monochrome / Hi-Res addon) → JioSaavn 320kbps AAC (`saavn.ts`) → Piped/Invidious direct stream → `AudioEngine`
+   - fallback (if lossless fails → retries 320kbps direct; if direct fails → `YouTubeEngine` official IFrame API)
+2. `AudioEngine` maintains two WebAudio DSP `<audio>` decks (preamp → 5 biquad filters → compressor → master gain → analyser → destination) and two bit-perfect direct `<audio>` decks for cross-origin Lossless FLAC streams without CORS headers.
 3. `YouTubeEngine` keeps two hidden IFrame players and crossfades via `setVolume`.
 4. The controller polls time, drives SponsorBlock skips, crossfade triggers, sleep timer, Media Session position, and records listening stats.
 
