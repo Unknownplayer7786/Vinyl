@@ -8,6 +8,7 @@ on:
 jobs:
   health:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -21,8 +22,23 @@ jobs:
       - run: npx vitest run
       - run: npm run build
 
-      - name: Check live site
+      - name: Check live site HTTP
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' https://unknownplayer7786.github.io/Vinyl/)
           echo "Live HTTP: $code"
           test "$code" = "200"
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium --with-deps
+
+      - name: Live regression suite
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: node tests/regression_bugs.mjs
+
+      - name: Live E2E & responsive audit
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: |
+          node tests/e2e.mjs
+          node tests/responsive_audit.mjs
