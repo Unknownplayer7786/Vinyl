@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Clock, Radio, MoreHorizontal, Shuffle, ListStart, ListPlus, BookmarkPlus } from 'lucide-react';
+import { Play, Clock, Radio, MoreHorizontal, Shuffle, ListStart, ListPlus, BookmarkPlus, Download } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useLibrary, library } from '../state/library';
 import { navigate } from '../state/router';
@@ -7,6 +7,7 @@ import { player } from '../player/controller';
 import { playlistTracks } from '../lib/api';
 import { toast } from '../state/toast';
 import { formatRelative, shuffleArray, plural, formatDurationLong } from '../lib/format';
+import { pinTracksOffline } from '../lib/offlineVault';
 import type { Track } from '../lib/types';
 import TrackRow from '../components/TrackRow';
 import PlaylistMenu from '../components/PlaylistMenu';
@@ -109,6 +110,7 @@ export default function PlaylistPage({ id }: { id: string }) {
           <button className="ctx-item" disabled={!tracks.length} onClick={() => { player.playTracks(shuffleArray(tracks)); setMenu(null); }}><Shuffle size={15} /> Shuffle</button>
           <button className="ctx-item" disabled={!tracks.length} onClick={() => { player.playNext(tracks); setMenu(null); }}><ListStart size={15} /> Play next</button>
           <button className="ctx-item" disabled={!tracks.length} onClick={() => { player.addToQueue(tracks); setMenu(null); }}><ListPlus size={15} /> Add to queue</button>
+          <button className="ctx-item" disabled={!tracks.length} onClick={() => { void pinTracksOffline(tracks, title); setMenu(null); }}><Download size={15} /> Save playlist offline</button>
         </div>,
         document.body,
       )}

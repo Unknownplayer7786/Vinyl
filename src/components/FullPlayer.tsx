@@ -4,12 +4,14 @@ import { usePlayer, player } from '../player/controller';
 import { useLibrary, library, useSettings } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
+import { extractPalette, type AlbumPalette } from '../lib/color';
 import LyricsPanel from './LyricsPanel';
 import QueuePanel from './QueuePanel';
 import EqPanel from './EqPanel';
 import Visualizer from './Visualizer';
 import TrackMenu from './TrackMenu';
-import Artwork from './Artwork';
+import VinylTurntable from './VinylTurntable';
+import WaveformBar from './WaveformBar';
 
 export default function FullPlayer() {
   const snap = usePlayer();
@@ -18,6 +20,7 @@ export default function FullPlayer() {
   const ui = useUI();
   const t = snap.current;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [palette, setPalette] = useState<AlbumPalette | null>(null);
   const drag = useRef<{ startY: number; lastY: number; lastT: number; v: number; p: number; pointerId: number; active: boolean } | null>(null);
   // Keep the body mounted through the close transition, then unmount it: a
   // closed sheet must not run lyrics timers, a long queue or a canvas loop.
@@ -27,10 +30,19 @@ export default function FullPlayer() {
     const id = setTimeout(() => setRenderBody(false), 540);
     return () => clearTimeout(id);
   }, [ui.fullPlayerOpen]);
+
+  useEffect(() => {
+    if (!t?.thumbnail || !settings.dynamicTheme) { setPalette(null); return; }
+    let cancelled = false;
+    extractPalette(t.thumbnail).then((p) => { if (!cancelled) setPalette(p); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [t?.id, t?.thumbnail, settings.dynamicTheme]);
+
   const liked = t ? lib.liked.includes(t.id) : false;
   const RepeatIcon = snap.repeat === 'one' ? Repeat1 : Repeat;
   const dur = snap.duration || t?.duration || 0;
   const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
+  const bufferedPct = dur > 0 ? Math.min(100, ((snap.time + (snap.bufferedAhead || 0)) / dur) * 100) : pct;
 
   /* Drag the header down to dismiss. The gesture drives the same
      --sheet-p value the open/close transition uses, so the sheet, the
@@ -94,9 +106,6 @@ export default function FullPlayer() {
       if (drag.current && e.pointerId !== drag.current.pointerId) return;
       endDrag(true);
     };
-    // If the browser drops the pointer (Edge does this when a touch gesture
-    // becomes a scroll, or the window loses focus) the sheet must never be
-    // left half-open with transitions disabled.
     const cancel = () => endDrag(false);
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerup', up);
@@ -114,13 +123,18 @@ export default function FullPlayer() {
   }, [ui.fullPlayerOpen]);
 
   const dragProps = { onPointerDown: onDragStart };
-  // A closed sheet must be invisible to hit-testing and to the keyboard, not
-  // merely translated off-screen.
   const closedProps = ui.fullPlayerOpen ? {} : ({ inert: '' } as any);
+  const bgStyle = palette
+    ? ({
+        ['--fp-c1' as any]: palette.accent,
+        ['--fp-c2' as any]: palette.secondary,
+        ['--fp-c3' as any]: palette.tertiary,
+      } as React.CSSProperties)
+    : undefined;
 
   return (
     <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} aria-hidden={!ui.fullPlayerOpen} {...closedProps}>
-      <div className="fp-bg" />
+      <div className="fp-bg" style={bgStyle} />
       <div className="fp-grabber" {...dragProps} aria-hidden="true" />
       <div className="fp-header" {...dragProps}>
         <button className="icon-btn" onClick={() => ui.setFullPlayerOpen(false)} aria-label="Close"><ChevronDown size={24} /></button>
@@ -132,13 +146,14 @@ export default function FullPlayer() {
       </div>
       {renderBody && <div className="fp-body">
         <div className="fp-left">
-          <div className="fp-art-wrap">
-            {settings.hidePlayerThumbnail ? (
-              <div className={`fp-vinyl ${snap.playing ? 'vinyl-spin' : ''}`}><Artwork track={t} large /></div>
-            ) : (
-              <Artwork className="fp-art" track={t} large />
-            )}
-          </div>
+          <VinylTurntable
+            track={t}
+            playing={snap.playing}
+            loading={snap.loading}
+            pct={pct}
+            duration={dur}
+            time={snap.time}
+          />
           <div className="fp-info">
             <h2 className="fp-title">{t?.title || 'Nothing playing'}</h2>
             <div className="fp-artist">{t?.artist || '—'}</div>
@@ -146,7 +161,26 @@ export default function FullPlayer() {
           <Visualizer playing={snap.playing} />
           <div className="fp-progress">
             <span className="time">{formatTime(snap.time)}</span>
-            <input className="progress-range" style={{ ['--pct' as any]: pct }} type="range" min={0} max={dur} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} aria-label="Seek" />
+            <WaveformBar
+              track={t}
+              pct={pct}
+              bufferedPct={bufferedPct}
+              duration={dur}
+              sbSegments={snap.sbSegments}
+            >
+              <input
+                className="progress-range"
+                style={{ ['--pct' as any]: pct }}
+                type="range"
+                min={0}
+                max={dur}
+                step={0.1}
+                value={snap.time}
+                onChange={(e) => player.seek(Number(e.target.value))}
+                disabled={!t}
+                aria-label="Seek"
+              />
+            </WaveformBar>
             <span className="time">{formatTime(dur)}</span>
           </div>
           <div className="fp-controls">
@@ -159,7 +193,7 @@ export default function FullPlayer() {
             <button className={`icon-btn ${snap.repeat !== 'off' ? 'active' : ''}`} onClick={() => player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off')} aria-label="Repeat"><RepeatIcon size={20} /></button>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button className={`icon-btn ${liked ? 'liked' : ''}`} onClick={() => t && library.toggleLike(t.id)} aria-label="Like"><Heart size={20} fill={liked ? 'currentColor' : 'none'} /></button>
+            <button className={`icon-btn ${liked ? 'liked' : ''}`} onClick={() => t && library.toggleLike(t.id, t)} aria-label="Like"><Heart size={20} fill={liked ? 'currentColor' : 'none'} /></button>
             <button className="icon-btn" onClick={() => ui.setPlayerTab('lyrics')} aria-label="Lyrics"><ListMusic size={20} /></button>
             {settings.showCodecInfo && snap.codec && (
               <span className={`badge ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Audio source">{snap.codec}</span>

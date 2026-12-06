@@ -696,13 +696,47 @@ export function saveSuggestion(s: Suggestion) {
   return p;
 }
 
+async function lookupMusicBrainzGenreId(artist: string): Promise<string | null> {
+  const clean = cleanArtistDisplay(artist).split(/,|&|\bfeat\.?\b/i)[0]?.trim();
+  if (!clean) return null;
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 1800);
+  try {
+    const r = await fetch(
+      `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(clean)}&fmt=json&limit=1`,
+      { signal: c.signal, headers: { Accept: 'application/json' } },
+    );
+    if (!r.ok) return null;
+    const d = await r.json();
+    const tags: { name?: string; count?: number }[] = d?.artists?.[0]?.tags || [];
+    const sorted = tags.slice().sort((a, b) => (b.count || 0) - (a.count || 0));
+    for (const tag of sorted) {
+      const n = (tag.name || '').toLowerCase();
+      for (const gKey of Object.keys(SONIC_PEERS)) {
+        if (n.includes(gKey) || (gKey === 'hiphop' && /hip[\s-]?hop|rap/.test(n)) || (gKey === 'rnb' && /r&b|soul/.test(n))) {
+          return gKey;
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 export async function startSongRadio(track: Track) {
   const lib = library.getSnapshot();
   const profile = buildTasteProfile(lib);
   toast(`Building song radio · ${track.title}`, 'info');
   const candidates: Track[] = [];
   const genres = trackGenres(track);
-  const peerArtists = (SONIC_PEERS[genres[0]?.id || 'pop'] || [])
+  let primaryGenre = genres[0]?.id || '';
+  if (!primaryGenre) {
+    primaryGenre = (await lookupMusicBrainzGenreId(track.artist)) || 'pop';
+  }
+  const peerArtists = (SONIC_PEERS[primaryGenre] || SONIC_PEERS.pop)
     .filter((p) => p.toLowerCase() !== track.artist.toLowerCase())
     .slice(0, 2);
   try {

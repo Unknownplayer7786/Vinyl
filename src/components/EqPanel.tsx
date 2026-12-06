@@ -1,8 +1,9 @@
 // Audio Lab / EQ controls
-import { SlidersHorizontal, Moon, Gauge, Sparkles, Wifi, Activity } from 'lucide-react';
+import { SlidersHorizontal, Moon, Gauge, Sparkles, Wifi, Activity, Headphones } from 'lucide-react';
 import { useSettings, library } from '../state/library';
 import { player, usePlayer } from '../player/controller';
 import { EQ_FREQS, EQ_PRESETS } from '../lib/defaults';
+import { AUTOEQ_PROFILES, getAutoEqProfile } from '../lib/autoeq';
 import { formatTime } from '../lib/format';
 import { networkMonitor, useNetworkQuality } from '../lib/network';
 
@@ -56,6 +57,23 @@ export default function EqPanel() {
       {settings.lowDataMode && <div className="badge accent" style={{ alignSelf: 'flex-start', textTransform: 'none', letterSpacing: 0 }}>Low data mode active — Lossless FLAC is paused to save bandwidth.</div>}
       {!audioOnly && <div className="badge" style={{ alignSelf: 'flex-start' }}>EQ / normalization apply to direct & local audio. YT Music / YouTube iframe uses its own audio path.</div>}
       {audioOnly && bitPerfect && <div className="badge lossless" style={{ alignSelf: 'flex-start', textTransform: 'none', letterSpacing: 0 }}>Bit-perfect Lossless FLAC active — hardware decoded directly. Disable Lossless FLAC or add a CORS proxy to route through WebAudio EQ.</div>}
+      <div className="form-field" style={{ marginBottom: 4 }}>
+        <label><Headphones size={13} style={{ verticalAlign: -2 }} /> AutoEQ Headphone Profile</label>
+        <select
+          className="select"
+          value={settings.autoEqProfile || 'none'}
+          onChange={(e) => library.updateSettings({ autoEqProfile: e.target.value })}
+        >
+          {AUTOEQ_PROFILES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.id === 'none' ? p.name : `${p.name} (${p.category})`}
+            </option>
+          ))}
+        </select>
+        {settings.autoEqProfile && settings.autoEqProfile !== 'none' && (
+          <div className="setting-desc">{getAutoEqProfile(settings.autoEqProfile).note} · Clipping-safe headroom active</div>
+        )}
+      </div>
       <div className="toggle-row">
         <div><div className="setting-label"><SlidersHorizontal size={15} style={{ verticalAlign: -2 }} /> 5-band equalizer</div><div className="setting-desc">Web Audio biquad filters</div></div>
         <Toggle checked={eq.enabled} onChange={(v) => library.updateSettings({ eq: { ...eq, enabled: v } })} />

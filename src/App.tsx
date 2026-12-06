@@ -11,6 +11,9 @@ import QueuePanel from './components/QueuePanel';
 import Toasts from './components/Toasts';
 import AddToPlaylistModal from './components/AddToPlaylistModal';
 import PlaylistEditor from './components/PlaylistEditor';
+import CommandPalette from './components/CommandPalette';
+import PlaylistImportModal from './components/PlaylistImportModal';
+import ListenTogetherModal from './components/ListenTogetherModal';
 import SearchBar from './components/SearchBar';
 import Home from './pages/Home';
 import Search from './pages/Search';
@@ -30,6 +33,7 @@ import { initAutoSync } from './lib/sync';
 import { initCloudSync, useAccount } from './state/account';
 import { initHomeFeed } from './lib/feed';
 import { importLocalFiles } from './lib/metadata';
+import { startListenRoom, getListenRoomSnapshot } from './lib/listenTogether';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
 import { Menu, ChevronLeft, ChevronRight, Cloud } from 'lucide-react';
@@ -68,12 +72,21 @@ export default function App() {
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => initCloudSync(), []);
   useEffect(() => initHomeFeed(), []);
+
+  // Auto-join Listen-Together room when invited via `#/?room=XXXXXX`
+  const roomParam = route.query.get('room');
+  useEffect(() => {
+    if (!roomParam) return;
+    const clean = roomParam.trim().toUpperCase();
+    if (clean.length >= 4 && getListenRoomSnapshot().code !== clean) {
+      startListenRoom({ code: clean, role: 'guest' });
+    }
+  }, [roomParam]);
+
   // Sheet progress drives the backdrop recession, the scrim and the sheet
   // position from one interpolated value (also updated live while dragging).
   useEffect(() => {
     const root = document.documentElement;
-    // Without registered custom properties --sheet-p cannot be interpolated;
-    // fall back to plain transforms so the sheet still animates and drags.
     const canRegister = typeof CSS !== 'undefined' && typeof (CSS as any).registerProperty === 'function';
     root.dataset.sheetFallback = canRegister ? 'false' : 'true';
     delete root.dataset.sheetDragging;
@@ -107,11 +120,16 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const { snap, ui } = liveRef.current;
+      // Global Command Palette shortcut (⌘K / Ctrl+K) works even inside search inputs
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        ui.setCommandOpen(!ui.commandOpen);
+        return;
+      }
+      if (ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen) return;
+
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
-      // A focused control owns Space/Enter. Handling them here as well fired
-      // two actions for one keypress — and preventDefault swallowed the
-      // button's own activation, so the control appeared dead.
       if (e.key === 'Enter' && target.closest('button, a, [role="button"], select, summary')) return;
       if (e.key === ' ' && target.closest('button, [role="button"], select, summary')) return;
       switch (e.key) {
@@ -208,6 +226,9 @@ export default function App() {
       <Toasts />
       <AddToPlaylistModal />
       <PlaylistEditor />
+      <CommandPalette />
+      <PlaylistImportModal />
+      <ListenTogetherModal />
       {dragOver && <div className="drop-overlay"><div>Drop audio files to import</div></div>}
     </div>
   );

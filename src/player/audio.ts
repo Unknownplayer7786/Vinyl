@@ -79,6 +79,7 @@ export class AudioEngine {
   private fadeInterval: any = null;
   private objectUrls: string[] = [];
   private expectPlaying = false;
+  private rmsScratch: Float32Array<ArrayBuffer> | null = null;
 
   constructor() {
     if (typeof document === 'undefined') return;
@@ -568,8 +569,9 @@ export class AudioEngine {
       const totalMs = crossfade * 1000;
       this.fadeInterval = setInterval(() => {
         const p = Math.min(1, (Date.now() - started) / totalMs);
-        if (deck.kind === 'direct' && !deck.retired) deck.fadeFactor = p;
-        if (oldDeck && oldDeck !== deck && oldDeck.kind === 'direct') oldDeck.fadeFactor = oldStartFade * (1 - p);
+        // Equal-power sin/cos envelope prevents mid-crossfade loudness dip
+        if (deck.kind === 'direct' && !deck.retired) deck.fadeFactor = Math.sin(p * Math.PI * 0.5);
+        if (oldDeck && oldDeck !== deck && oldDeck.kind === 'direct') oldDeck.fadeFactor = oldStartFade * Math.cos(p * Math.PI * 0.5);
         this.syncDirectVolumes();
         if (p >= 1) clearInterval(this.fadeInterval);
       }, 40);
@@ -684,5 +686,29 @@ export class AudioEngine {
   setEq(enabled: boolean, bands: number[], preamp: number) { this.eqEnabled = enabled; this.eqBands = bands; this.eqPreamp = preamp; this.applyEq(); }
   setNormalize(on: boolean) { this.normalize = on; this.applyNormalize(); }
   isPlaying(): boolean { const a = this.live()?.audio; return !!a && !a.paused && !a.ended; }
+  /**
+   * Real-time RMS signal level in dBFS for the active WebAudio deck, or `null`
+   * when bit-perfect direct `<audio>` is active (since it bypasses AnalyserNode).
+   */
+  getSignalDb(): number | null {
+    const d = this.live();
+    if (!d || d.kind !== 'webaudio' || !this.analyser || d.audio.paused) return null;
+    try {
+      const len = this.analyser.fftSize || 512;
+      if (!this.rmsScratch || this.rmsScratch.length !== len) {
+        this.rmsScratch = new Float32Array(new ArrayBuffer(len * 4));
+      }
+      this.analyser.getFloatTimeDomainData(this.rmsScratch);
+      let sum = 0;
+      for (let i = 0; i < len; i++) {
+        const v = this.rmsScratch[i];
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / len);
+      return rms <= 1e-6 ? -100 : 20 * Math.log10(rms);
+    } catch {
+      return null;
+    }
+  }
   destroy() { this.stop(); this.objectUrls.forEach((u) => URL.revokeObjectURL(u)); this.ctx?.close(); }
 }

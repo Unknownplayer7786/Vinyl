@@ -89,7 +89,8 @@ export interface SearchResult {
   track?: Track;
 }
 
-export interface LyricLine { time: number; text: string; translation?: string; romaji?: string; }
+export interface LyricWord { start: number; end: number; text: string; }
+export interface LyricLine { time: number; text: string; words?: LyricWord[]; translation?: string; romaji?: string; }
 export interface Lyrics { synced: LyricLine[]; plain: string; source: string; instrumental?: boolean; }
 
 export interface HistoryEntry {
@@ -150,10 +151,17 @@ export interface Settings {
   romajiEnabled: boolean;
   listenbrainzEnabled: boolean;
   listenbrainzToken: string;
+  lastfmEnabled: boolean;
+  lastfmApiKey: string;
+  lastfmApiSecret: string;
+  lastfmSessionKey: string;
+  lastfmUsername: string;
   scrobbleThreshold: number;
   prefetch: boolean;
   showCodecInfo: boolean;
   swipeToSong: boolean;
+  vinylMode: boolean;
+  autoEqProfile: string;
   hidePlayerThumbnail: boolean;
   marquee: boolean;
   // Taste mapping / personalization (single-user, local only)
@@ -188,6 +196,7 @@ export interface PlayerSnapshot {
   crossfading: boolean;
   codec: string;
   bufferedAhead?: number;
+  sbSegments?: { start: number; end: number; category: string }[];
 }
 
 export interface BackupData {

@@ -1,10 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic2, Share2, Languages } from 'lucide-react';
-import type { Track, Lyrics } from '../lib/types';
+import type { Track, Lyrics, LyricLine } from '../lib/types';
 import { fetchLyrics, activeLineIndex, translateText, toRomaji } from '../lib/lyrics';
 import { useSettings, library } from '../state/library';
 import { player } from '../player/controller';
 import { toast } from '../state/toast';
+
+function renderKaraokeLine(line: LyricLine, time: number, isActive: boolean) {
+  if (!line.text) return '♪';
+  if (!isActive || !line.words || line.words.length === 0) return line.text;
+  return line.words.map((w, idx) => {
+    const span = Math.max(0.05, w.end - w.start);
+    const pct = time >= w.end ? 100 : time <= w.start ? 0 : Math.round(((time - w.start) / span) * 100);
+    const cls = pct >= 100 ? 'lyric-word sung' : pct > 0 ? 'lyric-word singing' : 'lyric-word';
+    return (
+      <React.Fragment key={idx}>
+        {idx > 0 ? ' ' : ''}
+        <span className={cls} style={pct > 0 && pct < 100 ? ({ ['--w-pct' as any]: `${pct}%` }) : undefined}>
+          {w.text}
+        </span>
+      </React.Fragment>
+    );
+  });
+}
 
 export default function LyricsPanel({ track, time, active: visible = true }: { track: Track | null; time: number; active?: boolean }) {
   const settings = useSettings();
@@ -54,11 +72,13 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     const line = lyrics.synced[active]?.text || lyrics.plain.split('\n')[0] || track.title;
     const canvas = document.createElement('canvas');
     canvas.width = 1080; canvas.height = 1080;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
     const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
     grad.addColorStop(0, '#1a1723'); grad.addColorStop(1, '#0b0a0f');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, 1080, 1080);
-    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff7a59';
+    const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff7a59';
+    ctx.fillStyle = accentColor;
     ctx.fillRect(80, 80, 6, 920);
     ctx.fillStyle = '#f5f2fb'; ctx.font = 'bold 52px sans-serif';
     const words = line.split(' '); let y = 420; let cur = '';
@@ -69,7 +89,7 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     ctx.fillText(cur, 130, y);
     ctx.fillStyle = '#a89fbd'; ctx.font = '32px sans-serif';
     ctx.fillText(`${track.title} — ${track.artist}`, 130, 900);
-    ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = ctx.fillStyle; ctx.fillText('Vinyl', 130, 960);
+    ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = accentColor; ctx.fillText('Vinyl', 130, 960);
     canvas.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -97,8 +117,13 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
       {lyrics.synced.length ? (
         <div className="lyrics">
           {lyrics.synced.map((l, i) => (
-            <div key={i} ref={i === active ? activeRef : undefined} className={`lyric-line ${i === active ? 'active' : i < active ? 'past' : ''}`} onClick={() => player.seek(l.time)}>
-              {l.text || '♪'}
+            <div
+              key={i}
+              ref={i === active ? activeRef : undefined}
+              className={`lyric-line ${i === active ? 'active' : i < active ? 'past' : ''}`}
+              onClick={() => player.seek(l.time)}
+            >
+              {renderKaraokeLine(l, time, i === active)}
               {trans[i] && <div className="lyric-trans">{trans[i]}</div>}
               {romaji[i] && <div className="lyric-romaji">{romaji[i]}</div>}
             </div>

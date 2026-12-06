@@ -14,6 +14,8 @@ import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
 import { testMediaServer, type ServerStatus } from '../lib/mediaserver';
 import { networkMonitor, useNetworkQuality } from '../lib/network';
+import { AUTOEQ_PROFILES } from '../lib/autoeq';
+import { authenticateLastFm } from '../lib/scrobble';
 import { toast } from '../state/toast';
 import { navigate } from '../state/router';
 import type { MediaServerKind, ThemeMode } from '../lib/types';
@@ -37,8 +39,23 @@ export default function Settings() {
   const [usage, setUsage] = useState(0);
   const [srvTesting, setSrvTesting] = useState(false);
   const [srvStatus, setSrvStatus] = useState<ServerStatus | null>(null);
+  const [lfmPassword, setLfmPassword] = useState('');
+  const [lfmBusy, setLfmBusy] = useState(false);
   React.useEffect(() => { storageEstimate().then((e) => setUsage(e.usage)); }, []);
   const set = library.updateSettings.bind(library);
+  const connectLastFm = async () => {
+    setLfmBusy(true);
+    try {
+      const sess = await authenticateLastFm(s.lastfmUsername, lfmPassword, s.lastfmApiKey, s.lastfmApiSecret);
+      set({ lastfmSessionKey: sess.key, lastfmUsername: sess.name, lastfmEnabled: true });
+      setLfmPassword('');
+      toast(`Connected to Last.fm as ${sess.name}`, 'success');
+    } catch (e: any) {
+      toast(e?.message || 'Last.fm authentication failed', 'error');
+    } finally {
+      setLfmBusy(false);
+    }
+  };
   const setServer = (patch: Partial<typeof s.mediaServer>) => {
     setSrvStatus(null);
     set({ mediaServer: { ...s.mediaServer, ...patch } });
@@ -86,7 +103,7 @@ export default function Settings() {
         <Row label="Animations"><Toggle checked={s.animations} onChange={(v) => set({ animations: v })} /></Row>
         <Row label="Blur / glass effects"><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>
         <Row label="Compact mode"><Toggle checked={s.compact} onChange={(v) => set({ compact: v })} /></Row>
-        <Row label="Spinning vinyl in player" desc="Show artwork as a rotating record"><Toggle checked={s.hidePlayerThumbnail} onChange={(v) => set({ hidePlayerThumbnail: v })} /></Row>
+        <Row label="Vinyl record player in fullscreen" desc="Default fullscreen mode — interactive spinning turntable & tonearm"><Toggle checked={s.vinylMode} onChange={(v) => set({ vinylMode: v })} /></Row>
         <Row label="Show source / codec badge"><Toggle checked={s.showCodecInfo} onChange={(v) => set({ showCodecInfo: v })} /></Row>
         <Row label="Swipe to change song"><Toggle checked={s.swipeToSong} onChange={(v) => set({ swipeToSong: v })} /></Row>
       </div>
@@ -109,6 +126,13 @@ export default function Settings() {
           <select className="select" value={s.losslessQuality} onChange={(e) => set({ losslessQuality: e.target.value as 'lossless' | 'hires' })}>
             <option value="lossless">CD Lossless (16-bit / 44.1 kHz · Zero-buffer)</option>
             <option value="hires">Hi-Res Max (24-bit / up to 192 kHz)</option>
+          </select>
+        </Row>
+        <Row label="AutoEQ headphone profile" desc="Harman-target acoustic compensation with automatic clipping-safe headroom">
+          <select className="select" value={s.autoEqProfile || 'none'} onChange={(e) => set({ autoEqProfile: e.target.value })}>
+            {AUTOEQ_PROFILES.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
           </select>
         </Row>
         <Row label="Low data mode (Data Saver)" desc="Switch off Lossless FLAC and prefer compact streams (~96–128kbps) to conserve mobile data">
@@ -262,6 +286,34 @@ export default function Settings() {
         )}
         <Row label="ListenBrainz scrobbling"><Toggle checked={s.listenbrainzEnabled} onChange={(v) => set({ listenbrainzEnabled: v })} /></Row>
         {s.listenbrainzEnabled && <div className="form-field"><label>User token</label><input className="input" type="password" defaultValue={s.listenbrainzToken} onBlur={(e) => set({ listenbrainzToken: e.target.value.trim() })} placeholder="ListenBrainz token" /></div>}
+        <Row label="Last.fm scrobbling" desc={s.lastfmSessionKey ? `Connected${s.lastfmUsername ? ` as ${s.lastfmUsername}` : ''}` : 'Real-time Now Playing & play scrobbling to Last.fm'}>
+          <Toggle checked={s.lastfmEnabled} onChange={(v) => set({ lastfmEnabled: v })} />
+        </Row>
+        {s.lastfmEnabled && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, padding: '6px 4px 10px' }}>
+            <div className="form-field" style={{ marginBottom: 4 }}>
+              <label>Last.fm API Key</label>
+              <input className="input" value={s.lastfmApiKey} onChange={(e) => set({ lastfmApiKey: e.target.value.trim() })} placeholder="API key" />
+            </div>
+            <div className="form-field" style={{ marginBottom: 4 }}>
+              <label>Shared Secret</label>
+              <input className="input" type="password" value={s.lastfmApiSecret} onChange={(e) => set({ lastfmApiSecret: e.target.value.trim() })} placeholder="Shared secret" />
+            </div>
+            <div className="form-field" style={{ marginBottom: 4 }}>
+              <label>Username</label>
+              <input className="input" value={s.lastfmUsername} onChange={(e) => set({ lastfmUsername: e.target.value })} placeholder="Last.fm username" />
+            </div>
+            <div className="form-field" style={{ marginBottom: 4 }}>
+              <label>Password (used once for session)</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input className="input" type="password" value={lfmPassword} onChange={(e) => setLfmPassword(e.target.value)} placeholder={s.lastfmSessionKey ? 'Session active' : '••••••••'} />
+                <button type="button" className="btn secondary small" onClick={connectLastFm} disabled={lfmBusy}>
+                  {lfmBusy ? '…' : 'Auth'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <Row label="Scrobble threshold" desc="Seconds before a play counts"><Range value={s.scrobbleThreshold} min={5} max={120} step={5} onChange={(v) => set({ scrobbleThreshold: v })} suffix="s" /></Row>
         <div className="setting-desc">Fallback order: Default Lossless FLAC → 1st JioSaavn → 2nd Piped / Invidious → 3rd YT Music.</div>
       </div>

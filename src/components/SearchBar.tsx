@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Search, X, Clock, TrendingUp } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { library } from '../state/library';
+import { useUI } from '../state/ui';
 import { suggestions } from '../lib/api';
 import { debounce } from '../lib/format';
 
 export default function SearchBar() {
   const route = useRoute();
+  const ui = useUI();
   const [value, setValue] = useState(route.query.get('q') || '');
   const [sugg, setSugg] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
@@ -51,7 +53,19 @@ export default function SearchBar() {
         onFocus={() => setOpen(true)}
         onKeyDown={(e) => { if (e.key === 'Enter') submit(value); if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}
       />
-      {value && <button className="search-clear icon-btn" style={{ width: 30, height: 30 }} onClick={() => { setValue(''); setSugg([]); }} aria-label="Clear"><X size={15} /></button>}
+      {value ? (
+        <button className="search-clear icon-btn" style={{ width: 30, height: 30 }} onClick={() => { setValue(''); setSugg([]); }} aria-label="Clear"><X size={15} /></button>
+      ) : (
+        <button
+          type="button"
+          className="search-kbd desktop-only"
+          onClick={() => ui.setCommandOpen(true)}
+          aria-label="Open command palette"
+          title="Quick command palette (Ctrl+K / ⌘K)"
+        >
+          ⌘K
+        </button>
+      )}
       {showDropdown && (
         <div className="suggestions">
           {!value && history.map((h) => (

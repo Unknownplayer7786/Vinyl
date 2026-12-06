@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Heart, ListMusic, Disc3, User, HardDrive, Download, Plus, Play, Shuffle, MoreHorizontal, Server, RefreshCw, Search as SearchIcon, Settings as SettingsIcon } from 'lucide-react';
+import { Heart, ListMusic, Disc3, User, HardDrive, Download, Plus, Upload, Play, Shuffle, MoreHorizontal, Server, RefreshCw, Search as SearchIcon, Settings as SettingsIcon } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
@@ -134,7 +134,10 @@ export default function LibraryPage() {
     <div>
       <div className="page-header">
         <div><h1 className="page-title">Library</h1><div className="page-sub">{plural(Object.keys(lib.tracks).length, 'track')} · {plural(lib.playlists.length, 'playlist')}</div></div>
-        <button className="btn" onClick={() => ui.setPlaylistEditorId('new')}><Plus size={16} /> New playlist</button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn secondary" onClick={() => ui.setImportModalOpen(true)}><Upload size={15} /> Import</button>
+          <button className="btn" onClick={() => ui.setPlaylistEditorId('new')}><Plus size={16} /> New playlist</button>
+        </div>
       </div>
       <div className="tabs">
         {tabs.map((t) => <button key={t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}><t.icon size={15} style={{ verticalAlign: -2, marginRight: 6 }} />{t.label}</button>)}

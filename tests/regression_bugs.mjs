@@ -140,6 +140,8 @@ async function wire(page, cloud) {
   await page.route(/\/channels\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Artist', relatedStreams: PIPED_ITEMS }) }));
   await page.route(/i\.ytimg\.com/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
   await page.route(/lrclib\.net/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route(/sponsor\.ajay\.app/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '[]' }));
+  await page.route(/musicbrainz\.org/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"recordings":[]}' }));
 }
 
 async function seed(page, extra = {}) {

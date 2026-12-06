@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { X, Trash2, GripVertical } from 'lucide-react';
+import { X, Trash2, GripVertical, Users } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
+import { useListenRoom } from '../lib/listenTogether';
 import Artwork from './Artwork';
 
 export default function QueuePanel({ embedded }: { embedded?: boolean }) {
   const snap = usePlayer();
   const ui = useUI();
+  const room = useListenRoom();
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);
 
@@ -48,9 +50,20 @@ export default function QueuePanel({ embedded }: { embedded?: boolean }) {
       <div className="queue-head">
         <div>
           <div style={{ fontWeight: 800, fontSize: 18 }}>Queue</div>
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>{snap.queue.length} tracks · {snap.shuffle ? 'shuffle on' : 'in order'}</div>
+          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+            {snap.queue.length} tracks · {snap.shuffle ? 'shuffle on' : 'in order'}
+            {room.active ? ` · Room ${room.code}` : ''}
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
+          <button
+            className={`icon-btn ${room.active ? 'active' : ''}`}
+            onClick={() => ui.setListenRoomOpen(true)}
+            aria-label="Listen Together"
+            title={room.active ? `Listen Together (${room.code})` : 'Listen Together'}
+          >
+            <Users size={17} />
+          </button>
           <button className="icon-btn" onClick={() => player.clearQueue()} aria-label="Clear queue"><Trash2 size={17} /></button>
           <button className="icon-btn" onClick={() => ui.setQueueOpen(false)} aria-label="Close"><X size={19} /></button>
         </div>

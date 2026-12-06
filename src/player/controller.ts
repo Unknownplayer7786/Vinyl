@@ -14,6 +14,8 @@ import { clamp } from '../lib/format';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
 import { networkMonitor, type NetworkTier } from '../lib/network';
+import { computeEffectiveEq } from '../lib/autoeq';
+import { dispatchNowPlaying, dispatchScrobble } from '../lib/scrobble';
 
 /** Who asked for this track: a person, or the queue rolling on by itself. */
 type Origin = 'user' | 'auto';
@@ -152,21 +154,33 @@ class PlayerController {
     this.sourceConfigKey = cfgKey;
     this.audio.setVolume(this.state.volume, this.state.muted);
     this.yt.setVolume(this.state.volume, this.state.muted);
-    this.audio.setEq(s.eq.enabled, s.eq.bands, s.eq.preamp);
+    const effEq = computeEffectiveEq(s.eq, s.autoEqProfile);
+    this.audio.setEq(effEq.enabled, effEq.bands, effEq.preamp);
     this.audio.setNormalize(s.normalize);
     this.audio.setRate(s.tempo * s.pitch, s.preservesPitch);
     this.yt.setRate(s.tempo);
-    // Only re-fetch segments when the track or the SponsorBlock config changes:
-    // this runs on every library write, which is often while listening.
-    const key = s.sponsorblockEnabled && this.state.current?.videoId
-      ? `${this.state.current.videoId}|${s.sponsorblockApiUrl}|${s.sponsorblockCategories.join(',')}`
+    // SponsorBlock applies strictly when playing YouTube's video/audio timeline
+    // (`engine === 'youtube'` or `tier === 'piped'`), never on studio FLAC / JioSaavn masters
+    // whose duration omits music-video skits.
+    const cur = this.state.current;
+    const resolvedTier = cur ? this.resolvedCache.get(cur.id)?.tier : undefined;
+    const isYtTimeline = this.state.engine === 'youtube' || resolvedTier === 'piped' || resolvedTier === 'youtube';
+    const key = s.sponsorblockEnabled && cur?.videoId && isYtTimeline
+      ? `${cur.videoId}|${s.sponsorblockApiUrl}|${s.sponsorblockCategories.join(',')}`
       : '';
     if (key === this.sbKey) return;
     this.sbKey = key;
-    if (!key) { this.sbSegments = []; return; }
-    const videoId = this.state.current!.videoId!;
-    fetchSponsorSegments(videoId, s.sponsorblockApiUrl, s.sponsorblockCategories).then((segs) => {
-      if (this.sbKey === key) this.sbSegments = segs;
+    if (!key) {
+      this.sbSegments = [];
+      this.set({ sbSegments: [] });
+      return;
+    }
+    const videoId = cur!.videoId!;
+    fetchSponsorSegments(videoId, s.sponsorblockApiUrl, s.sponsorblockCategories, cur!.duration || 0).then((segs) => {
+      if (this.sbKey === key) {
+        this.sbSegments = segs;
+        this.set({ sbSegments: segs });
+      }
     });
   }
 
@@ -917,11 +931,37 @@ class PlayerController {
       const seg = segmentAt(this.sbSegments, time);
       if (seg) { this.sbLastSkip = Date.now(); this.seek(seg.end); toast(`Skipped ${seg.category.replace('_', ' ')}`, 'info'); }
     }
-    // Crossfade trigger — never while still loading, and never re-entrant.
+    // Crossfade & trailing-silence Auto-Mix trigger — never while still loading, and never re-entrant.
     const cf = s.crossfade;
-    if (cf > 0 && !this.state.loading && !this.state.crossfading && duration > cf + 2 && time >= duration - cf && this.state.repeat !== 'one') {
+    let tailSilent = false;
+    if (
+      s.automix &&
+      s.gapless &&
+      this.state.engine === 'audio' &&
+      this.state.playing &&
+      !this.state.loading &&
+      duration > 35 &&
+      time >= duration - Math.max(cf + 7, 13)
+    ) {
+      const db = this.audio.getSignalDb();
+      if (db !== null && db < -45) {
+        this.tailSilenceTicks = (this.tailSilenceTicks || 0) + 1;
+        if (this.tailSilenceTicks >= 5) tailSilent = true;
+      } else {
+        this.tailSilenceTicks = 0;
+      }
+    } else {
+      this.tailSilenceTicks = 0;
+    }
+    const shouldTransition =
+      !this.state.loading &&
+      !this.state.crossfading &&
+      this.state.repeat !== 'one' &&
+      ((cf > 0 && duration > cf + 2 && time >= duration - cf) || tailSilent);
+    if (shouldTransition) {
       const nextIndex = this.state.index + 1;
-      if (nextIndex < this.state.queue.length || this.state.repeat === 'all') {
+      if (nextIndex < this.state.queue.length || this.state.repeat === 'all' || s.automix) {
+        this.tailSilenceTicks = 0;
         this.set({ crossfading: true });
         this.next(true);
       }
@@ -934,6 +974,8 @@ class PlayerController {
     }
     if (Math.floor(time) % 5 === 0) this.updateMediaSession();
   }
+
+  private tailSilenceTicks = 0;
 
   setSleepTimer(minutes: number, endOfTrack = false) {
     this.set({ sleepRemaining: minutes * 60, sleepEndOfTrack: endOfTrack });
@@ -961,55 +1003,49 @@ class PlayerController {
       library.recordListen(cur, { at, seconds, duration, completed, skipped: true });
     } else if (seconds >= threshold) {
       library.recordListen(cur, { at, seconds, duration, completed, skipped: false });
-      if (this.lastScrobbledAt !== at) { this.lastScrobbledAt = at; this.scrobbleListen(cur, seconds); }
+      if (this.lastScrobbledAt !== at) { this.lastScrobbledAt = at; void this.scrobbleListen(cur, seconds, at); }
     }
     if (final) { this.listen.clear(); this.sessionTrack = null; }
   }
 
   private async scrobbleNowPlaying(track: Track) {
     const s = library.getSnapshot().settings;
-    if (!s.listenbrainzEnabled || !s.listenbrainzToken || track.source === 'local') return;
-    try {
-      await fetch('https://api.listenbrainz.org/1/submit-listens', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Token ${s.listenbrainzToken}` },
-        body: JSON.stringify({ listen_type: 'playing_now', payload: [{ track_metadata: { artist_name: track.artist, track_name: track.title, release_name: track.album } }] }),
-      });
-    } catch { /* ignore */ }
+    await dispatchNowPlaying(track, s);
   }
-  private async scrobbleListen(track: Track, seconds: number) {
+  private async scrobbleListen(track: Track, seconds: number, startedAtMs = Date.now()) {
     const s = library.getSnapshot().settings;
-    if (!s.listenbrainzEnabled || !s.listenbrainzToken || track.source === 'local') return;
-    try {
-      await fetch('https://api.listenbrainz.org/1/submit-listens', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Token ${s.listenbrainzToken}` },
-        body: JSON.stringify({ listen_type: 'single', payload: [{ listened_at: Math.floor(Date.now() / 1000), track_metadata: { artist_name: track.artist, track_name: track.title, release_name: track.album, additional_info: { duration_ms: Math.round(seconds * 1000) } } }] }),
-      });
-    } catch { /* ignore */ }
+    await dispatchScrobble(track, seconds, startedAtMs, s);
   }
 
-  async downloadTrack(track: Track): Promise<boolean> {
+  async downloadTrackSilent(track: Track): Promise<boolean> {
+    const c = new AbortController();
+    const timer = setTimeout(() => c.abort(), 25000);
     try {
       const altId = this.altIds.get(track.id);
       let r = await this.resolve(track, altId);
-      // Cross-origin bit-perfect FLAC URLs without ACAO cannot be read via fetch();
-      // resolve a CORS-open direct stream (e.g. JioSaavn 320kbps) for offline save.
       if (r.engine === 'audio' && !r.corsSafe) {
         r = await this.resolve(track, altId, { skipLossless: true });
       }
-      if (r.engine !== 'audio' || !r.url) { toast('Offline download needs a direct audio stream', 'error'); return false; }
-      const res = await fetch(r.url);
-      if (!res.ok) throw new Error('Download failed');
+      if (r.engine !== 'audio' || !r.url) return false;
+      const res = await fetch(r.url, { signal: c.signal });
+      if (!res.ok) return false;
       const blob = await res.blob();
+      if (!blob || blob.size < 1024) return false;
       await putFile(`audio:${track.id}`, blob);
       library.updateTrack(track.id, { offline: true });
-      toast(`Saved “${track.title}” offline`, 'success');
       return true;
-    } catch (e: any) {
-      toast(e?.message || 'Download failed', 'error');
+    } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  async downloadTrack(track: Track): Promise<boolean> {
+    const ok = await this.downloadTrackSilent(track);
+    if (ok) toast(`Saved “${track.title}” offline`, 'success');
+    else toast('Offline download needs a reachable direct audio stream', 'error');
+    return ok;
   }
 
   private recover() {

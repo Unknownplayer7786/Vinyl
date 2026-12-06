@@ -14,6 +14,12 @@ interface UIState {
   setPlayerTab: (t: 'lyrics' | 'queue' | 'eq') => void;
   sidebarOpen: boolean;
   setSidebarOpen: (v: boolean) => void;
+  commandOpen: boolean;
+  setCommandOpen: (v: boolean) => void;
+  importModalOpen: boolean;
+  setImportModalOpen: (v: boolean) => void;
+  listenRoomOpen: boolean;
+  setListenRoomOpen: (v: boolean) => void;
 }
 
 const Ctx = createContext<UIState | null>(null);
@@ -25,6 +31,9 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   const [playlistEditorId, setPlaylistEditorId] = useState<string | null>(null);
   const [playerTab, setPlayerTab] = useState<'lyrics' | 'queue' | 'eq'>('queue');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [listenRoomOpen, setListenRoomOpen] = useState(false);
   const value = {
     fullPlayerOpen, setFullPlayerOpen,
     queueOpen, setQueueOpen,
@@ -32,6 +41,9 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
     playlistEditorId, setPlaylistEditorId,
     playerTab, setPlayerTab,
     sidebarOpen, setSidebarOpen,
+    commandOpen, setCommandOpen,
+    importModalOpen, setImportModalOpen,
+    listenRoomOpen, setListenRoomOpen,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

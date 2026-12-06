@@ -1,9 +1,11 @@
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Mic2, Loader2 } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Mic2, Loader2, PictureInPicture2 } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
+import { toggleMiniPlayer } from '../lib/pip';
 import Artwork from './Artwork';
+import WaveformBar from './WaveformBar';
 
 export default function PlayerBar() {
   const snap = usePlayer();
@@ -37,7 +39,15 @@ export default function PlayerBar() {
         </div>
         <div className="pb-progress">
           <span className="time">{formatTime(snap.time)}</span>
-          <input className="progress-range" style={{ ['--pct' as any]: pct }} type="range" min={0} max={dur} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} aria-label="Seek" />
+          <WaveformBar
+            track={t}
+            pct={pct}
+            bufferedPct={dur > 0 ? Math.min(100, ((snap.time + (snap.bufferedAhead || 0)) / dur) * 100) : 0}
+            duration={dur}
+            sbSegments={snap.sbSegments}
+          >
+            <input className="progress-range" style={{ ['--pct' as any]: pct }} type="range" min={0} max={dur} step={0.1} value={snap.time} onChange={(e) => player.seek(Number(e.target.value))} disabled={!t} aria-label="Seek" />
+          </WaveformBar>
           <span className="time">{formatTime(snap.duration || t?.duration || 0)}</span>
         </div>
       </div>
@@ -45,6 +55,7 @@ export default function PlayerBar() {
         {lib.settings.showCodecInfo && snap.codec && (
           <span className={`badge desktop-only ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Source">{snap.codec}</span>
         )}
+        <button className="icon-btn desktop-only" onClick={() => { void toggleMiniPlayer(); }} aria-label="Mini player" title="Floating Mini-Player"><PictureInPicture2 size={17} /></button>
         <button className="icon-btn desktop-only" onClick={() => { ui.setFullPlayerOpen(true); ui.setPlayerTab('lyrics'); }} aria-label="Lyrics"><Mic2 size={17} /></button>
         <button className={`icon-btn ${ui.queueOpen ? 'active' : ''}`} onClick={() => ui.setQueueOpen(!ui.queueOpen)} aria-label="Queue"><ListMusic size={18} /></button>
         <div className="volume-wrap desktop-only">

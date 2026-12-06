@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Play, Shuffle, ListStart, ListPlus, Pencil, Radio, RefreshCw, Trash2 } from 'lucide-react';
+import { Play, Shuffle, ListStart, ListPlus, Pencil, Radio, RefreshCw, Trash2, Download, CheckCircle2 } from 'lucide-react';
 import type { Playlist, Track } from '../lib/types';
 import { player } from '../player/controller';
 import { library } from '../state/library';
@@ -8,6 +8,7 @@ import { useUI } from '../state/ui';
 import { toast } from '../state/toast';
 import { shuffleArray } from '../lib/format';
 import { syncNow } from '../lib/sync';
+import { pinTracksOffline, removeTracksOffline } from '../lib/offlineVault';
 
 export default function PlaylistMenu({
   playlist,
@@ -67,6 +68,15 @@ export default function PlaylistMenu({
       {item('Add to queue', <ListPlus size={15} />, () => player.addToQueue(tracks), false, !tracks.length)}
       <div className="ctx-sep" />
       {item('Edit details', <Pencil size={15} />, () => ui.setPlaylistEditorId(playlist.id))}
+      {tracks.some((t) => t.source !== 'local') && item(
+        tracks.filter((t) => t.source !== 'local').every((t) => t.offline) ? 'Remove offline copies' : 'Save playlist offline',
+        tracks.filter((t) => t.source !== 'local').every((t) => t.offline) ? <CheckCircle2 size={15} /> : <Download size={15} />,
+        () => {
+          const allPinned = tracks.filter((t) => t.source !== 'local').every((t) => t.offline);
+          if (allPinned) void removeTracksOffline(tracks, playlist.name);
+          else void pinTracksOffline(tracks, playlist.name);
+        },
+      )}
       {playlist.remoteId && item(
         playlist.autoSync ? 'Turn auto-sync off' : 'Turn auto-sync on',
         <Radio size={15} />,
