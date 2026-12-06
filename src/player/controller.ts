@@ -239,7 +239,7 @@ class PlayerController {
 
     const track = this.state.current;
     if (!track) return;
-    this.set({ loading: true, error: null, time: 0, duration: track.duration || 0, crossfading: crossfade > 0 });
+    this.set({ loading: true, playing: true, error: null, time: 0, duration: track.duration || 0, crossfading: crossfade > 0 });
     this.sessionTrack = track;
     this.sessionDuration = track.duration || 0;
     this.lastFlushSeconds = 0;
@@ -395,6 +395,12 @@ class PlayerController {
     if (source !== this.state.engine) return;
     if (e.type === 'ended') this.onEnded();
     else if (e.type === 'playing') {
+      if (!this.wantPlaying) {
+        this.audio.pause();
+        this.yt.pause();
+        this.set({ playing: false, loading: false });
+        return;
+      }
       this.set({ playing: true, loading: false });
       if (!this.listen.active) this.beginSession();
       else this.listen.resume(Date.now(), this.engineTime());

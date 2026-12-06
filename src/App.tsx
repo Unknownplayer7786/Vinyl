@@ -112,7 +112,8 @@ export default function App() {
       // A focused control owns Space/Enter. Handling them here as well fired
       // two actions for one keypress — and preventDefault swallowed the
       // button's own activation, so the control appeared dead.
-      if ((e.key === ' ' || e.key === 'Enter') && target.closest('button, a, [role="button"], select, summary')) return;
+      if (e.key === 'Enter' && target.closest('button, a, [role="button"], select, summary')) return;
+      if (e.key === ' ' && target.closest('button, [role="button"], select, summary')) return;
       switch (e.key) {
         case ' ': e.preventDefault(); player.toggle(); break;
         case 'ArrowRight': if (e.shiftKey) player.next(); else player.seek(snap.time + 5); break;

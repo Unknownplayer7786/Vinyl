@@ -43,6 +43,7 @@ export class AudioEngine {
   private listeners = new Set<(e: AudioEvent) => void>();
   private fadeTimer: any = null;
   private objectUrls: string[] = [];
+  private expectPlaying = false;
 
   constructor() {
     for (let i = 0; i < 2; i++) {
@@ -62,7 +63,12 @@ export class AudioEngine {
         }
       });
       audio.addEventListener('playing', () => {
-        if (isCurrent()) this.emit({ type: 'playing' });
+        if (!isCurrent()) return;
+        if (!this.expectPlaying) {
+          try { audio.pause(); } catch { /* ignore */ }
+          return;
+        }
+        this.emit({ type: 'playing' });
       });
       audio.addEventListener('waiting', () => {
         if (isCurrent() && !deck.settling) this.emit({ type: 'buffering' });
@@ -161,6 +167,7 @@ export class AudioEngine {
 
   async play(url: string, mime: string | undefined, crossfade = 0): Promise<void> {
     const seq = ++this.playSeq;
+    this.expectPlaying = true;
     this.ensureCtx();
     if (this.ctx!.state === 'suspended') {
       try { await this.ctx!.resume(); } catch { /* ignore */ }
@@ -227,6 +234,11 @@ export class AudioEngine {
       else oldDeck.gain!.gain.setValueAtTime(0, now);
     }
 
+    if (!this.expectPlaying) {
+      deck.settling = false;
+      return;
+    }
+
     try {
       await deck.audio.play();
     } catch (e: any) {
@@ -251,13 +263,18 @@ export class AudioEngine {
     }
   }
 
-  pause() { try { this.live()?.audio.pause(); } catch { /* ignore */ } }
+  pause() {
+    this.expectPlaying = false;
+    try { this.live()?.audio.pause(); } catch { /* ignore */ }
+  }
   resume() {
+    this.expectPlaying = true;
     this.ctx?.resume().catch(() => {});
     const d = this.live();
     if (d) d.audio.play().catch(() => {});
   }
   stop() {
+    this.expectPlaying = false;
     this.playSeq++;
     clearTimeout(this.fadeTimer);
     for (const d of this.decks) {
