@@ -336,10 +336,7 @@ export interface ResolvedStream { url: string; mime: string; bitrate: number; it
  * the user has configured a proxy or their own instances.
  */
 export function directStreamsEnabled(): boolean {
-  const defaults = ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'];
-  if (ctx.customProxy.trim()) return true;
-  const custom = ctx.pipedInstances.filter((i) => i && !defaults.includes(i.replace(/\/$/, '')));
-  return custom.length > 0;
+  return Boolean(ctx.customProxy.trim() || ctx.pipedInstances.length > 0 || ctx.invidiousInstances.length > 0);
 }
 
 export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
