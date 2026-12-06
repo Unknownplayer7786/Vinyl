@@ -4,6 +4,7 @@
 src/
   lib/          types, defaults, storage (localStorage + IndexedDB), API clients,
                 lossless.ts (Monochrome / Hi-Res FLAC resolver), saavn.ts (strict JioSaavn 320kbps AAC resolver),
+                openmusic.ts (Audius & Jamendo CORS-open catalogs), mediaserver.ts (Navidrome / Subsonic / Jellyfin),
                 aacFallback.ts (lazy WASM AAC decoder), charts.ts, feed.ts,
                 lyrics (LRCLIB + LRC parser), SponsorBlock, metadata, purge, color,
                 taste.ts (local taste engine), recommend.ts (For You mix generator),

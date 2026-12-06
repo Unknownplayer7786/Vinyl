@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { Play, Shuffle, Sparkles, TrendingUp, Clock, RefreshCw, Cloud, CloudOff, Search as SearchIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Play, Shuffle, Sparkles, TrendingUp, Clock, RefreshCw, Cloud, CloudOff, Search as SearchIcon, ChevronLeft, ChevronRight, Radio } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useAccount } from '../state/account';
 import { player } from '../player/controller';
@@ -30,13 +30,49 @@ function CardSkeletons({ n = 6 }: { n?: number }) {
 }
 
 function Rail({ tracks, onPlay }: { tracks: Track[]; onPlay: (i: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      setCanLeft(el.scrollLeft > 8);
+      setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    return () => { el.removeEventListener('scroll', update); ro?.disconnect(); };
+  }, [tracks.length]);
+
+  const scrollByDir = (dir: -1 | 1) => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(320, Math.round(el.clientWidth * 0.72)), behavior: 'smooth' });
+  };
+
   return (
-    <div className="rail">
-      {tracks.map((t, i) => (
-        <div className="rail-item" key={t.id} style={{ ['--i' as any]: Math.min(i, 11) }}>
-          <TrackCard track={t} onPlay={() => onPlay(i)} />
-        </div>
-      ))}
+    <div className="rail-wrap">
+      {canLeft && (
+        <button type="button" className="rail-arrow left" onClick={() => scrollByDir(-1)} aria-label="Scroll left">
+          <ChevronLeft size={18} />
+        </button>
+      )}
+      <div className="rail" ref={ref}>
+        {tracks.map((t, i) => (
+          <div className="rail-item" key={t.id} style={{ ['--i' as any]: Math.min(i, 11) }}>
+            <TrackCard track={t} onPlay={() => onPlay(i)} />
+          </div>
+        ))}
+      </div>
+      {canRight && (
+        <button type="button" className="rail-arrow right" onClick={() => scrollByDir(1)} aria-label="Scroll right">
+          <ChevronRight size={18} />
+        </button>
+      )}
     </div>
   );
 }
@@ -159,6 +195,16 @@ export default function Home() {
       {quickPicks.length > 0 && (
         <Section title="Quick picks" action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> from your listening</span>}>
           <Rail tracks={quickPicks} onPlay={(i) => player.playTracks(quickPicks, i)} />
+        </Section>
+      )}
+
+      {feed.creatorRadar.length > 0 && (
+        <Section
+          title="Indie & Creator Radar"
+          action={<button className="section-link" onClick={() => navigate('/search?source=audius')}><Radio size={13} style={{ verticalAlign: -2 }} /> Explore Audius & Jamendo</button>}
+        >
+          <div className="row-sub">Ad-free electronic, indie, and creator releases streamed directly via Audius & Jamendo</div>
+          <Rail tracks={feed.creatorRadar} onPlay={(i) => player.playTracks(feed.creatorRadar, i)} />
         </Section>
       )}
 

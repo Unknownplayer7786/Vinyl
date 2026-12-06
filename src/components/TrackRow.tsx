@@ -25,7 +25,7 @@ export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: 
         </div>
         <div className="track-dur">{track.duration ? formatTime(track.duration) : '—'}</div>
         <div className="track-actions" onClick={(e) => e.stopPropagation()}>
-          <button className={`icon-btn ${liked ? 'liked' : ''}`} onClick={() => library.toggleLike(track.id)} aria-label="Like"><Heart size={16} fill={liked ? 'currentColor' : 'none'} /></button>
+          <button className={`icon-btn ${liked ? 'liked' : ''}`} onClick={() => library.toggleLike(track.id, track)} aria-label="Like"><Heart size={16} fill={liked ? 'currentColor' : 'none'} /></button>
           <button className="icon-btn hide-mobile" onClick={() => player.playNext([track])} aria-label="Play next"><Play size={15} /></button>
           <button className="icon-btn" onClick={(e) => setMenu({ x: e.clientX, y: e.clientY })} aria-label="More"><MoreHorizontal size={17} /></button>
         </div>

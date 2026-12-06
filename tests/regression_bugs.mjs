@@ -1000,6 +1000,354 @@ console.log('\n── I. Direct ad-free audio chain & fallback ─────�
     return `404 FLAC → ${badge} · 0 YouTube loads`;
   });
 
+  await check('Full 4-tier fallback: Broken FLAC → Broken JioSaavn → Piped → YT Music', async () => {
+    losslessMode = 'broken_flac_67';
+    saavnMode = 'broken_cdn_67';
+    pipedAudioUrl = 'https://aac.saavncdn.com/mock/good_320.mp4';
+    await page.unroute(/bitchord-lossless-extension/);
+    await page.route(/bitchord-lossless-extension/, (r) => {
+      const url = r.request().url();
+      if (/\/stream\//.test(url)) {
+        return r.fulfill({
+          status: 200,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          contentType: 'application/json',
+          body: JSON.stringify({
+            url: losslessMode === 'hires' ? 'https://tracks.monochrome.st/track/good' : 'https://tracks.monochrome.st/track/broken',
+            format: 'flac',
+            quality: 'HI_RES_LOSSLESS',
+            sampleRate: 96000,
+            bitDepth: 24,
+            encrypted: false,
+          }),
+        });
+      }
+      const idx = url.includes(encodeURIComponent(TITLES[6])) ? 6 : url.includes(encodeURIComponent(TITLES[7])) ? 7 : 4;
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tracks: [{
+            id: `flac${idx}`,
+            title: TITLES[idx],
+            artist: ARTISTS[idx],
+            duration: TRACKS[idx].duration,
+            format: 'FLAC',
+            audioQuality: 'HI_RES_LOSSLESS',
+          }],
+        }),
+      });
+    });
+    await page.unroute(/\/api\/search\/songs/);
+    await page.route(/\/api\/search\/songs/, (r) => {
+      const u = r.request().url();
+      const idx = u.includes(encodeURIComponent(TITLES[6])) ? 6 : 7;
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            results: [{
+              id: `sbroken${idx}`,
+              name: TITLES[idx],
+              duration: TRACKS[idx].duration,
+              artists: { primary: [{ name: ARTISTS[idx] }], featured: [], all: [{ name: ARTISTS[idx] }] },
+              downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/mock/broken_320.mp4' }],
+            }],
+          },
+        }),
+      });
+    });
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.locator('.track-row').nth(6).click();
+    await page.waitForTimeout(2100);
+    const badgePiped = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/piped\s+128kbps/i.test(badgePiped), `expected Tier-3 Piped after FLAC+Saavn failure, got "${badgePiped}"`);
+    assert((await loads(page)).length === 0, 'YouTube should not load when Tier-3 Piped succeeds');
+
+    // Now break Piped too so Tier-4 YT Music catches track 7
+    pipedAudioUrl = 'https://aac.saavncdn.com/mock/broken_320.mp4';
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.locator('.track-row').nth(7).click();
+    await page.waitForTimeout(2300);
+    const badgeYt = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/YT Music|YouTube/i.test(badgeYt), `expected Tier-4 YT Music badge, got "${badgeYt}"`);
+    assert((await loads(page)).includes(IDS[7]), 'expected YT Music iframe to play track 7');
+    return `FLAC✗ → JioSaavn✗ → ${badgePiped}✓ → ${badgeYt}✓`;
+  });
+
+  await check('Low data mode switches off Lossless FLAC and selects compact JioSaavn 96kbps', async () => {
+    losslessMode = 'hires';
+    saavnMode = 'low_4';
+    pipedAudioUrl = '';
+    await page.unroute(/\/api\/search\/songs/);
+    await page.route(/\/api\/search\/songs/, (r) => r.fulfill({
+      status: 200,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: {
+          results: [{
+            id: 's4low',
+            name: TITLES[4],
+            duration: TRACKS[4].duration,
+            artists: { primary: [{ name: ARTISTS[4] }], featured: [], all: [{ name: ARTISTS[4] }] },
+            downloadUrl: [
+              { quality: '96kbps', url: 'https://aac.saavncdn.com/mock/good_320.mp4' },
+              { quality: '320kbps', url: 'https://aac.saavncdn.com/mock/good_320.mp4' },
+            ],
+          }],
+        },
+      }),
+    }));
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}');
+      localStorage.setItem('vinyl:settings', JSON.stringify({ ...s, preferLossless: true, lowDataMode: true }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await page.locator('.track-row').nth(4).click();
+    await page.waitForTimeout(1500);
+    const badge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/JioSaavn\s+96kbps/i.test(badge), `expected Low Data JioSaavn 96kbps (FLAC bypassed), got "${badge}"`);
+    return `Low data ON → ${badge} (FLAC bypassed)`;
+  });
+
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── J. Homescreen ⋯, Direct Playlist Delete, Open & NAS Audio ─');
+{
+  const makeWav = (sec = 5) => {
+    const sr = 8000, n = sr * sec, bytes = 44 + n * 2;
+    const b = Buffer.alloc(bytes);
+    b.write('RIFF', 0); b.writeUInt32LE(bytes - 8, 4); b.write('WAVE', 8); b.write('fmt ', 12);
+    b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+    b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 14) * 9000), 44 + i * 2);
+    return b;
+  };
+  const WAV = makeWav(5);
+
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.canPlayType = () => 'probably';
+  });
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+
+  // Mock Audius, Jamendo, and a self-hosted Navidrome/Subsonic server
+  await page.unroute(/api\.audius\.co|audius\.co\/v1\//);
+  await page.route(/api\.audius\.co|audius\.co\/v1\//, (r) => {
+    const u = r.request().url();
+    if (/\/stream/.test(u)) {
+      return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'audio/wav', body: WAV });
+    }
+    return r.fulfill({
+      status: 200,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: [{
+          id: 'aud99',
+          title: 'Neon Horizon',
+          duration: 186,
+          genre: 'Electronic',
+          is_streamable: true,
+          user: { name: 'ModularPulse' },
+          artwork: { '480x480': '' },
+        }],
+      }),
+    });
+  });
+
+  await page.unroute(/api\.jamendo\.com/);
+  await page.route(/api\.jamendo\.com/, (r) => r.fulfill({
+    status: 200,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    contentType: 'application/json',
+    body: JSON.stringify({
+      headers: { status: 'success', code: 0 },
+      results: [{
+        id: '777111',
+        name: 'Solar Drift',
+        artist_name: 'IndieWave',
+        album_name: 'Open Skies',
+        duration: 194,
+        image: '',
+        audio: 'https://storage.jamendo.mock/solar.mp3',
+      }],
+    }),
+  }));
+  await page.route('https://storage.jamendo.mock/solar.mp3', (r) => r.fulfill({
+    status: 200,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    contentType: 'audio/wav',
+    body: WAV,
+  }));
+
+  await page.route(/navidrome\.mock/, (r) => {
+    const u = r.request().url();
+    if (/\/rest\/ping\.view/.test(u)) {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({ 'subsonic-response': { status: 'ok', type: 'navidrome', serverVersion: '0.54.2', version: '1.16.1' } }),
+      });
+    }
+    if (/\/rest\/getRandomSongs\.view|\/rest\/search3\.view/.test(u)) {
+      const song = { id: 'nv-1', title: 'NAS Lossless Track', artist: 'Boards of Canada', album: 'Music Has the Right', duration: 242, suffix: 'flac' };
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          'subsonic-response': {
+            status: 'ok',
+            randomSongs: { song: [song] },
+            searchResult3: { song: [song] },
+          },
+        }),
+      });
+    }
+    if (/\/rest\/getPlaylists\.view/.test(u)) {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({ 'subsonic-response': { status: 'ok', playlists: { playlist: [] } } }),
+      });
+    }
+    if (/\/rest\/stream\.view/.test(u)) {
+      return r.fulfill({
+        status: 200,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'audio/wav',
+        body: WAV,
+      });
+    }
+    return r.fulfill({ status: 200, body: PNG });
+  });
+
+  await seed(page);
+  await page.evaluate(() => {
+    localStorage.setItem('vinyl:history', JSON.stringify([
+      { trackId: 'yt:aaaaaaaaaaa', at: Date.now() - 2000, seconds: 195, duration: 200, completed: 0.97 },
+      { trackId: 'yt:bbbbbbbbbbb', at: Date.now() - 4000, seconds: 190, duration: 201, completed: 0.95 },
+    ]));
+    localStorage.setItem('vinyl:playlists', JSON.stringify([
+      { id: 'playlist:del1', name: 'Delete From Card', trackIds: ['yt:aaaaaaaaaaa'], createdAt: Date.now(), updatedAt: Date.now() },
+      { id: 'playlist:del2', name: 'Delete From Header', trackIds: ['yt:bbbbbbbbbbb'], createdAt: Date.now(), updatedAt: Date.now() },
+    ]));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.rail .card', { timeout: 15000 });
+
+  await check('Homescreen rails have zero native scrollbar line + working More (⋯) menu', async () => {
+    const railStats = await page.evaluate(() => {
+      const rails = Array.from(document.querySelectorAll('.rail'));
+      return rails.map((el) => ({
+        scrollbarWidth: getComputedStyle(el).scrollbarWidth,
+        gutter: el.offsetHeight - el.clientHeight,
+      }));
+    });
+    assert(railStats.length > 0, 'expected at least one .rail on Home');
+    for (const st of railStats) {
+      assert(st.scrollbarWidth === 'none', `expected scrollbar-width: none, got "${st.scrollbarWidth}"`);
+      assert(st.gutter === 0, `expected 0px scrollbar gutter under rail, got ${st.gutter}px`);
+    }
+
+    // Click More (⋯) on a Homescreen TrackCard (e.g. Jump back in / Trending) without starting playback
+    const trackCard = page.locator('.rail .card:has-text("Blinding Lights")').first();
+    await trackCard.locator('.card-more').click();
+    await page.waitForSelector('.ctx-menu', { timeout: 5000 });
+    const menuInfo = await page.evaluate(() => {
+      const m = document.querySelector('.ctx-menu');
+      if (!m) return null;
+      const r = m.getBoundingClientRect();
+      return { parentTag: m.parentElement?.tagName, inViewport: r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight };
+    });
+    assert(menuInfo?.parentTag === 'BODY' && menuInfo.inViewport, `menu portal/bounds invalid: ${JSON.stringify(menuInfo)}`);
+
+    await page.locator('.ctx-item:has-text("Add to queue")').click();
+    await page.waitForTimeout(300);
+    const q = await playQueue(page);
+    assert(q.ids?.length === 1, `expected Add to queue on empty queue to populate 1 track, got ${JSON.stringify(q)}`);
+    assert((await loads(page)).length === 0, 'clicking ⋯ → Add to queue should not auto-start YouTube playback');
+    return `${railStats.length} rails scrollbar-free · portaled ⋯ queued track`;
+  });
+
+  await check('Saved playlists have direct Delete in More (⋯) on both Library cards & Playlist header', async () => {
+    await page.goto(BASE + '/#/library?tab=playlists', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.card:has-text("Delete From Card")', { timeout: 10000 });
+    await page.locator('.card:has-text("Delete From Card") .card-more').click();
+    await page.waitForSelector('.ctx-menu', { timeout: 5000 });
+    await page.locator('.ctx-item.danger:has-text("Delete playlist")').click();
+    await page.waitForTimeout(300);
+    assert(await page.locator('.card:has-text("Delete From Card")').count() === 0, 'playlist was not deleted from Library card');
+
+    // Open second playlist and verify Play is the primary button while secondary actions + Delete live in More
+    await page.locator('.card:has-text("Delete From Header")').click();
+    await page.waitForSelector('h1:has-text("Delete From Header")', { timeout: 10000 });
+    const headerButtons = await page.locator('.detail-actions > button').allTextContents();
+    assert(headerButtons.length === 2 && /Play/i.test(headerButtons[0]) && /More/i.test(headerButtons[1]), `expected only [Play, More] in playlist header, got ${JSON.stringify(headerButtons)}`);
+    await page.locator('.detail-actions button[aria-label="More options"]').click();
+    await page.waitForSelector('.ctx-menu', { timeout: 5000 });
+    await page.locator('.ctx-item.danger:has-text("Delete playlist")').click();
+    await page.waitForTimeout(400);
+    const remaining = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:playlists') || '[]').length);
+    assert(remaining === 0, `expected 0 remaining playlists, got ${remaining}`);
+    return 'Direct 1-click delete works on Library card + consolidated [Play, More] Playlist header';
+  });
+
+  await check('Audius & Jamendo open catalogs search & stream directly via WebAudio', async () => {
+    await page.evaluate(() => { window.__YT.loads.length = 0; });
+    await page.goto(BASE + '/#/search?source=audius', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row:has-text("Neon Horizon")', { timeout: 10000 });
+    await page.locator('.track-row:has-text("Neon Horizon")').click();
+    await page.waitForTimeout(1200);
+    const audBadge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/Audius\s*·\s*320kbps/i.test(audBadge), `expected Audius · 320kbps badge, got "${audBadge}"`);
+
+    await page.goto(BASE + '/#/search?source=jamendo', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row:has-text("Solar Drift")', { timeout: 10000 });
+    await page.locator('.track-row:has-text("Solar Drift")').click();
+    await page.waitForTimeout(1200);
+    const jamBadge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/Jamendo\s*·\s*MP3/i.test(jamBadge), `expected Jamendo · MP3 badge, got "${jamBadge}"`);
+    assert((await loads(page)).length === 0, 'YouTube should not load for Audius or Jamendo');
+    return `${audBadge} & ${jamBadge} · 0 YouTube loads`;
+  });
+
+  await check('Self-hosted Navidrome/Subsonic connects in Settings and streams FLAC from Library → Server', async () => {
+    await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('input[placeholder*="music.example.com"]', { timeout: 10000 });
+    await page.fill('input[placeholder*="music.example.com"]', 'https://navidrome.mock');
+    await page.fill('input[placeholder="admin"]', 'alice');
+    await page.fill('input[placeholder="••••••••"]', 'hunter2');
+    await page.click('button:has-text("Test connection")');
+    await page.waitForSelector('.badge:has-text("Connected · navidrome 0.54.2")', { timeout: 8000 });
+
+    await page.click('button:has-text("Open server library")');
+    await page.waitForSelector('.track-row:has-text("NAS Lossless Track")', { timeout: 10000 });
+    await page.locator('.track-row:has-text("NAS Lossless Track")').click();
+    await page.waitForTimeout(1200);
+    const srvBadge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
+    assert(/Subsonic\s*·\s*FLAC/i.test(srvBadge), `expected Subsonic · FLAC badge, got "${srvBadge}"`);
+    assert(errs.length === 0, `page errors: ${errs.join('; ')}`);
+    return `Navidrome 0.54.2 verified → ${srvBadge}`;
+  });
+
   await ctx.close();
 }
 

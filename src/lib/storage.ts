@@ -33,6 +33,7 @@ export function loadSettings(): Settings {
     pipedInstances: Array.isArray(saved.pipedInstances) ? saved.pipedInstances : DEFAULT_SETTINGS.pipedInstances,
     invidiousInstances: Array.isArray(saved.invidiousInstances) ? saved.invidiousInstances : DEFAULT_SETTINGS.invidiousInstances,
     eq: { ...DEFAULT_SETTINGS.eq, ...(saved.eq || {}) },
+    mediaServer: { ...DEFAULT_SETTINGS.mediaServer, ...(saved.mediaServer || {}) },
   };
 }
 

@@ -12,6 +12,7 @@ import {
 
 export interface ApiContext {
   preferLossless: boolean;
+  lowDataMode: boolean;
   losslessInstances: string[];
   saavnInstances: string[];
   pipedInstances: string[];
@@ -23,6 +24,7 @@ export interface ApiContext {
 
 let ctx: ApiContext = {
   preferLossless: true,
+  lowDataMode: false,
   losslessInstances: [...DEFAULT_LOSSLESS_INSTANCES],
   saavnInstances: [...DEFAULT_SAAVN_INSTANCES],
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
@@ -348,11 +350,11 @@ export interface ResolvedStream {
   source: string;
   label?: string;
   corsSafe?: boolean;
-  tier?: 'lossless' | 'direct';
+  tier?: 'lossless' | 'saavn' | 'piped';
 }
 
 export function losslessEnabled(): boolean {
-  return Boolean(ctx.preferLossless && ctx.losslessInstances.length > 0 && canPlayMime('audio/flac'));
+  return Boolean(ctx.preferLossless && !ctx.lowDataMode && ctx.losslessInstances.length > 0 && canPlayMime('audio/flac'));
 }
 
 export async function resolveLosslessStream(track: Track): Promise<ResolvedStream | null> {
@@ -448,9 +450,10 @@ export function directStreamsEnabled(): boolean {
 export async function resolveSaavnStream(track: Track): Promise<ResolvedStream | null> {
   if (!ctx.saavnInstances.length) return null;
   const nativeAac = canPlayMime('audio/mp4; codecs="mp4a.40.2"');
+  const preferCompact = ctx.lowDataMode || !nativeAac;
   const q = buildSaavnQuery(track);
   if (!q) return null;
-  const key = `saavn:${q}:${track.duration || 0}:${nativeAac ? 'hi' : 'wasm'}`;
+  const key = `saavn:${q}:${track.duration || 0}:${preferCompact ? 'compact' : 'hi'}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
 
@@ -462,7 +465,7 @@ export async function resolveSaavnStream(track: Track): Promise<ResolvedStream |
       const data = await fetchJSON(`${base}/api/search/songs?query=${encodeURIComponent(q)}&limit=8`, 4000);
       noteSuccess(`saavn:${base}`);
       const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
-      const matched = matchSaavnSong(track, items, !nativeAac);
+      const matched = matchSaavnSong(track, items, preferCompact);
       if (matched) { found = matched; break; }
     } catch {
       noteFailure(`saavn:${base}`);
@@ -474,12 +477,18 @@ export async function resolveSaavnStream(track: Track): Promise<ResolvedStream |
 
 export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
   if (!videoId) return null;
-  const key = `stream:${videoId}`;
+  const key = `stream:${videoId}:${ctx.lowDataMode ? 'low' : 'hi'}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
   const timeout = ctx.customProxy ? 4000 : 1800;
   const nonCorsInvidious = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
   const attempts: Promise<ResolvedStream>[] = [];
+  const sortByMode = (a: any, b: any) => {
+    const ba = Number(a.bitrate) || 0;
+    const bb = Number(b.bitrate) || 0;
+    if (ctx.lowDataMode) return Math.abs(ba - 64000) - Math.abs(bb - 64000);
+    return bb - ba;
+  };
   for (const rawBase of ctx.pipedInstances) {
     const base = rawBase.replace(/\/$/, '');
     if (!base || (!ctx.customProxy && !available(`stream:${base}`))) continue;
@@ -494,9 +503,9 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
       }
       const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4'));
       if (!aud.length) throw new Error('no audio');
-      aud.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+      aud.sort(sortByMode);
       const best = aud[0];
-      return { url: best.url, mime: best.mimeType || 'audio/mp4', bitrate: best.bitrate || 0, itag: best.itag, source: 'piped' } as ResolvedStream;
+      return { url: best.url, mime: best.mimeType || 'audio/mp4', bitrate: best.bitrate || 0, itag: best.itag, source: 'piped', tier: 'piped' } as ResolvedStream;
     })());
   }
   for (const rawBase of ctx.invidiousInstances) {
@@ -517,9 +526,9 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
         return (a.type || '').startsWith('audio') && a.url && canPlayMime(mime);
       });
       if (!aud.length) throw new Error('no audio');
-      aud.sort((a: any, b: any) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      aud.sort(sortByMode);
       const best = aud[0];
-      return { url: best.url, mime: (best.type || 'audio/mp4').split(';')[0], bitrate: Number(best.bitrate) || 0, itag: best.itag, source: 'invidious' } as ResolvedStream;
+      return { url: best.url, mime: (best.type || 'audio/mp4').split(';')[0], bitrate: Number(best.bitrate) || 0, itag: best.itag, source: 'invidious', tier: 'piped' } as ResolvedStream;
     })());
   }
   let result: ResolvedStream | null = null;
@@ -531,29 +540,28 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
 }
 
 /**
- * Resolve an ad-free direct audio stream for a track:
- *   1. Lossless FLAC (Monochrome / Hi-Res addon, bit-perfect FLAC)
- *   2. JioSaavn (320kbps AAC, strict title + artist + variant + duration match)
- *   3. Piped / Invidious audio streams
- * Returns null when none has a playable stream so the caller can fall back
- * to the YouTube IFrame player.
+ * Resolve an ad-free direct audio stream in strict priority order:
+ *   Default: Lossless FLAC (Monochrome / Hi-Res; bypassed when lowDataMode is on)
+ *   1st fallback: JioSaavn (320kbps AAC, or compact 96kbps in lowDataMode)
+ *   2nd fallback: Piped / Invidious direct audio stream
+ *   3rd fallback: Returns null -> caller falls back to YT Music / YouTube IFrame
  */
 export async function resolveDirectAudio(
   track: Track,
   videoIdOverride?: string,
-  opts?: { skipLossless?: boolean },
+  opts?: { skipLossless?: boolean; skipSaavn?: boolean },
 ): Promise<ResolvedStream | null> {
   if (!opts?.skipLossless && losslessEnabled()) {
     const flac = await resolveLosslessStream(track);
     if (flac) return flac;
   }
   const vid = videoIdOverride || track.videoId || '';
-  const saavnP = resolveSaavnStream(track);
+  const saavnP = opts?.skipSaavn ? Promise.resolve(null) : resolveSaavnStream(track);
   const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
   const saavn = await saavnP;
-  if (saavn) return { ...saavn, corsSafe: true, tier: 'direct' };
+  if (saavn) return { ...saavn, corsSafe: true, tier: 'saavn' };
   const ytStream = await ytStreamP;
-  return ytStream ? { ...ytStream, corsSafe: true, tier: 'direct' } : null;
+  return ytStream ? { ...ytStream, corsSafe: true, tier: 'piped' } : null;
 }
 
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {

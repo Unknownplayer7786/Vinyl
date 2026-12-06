@@ -1,21 +1,101 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Heart, ListMusic, Disc3, User, HardDrive, Download, Plus, Play, Shuffle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Heart, ListMusic, Disc3, User, HardDrive, Download, Plus, Play, Shuffle, MoreHorizontal, Server, RefreshCw, Search as SearchIcon, Settings as SettingsIcon } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
 import { player } from '../player/controller';
 import TrackRow from '../components/TrackRow';
+import PlaylistMenu from '../components/PlaylistMenu';
 import { shuffleArray, plural } from '../lib/format';
+import type { Playlist, Track } from '../lib/types';
+import {
+  fetchMediaServerOverview,
+  fetchMediaServerPlaylistTracks,
+  isMediaServerConfigured,
+  searchMediaServer,
+  type ServerPlaylistSummary,
+} from '../lib/mediaserver';
+import { toast } from '../state/toast';
 
 export default function LibraryPage() {
   const lib = useLibrary();
   const route = useRoute();
   const ui = useUI();
   const [tab, setTab] = useState(route.query.get('tab') || 'playlists');
-  // The page stays mounted across /library?tab=… navigations, so the tab has
-  // to follow the URL rather than only seeding state on first mount.
+  const [plMenu, setPlMenu] = useState<{ playlist: Playlist; x: number; y: number } | null>(null);
+
+  // Media Server state (Navidrome / Subsonic / Jellyfin)
+  const [srvLoading, setSrvLoading] = useState(false);
+  const [srvError, setSrvError] = useState<string | null>(null);
+  const [srvTracks, setSrvTracks] = useState<Track[]>([]);
+  const [srvPlaylists, setSrvPlaylists] = useState<ServerPlaylistSummary[]>([]);
+  const [srvActivePl, setSrvActivePl] = useState<{ id: string; name: string } | null>(null);
+  const [srvQuery, setSrvQuery] = useState('');
+
   const urlTab = route.query.get('tab');
   useEffect(() => { if (urlTab && urlTab !== tab) setTab(urlTab); }, [urlTab]);
+
+  const srvConfigured = isMediaServerConfigured(lib.settings.mediaServer);
+
+  const loadServerOverview = async () => {
+    if (!srvConfigured) return;
+    setSrvLoading(true);
+    setSrvError(null);
+    setSrvActivePl(null);
+    try {
+      const res = await fetchMediaServerOverview(lib.settings.mediaServer, lib.settings.lowDataMode);
+      library.addTracks(res.tracks);
+      setSrvTracks(res.tracks);
+      setSrvPlaylists(res.playlists);
+    } catch (e: any) {
+      setSrvError(e?.message || 'Could not load tracks from media server.');
+    } finally {
+      setSrvLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'server' && srvConfigured && !srvTracks.length && !srvLoading) {
+      void loadServerOverview();
+    }
+  }, [tab, srvConfigured]);
+
+  const runServerSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!srvConfigured) return;
+    if (!srvQuery.trim()) {
+      void loadServerOverview();
+      return;
+    }
+    setSrvLoading(true);
+    setSrvError(null);
+    setSrvActivePl(null);
+    try {
+      const found = await searchMediaServer(lib.settings.mediaServer, srvQuery, 40, lib.settings.lowDataMode);
+      library.addTracks(found);
+      setSrvTracks(found);
+    } catch (err: any) {
+      setSrvError(err?.message || 'Media server search failed.');
+    } finally {
+      setSrvLoading(false);
+    }
+  };
+
+  const openServerPlaylist = async (pl: ServerPlaylistSummary) => {
+    setSrvLoading(true);
+    setSrvError(null);
+    try {
+      const tracks = await fetchMediaServerPlaylistTracks(lib.settings.mediaServer, pl.id, lib.settings.lowDataMode);
+      library.addTracks(tracks);
+      setSrvTracks(tracks);
+      setSrvActivePl({ id: pl.id, name: pl.name });
+    } catch {
+      toast('Could not open server playlist', 'error');
+    } finally {
+      setSrvLoading(false);
+    }
+  };
+
   const likedTracks = library.getTracks(lib.liked);
   const localTracks = Object.values(lib.tracks).filter((t) => t.source === 'local');
   const offlineTracks = Object.values(lib.tracks).filter((t) => t.offline && t.source !== 'local');
@@ -45,6 +125,7 @@ export default function LibraryPage() {
     { id: 'liked', label: 'Liked', icon: Heart },
     { id: 'albums', label: 'Albums', icon: Disc3 },
     { id: 'artists', label: 'Artists', icon: User },
+    { id: 'server', label: 'Server', icon: Server },
     { id: 'local', label: 'Local', icon: HardDrive },
     { id: 'downloads', label: 'Downloads', icon: Download },
   ];
@@ -62,19 +143,72 @@ export default function LibraryPage() {
       {tab === 'playlists' && (
         <div className="card-grid">
           <div className="card" onClick={() => setTab('liked')}>
-            <div className="card-art-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a' }}><Heart size={48} fill="currentColor" /></div>
+            <div className="card-art-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a' }}>
+              <Heart size={48} fill="currentColor" />
+              {likedTracks.length > 0 && (
+                <button
+                  type="button"
+                  className="card-play"
+                  onClick={(e) => { e.stopPropagation(); player.playTracks(likedTracks); }}
+                  aria-label="Play liked songs"
+                >
+                  <Play size={20} fill="currentColor" />
+                </button>
+              )}
+            </div>
             <div className="card-title">Liked songs</div><div className="card-sub">{plural(likedTracks.length, 'track')}</div>
           </div>
           {lib.playlists.map((p) => {
             const cover = p.cover || lib.tracks[p.trackIds[0]]?.thumbnail;
+            const pTracks = library.getTracks(p.trackIds);
             return (
-              <div key={p.id} className="card" onClick={() => navigate(`/playlist/${encodeURIComponent(p.id)}`)}>
-                <div className="card-art-wrap"><img className="card-art" src={cover || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div>
+              <div
+                key={p.id}
+                className="card"
+                onClick={() => navigate(`/playlist/${encodeURIComponent(p.id)}`)}
+                onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setPlMenu({ playlist: p, x: e.clientX, y: e.clientY }); }}
+              >
+                <div className="card-art-wrap">
+                  <img className="card-art" src={cover || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
+                  <button
+                    type="button"
+                    className="card-more"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setPlMenu({ playlist: p, x: r.right - 190, y: r.bottom + 6 });
+                    }}
+                    aria-label={`More options for ${p.name}`}
+                    title="More options"
+                  >
+                    <MoreHorizontal size={17} />
+                  </button>
+                  {pTracks.length > 0 && (
+                    <button
+                      type="button"
+                      className="card-play"
+                      onClick={(e) => { e.stopPropagation(); player.playTracks(pTracks); }}
+                      aria-label={`Play ${p.name}`}
+                    >
+                      <Play size={20} fill="currentColor" />
+                    </button>
+                  )}
+                </div>
                 <div className="card-title">{p.name}</div><div className="card-sub">{plural(p.trackIds.length, 'track')}</div>
               </div>
             );
           })}
         </div>
+      )}
+
+      {plMenu && (
+        <PlaylistMenu
+          playlist={plMenu.playlist}
+          tracks={library.getTracks(plMenu.playlist.trackIds)}
+          x={plMenu.x}
+          y={plMenu.y}
+          onClose={() => setPlMenu(null)}
+        />
       )}
 
       {tab === 'liked' && (
@@ -103,6 +237,70 @@ export default function LibraryPage() {
             <div className="card-art-wrap" style={{ borderRadius: '50%' }}><img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.name}</div><div className="card-sub">{plural(a.ids.length, 'track')}</div>
           </div>
         ))}</div> : <div className="empty"><User size={36} /><div>No artists yet.</div></div>
+      )}
+
+      {tab === 'server' && (
+        !srvConfigured ? (
+          <div className="empty">
+            <Server size={36} />
+            <div style={{ maxWidth: 460 }}>
+              <strong>Stream from your own PC or NAS</strong>
+              <div style={{ marginTop: 6, color: 'var(--muted)' }}>
+                Connect a <b>Navidrome</b>, <b>Subsonic / OpenSubsonic</b>, or <b>Jellyfin</b> server to browse and stream your personal FLAC & MP3 collection directly in Vinyl.
+              </div>
+            </div>
+            <button className="btn" style={{ marginTop: 12 }} onClick={() => navigate('/settings')}>
+              <SettingsIcon size={16} /> Connect Media Server
+            </button>
+          </div>
+        ) : (
+          <div>
+            <form onSubmit={runServerSearch} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
+              <input
+                className="input"
+                style={{ flex: '1 1 220px' }}
+                placeholder={`Search your ${lib.settings.mediaServer.type === 'jellyfin' ? 'Jellyfin' : 'Navidrome / Subsonic'} library…`}
+                value={srvQuery}
+                onChange={(e) => setSrvQuery(e.target.value)}
+              />
+              <button type="submit" className="btn secondary"><SearchIcon size={15} /> Search</button>
+              <button type="button" className="btn ghost" onClick={() => { setSrvQuery(''); void loadServerOverview(); }} disabled={srvLoading}>
+                <RefreshCw size={15} className={srvLoading ? 'vinyl-spin' : ''} /> Refresh
+              </button>
+              {srvTracks.length > 0 && (
+                <button type="button" className="btn" onClick={() => player.playTracks(srvTracks)}>
+                  <Play size={15} fill="currentColor" /> Play all
+                </button>
+              )}
+            </form>
+
+            {srvPlaylists.length > 0 && !srvQuery.trim() && (
+              <div style={{ marginBottom: 22 }}>
+                <div className="chips">
+                  <button className={`chip ${!srvActivePl ? 'active' : ''}`} onClick={() => void loadServerOverview()}>
+                    Recent tracks
+                  </button>
+                  {srvPlaylists.map((sp) => (
+                    <button key={sp.id} className={`chip ${srvActivePl?.id === sp.id ? 'active' : ''}`} onClick={() => void openServerPlaylist(sp)}>
+                      <ListMusic size={13} style={{ verticalAlign: -2 }} /> {sp.name} ({sp.trackCount})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {srvLoading && <div className="loading-wrap"><div className="spinner" /> Loading media server…</div>}
+            {srvError && <div className="empty"><Server size={34} /><div>{srvError}</div></div>}
+            {!srvLoading && !srvError && srvTracks.length > 0 && (
+              <div className="track-list">
+                {srvTracks.map((t, i) => <TrackRow key={t.id} track={t} index={i} showAlbum onPlay={() => player.playTracks(srvTracks, i)} />)}
+              </div>
+            )}
+            {!srvLoading && !srvError && !srvTracks.length && (
+              <div className="empty"><Server size={34} /><div>No audio tracks returned from server.</div></div>
+            )}
+          </div>
+        )
       )}
 
       {tab === 'local' && (

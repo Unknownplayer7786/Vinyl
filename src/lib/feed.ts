@@ -2,8 +2,10 @@ import { useSyncExternalStore } from 'react';
 import type { Track } from './types';
 import { library } from '../state/library';
 import { account } from '../state/account';
-import { musicCharts, search } from './api';
-import { buildTasteProfile, rankTracks, GENRE_BY_ID, type TasteProfile } from './taste';
+import { musicCharts, search, relatedTracks } from './api';
+import { fetchOpenCreatorRadar } from './openmusic';
+import { diversifyMixTracks } from './recommend';
+import { buildTasteProfile, GENRE_BY_ID, type TasteProfile } from './taste';
 import { mapLimit } from './syncUtils';
 
 /* ------------------------------------------------------------------ */
@@ -28,6 +30,8 @@ export interface HomeFeedState {
   trending: Track[];
   trendingLoading: boolean;
   trendingError: string | null;
+  creatorRadar: Track[];
+  creatorLoading: boolean;
   rows: HomeRow[];
   rowsLoading: boolean;
   personalized: boolean;
@@ -41,6 +45,7 @@ export interface HomeFeedState {
 
 let state: HomeFeedState = {
   trending: [], trendingLoading: true, trendingError: null,
+  creatorRadar: [], creatorLoading: false,
   rows: [], rowsLoading: false, personalized: false, confidence: 0,
   topArtist: '', topGenre: '', country: '', login: '', updatedAt: 0,
 };
@@ -76,12 +81,44 @@ function currentSignature(): string {
     lib.settings.country,
     lib.settings.personalization ? 'p1' : 'p0',
     lib.settings.hideExplicit ? 'e1' : 'e0',
+    lib.settings.audiusEnabled ? 'a1' : 'a0',
+    lib.settings.jamendoEnabled ? 'j1' : 'j0',
     acc.login,
     acc.lastPullAt,
     lib.liked.length,
     lib.history.length,
     top,
   ].join('|');
+}
+
+let creatorUpdatedAt = 0;
+
+async function loadCreatorRadar(force: boolean) {
+  const lib = library.getSnapshot();
+  if (!lib.settings.audiusEnabled && !lib.settings.jamendoEnabled) {
+    set({ creatorRadar: [], creatorLoading: false });
+    return;
+  }
+  if (!force && state.creatorRadar.length && Date.now() - creatorUpdatedAt < TRENDING_TTL) {
+    set({ creatorLoading: false });
+    return;
+  }
+  set({ creatorLoading: true });
+  try {
+    const tracks = await fetchOpenCreatorRadar({
+      audius: lib.settings.audiusEnabled,
+      jamendo: lib.settings.jamendoEnabled,
+      jamendoClientId: lib.settings.jamendoClientId,
+      lowData: lib.settings.lowDataMode,
+    });
+    if (tracks.length) {
+      library.addTracks(tracks);
+      creatorUpdatedAt = Date.now();
+    }
+    set({ creatorRadar: tracks, creatorLoading: false });
+  } catch {
+    set({ creatorLoading: false });
+  }
 }
 
 async function loadTrending(country: string, force: boolean) {
@@ -105,17 +142,15 @@ async function loadTrending(country: string, force: boolean) {
   }
 }
 
-function rowFromTracks(id: string, title: string, subtitle: string, tracks: Track[], profile: TasteProfile, hue: number): HomeRow | null {
+function rowFromTracks(id: string, title: string, subtitle: string, tracks: Track[], profile: TasteProfile, hue: number, maxPerArtist = 2): HomeRow | null {
   const lib = library.getSnapshot();
   const clean = tracks.filter((t) => !(lib.settings.hideExplicit && t.explicit));
   if (clean.length < 4) return null;
-  const ranked = rankTracks(clean, profile, {
-    recentIds: new Set(lib.history.slice(0, 40).map((h) => h.trackId)),
-    discovery: lib.settings.discoveryIntensity,
-    hideExplicit: lib.settings.hideExplicit,
-    knownArtists: new Set(Object.values(lib.tracks).map((t) => t.artist.toLowerCase())),
-    noveltyBias: 1.15,
-  }).slice(0, 12);
+  const ranked = diversifyMixTracks(clean, profile, lib, {
+    limit: 14,
+    maxPerArtist,
+    noveltyBias: 1.2,
+  });
   if (ranked.length < 4) return null;
   library.addTracks(ranked);
   return { id, title, subtitle, tracks: ranked, hue };
@@ -133,14 +168,18 @@ async function loadPersonalRows() {
   const profile = buildTasteProfile(lib);
   const artists = profile.artists.slice(0, 2);
   const genre = profile.genres[0] ? GENRE_BY_ID.get(profile.genres[0].key) : undefined;
-  const jobs: { id: string; title: string; subtitle: string; queries: string[]; hue: number }[] = [];
+  const allLocal = Object.values(lib.tracks);
+  const jobs: { id: string; title: string; subtitle: string; queries: string[]; seedVideoId?: string; maxPerArtist: number; hue: number }[] = [];
 
   for (const a of artists) {
+    const seedTrack = allLocal.find((t) => t.videoId && t.artist.toLowerCase().includes(a.key));
     jobs.push({
       id: `artist:${a.key}`,
       title: `Because you play ${a.label}`,
-      subtitle: `More of the ${a.label} sound you keep coming back to`,
-      queries: [`${a.label} songs`, `${a.label} best songs`],
+      subtitle: `${a.label} & kindred artists around that sound`,
+      queries: [`${a.label} songs`, genre ? genre.query : `${a.label} similar artists`],
+      seedVideoId: seedTrack?.videoId,
+      maxPerArtist: 4,
       hue: 265,
     });
   }
@@ -148,20 +187,25 @@ async function loadPersonalRows() {
     jobs.push({
       id: `genre:${genre.id}`,
       title: `${genre.label} for you`,
-      subtitle: `Fresh ${genre.label.toLowerCase()} picked against your taste profile`,
-      queries: [genre.query, `${genre.label} new songs`],
+      subtitle: `Fresh ${genre.label.toLowerCase()} across artists picked for your taste`,
+      queries: [genre.query, `${genre.label} essentials`],
+      maxPerArtist: 2,
       hue: genre.hue,
     });
   }
   if (artists.length || genre) {
+    const dailyQueries = [
+      ...artists.map((a) => a.label),
+      ...(genre ? [genre.query] : ['popular music']),
+    ];
+    const seedTrack = allLocal.find((t) => t.videoId && artists[0] && t.artist.toLowerCase().includes(artists[0].key));
     jobs.push({
       id: 'daily',
       title: 'Your daily mix',
-      subtitle: 'A blend of everything your listening says you love',
-      queries: [
-        artists[0] ? `${artists[0].label} mix` : genre!.query,
-        genre ? genre.query : `${artists[1]?.label || artists[0].label} playlist`,
-      ],
+      subtitle: 'A multi-artist blend of everything your listening says you love',
+      queries: dailyQueries.slice(0, 3),
+      seedVideoId: seedTrack?.videoId,
+      maxPerArtist: 2,
       hue: 190,
     });
   }
@@ -169,14 +213,19 @@ async function loadPersonalRows() {
   const built: HomeRow[] = [];
   await mapLimit(jobs, 2, async (job) => {
     try {
-      const settled = await Promise.allSettled(job.queries.slice(0, 2).map((q) => search(q, 'songs')));
+      const tasks: Promise<Track[]>[] = [
+        ...job.queries.slice(0, 3).map((q) => search(q, 'songs').then((res) => res.map((x) => x.track!).filter(Boolean))),
+      ];
+      if (job.seedVideoId) {
+        tasks.push(relatedTracks(job.seedVideoId, job.queries[0] || '').catch(() => []));
+      }
+      const settled = await Promise.allSettled(tasks);
       const pool: Track[] = [];
       for (const r of settled) {
-        if (r.status !== 'fulfilled') continue;
-        for (const item of r.value) if (item.track) pool.push(item.track);
+        if (r.status === 'fulfilled') pool.push(...r.value);
       }
       const dedupe = Array.from(new Map(pool.map((t) => [t.id, t])).values());
-      const row = rowFromTracks(job.id, job.title, job.subtitle, dedupe, profile, job.hue);
+      const row = rowFromTracks(job.id, job.title, job.subtitle, dedupe, profile, job.hue, job.maxPerArtist);
       if (row) built.push(row);
     } catch { /* a row that cannot be built is simply not shown */ }
   });
@@ -197,7 +246,7 @@ async function build(force: boolean): Promise<void> {
     const lib = library.getSnapshot();
     const acc = account.getSnapshot();
     set({ login: acc.login });
-    await Promise.all([loadTrending(lib.settings.country, force), loadPersonalRows()]);
+    await Promise.all([loadTrending(lib.settings.country, force), loadCreatorRadar(force), loadPersonalRows()]);
   })();
   try { await building; } finally {
     building = null;

@@ -1,4 +1,4 @@
-import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, Cloud } from 'lucide-react';
+import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, Cloud, Server } from 'lucide-react';
 import { useLibrary } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
@@ -48,6 +48,7 @@ export default function Sidebar() {
           </button>
         ))}
         <div className="sidebar-section" style={{ padding: '14px 8px 6px' }}>More</div>
+        <button className="sidebar-pl" onClick={() => go('/library?tab=server')}><Server size={16} /> Media server</button>
         <button className="sidebar-pl" onClick={() => go('/local')}><HardDrive size={16} /> Local files</button>
         <button className="sidebar-pl" onClick={() => go('/downloads')}><Download size={16} /> Downloads</button>
         <button className="sidebar-pl" onClick={() => go('/history')}><History size={16} /> History</button>

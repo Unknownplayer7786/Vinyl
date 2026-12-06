@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud } from 'lucide-react';
+import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAccount } from '../state/account';
 import { syncNow, requestSyncNotifications } from '../lib/sync';
 import { refreshSuggestions } from '../lib/recommend';
@@ -12,9 +12,10 @@ import { downloadBackup, parseBackup, clearFiles, storageEstimate } from '../lib
 import { clearApiCache } from '../lib/api';
 import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
+import { testMediaServer, type ServerStatus } from '../lib/mediaserver';
 import { toast } from '../state/toast';
 import { navigate } from '../state/router';
-import type { ThemeMode } from '../lib/types';
+import type { MediaServerKind, ThemeMode } from '../lib/types';
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span className="slider" /></label>;
@@ -32,8 +33,27 @@ export default function Settings() {
   const acc = useAccount();
   const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState(0);
+  const [srvTesting, setSrvTesting] = useState(false);
+  const [srvStatus, setSrvStatus] = useState<ServerStatus | null>(null);
   React.useEffect(() => { storageEstimate().then((e) => setUsage(e.usage)); }, []);
   const set = library.updateSettings.bind(library);
+  const setServer = (patch: Partial<typeof s.mediaServer>) => {
+    setSrvStatus(null);
+    set({ mediaServer: { ...s.mediaServer, ...patch } });
+  };
+  const runServerTest = async () => {
+    setSrvTesting(true);
+    setSrvStatus(null);
+    const res = await testMediaServer({ ...s.mediaServer, enabled: true });
+    setSrvTesting(false);
+    setSrvStatus(res);
+    if (res.ok) {
+      set({ mediaServer: { ...s.mediaServer, enabled: true } });
+      toast(`Connected to ${res.serverName}${res.version ? ` (${res.version})` : ''}`, 'success');
+    } else {
+      toast(res.error || 'Could not reach server', 'error');
+    }
+  };
 
   const importBackup = async (file: File) => {
     try {
@@ -71,7 +91,15 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
-        <Row label="Lossless FLAC (Hi-Res)" desc="Prefer bit-perfect lossless FLAC streams (Monochrome / Hi-Res) before 320kbps AAC & YouTube"><Toggle checked={s.preferLossless} onChange={(v) => set({ preferLossless: v })} /></Row>
+        <Row label="Lossless FLAC (Hi-Res)" desc="Default primary source — streams bit-perfect FLAC before falling back to 1st: JioSaavn → 2nd: Piped/Invidious → 3rd: YT Music">
+          <Toggle
+            checked={s.preferLossless && !s.lowDataMode}
+            onChange={(v) => set(v ? { preferLossless: true, lowDataMode: false } : { preferLossless: false })}
+          />
+        </Row>
+        <Row label="Low data mode (Data Saver)" desc="Switch off Lossless FLAC and prefer compact streams (~96–128kbps) to conserve mobile data">
+          <Toggle checked={s.lowDataMode} onChange={(v) => set({ lowDataMode: v })} />
+        </Row>
         <Row label="Crossfade" desc="Seconds of overlap between tracks"><Range value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
         <Row label="Gapless playback"><Toggle checked={s.gapless} onChange={(v) => set({ gapless: v })} /></Row>
         <Row label="Automix" desc="Keep the music going with related tracks"><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
@@ -153,11 +181,75 @@ export default function Settings() {
       </div>
 
       <div className="settings-section">
-        <h3><Plug size={17} /> Integrations</h3>
+        <h3><Server size={17} /> Self-hosted media server (Navidrome / Subsonic / Jellyfin)</h3>
+        <Row label="Enable personal media server" desc="Stream your own music folder straight from a PC, NAS, or home server">
+          <Toggle checked={s.mediaServer.enabled} onChange={(v) => setServer({ enabled: v })} />
+        </Row>
+        <Row label="Server protocol">
+          <select className="select" value={s.mediaServer.type} onChange={(e) => setServer({ type: e.target.value as MediaServerKind })}>
+            <option value="subsonic">Navidrome / Subsonic / OpenSubsonic</option>
+            <option value="jellyfin">Jellyfin</option>
+          </select>
+        </Row>
+        <div className="form-field">
+          <label>Server URL</label>
+          <input
+            className="input"
+            value={s.mediaServer.url}
+            onChange={(e) => setServer({ url: e.target.value })}
+            placeholder={s.mediaServer.type === 'jellyfin' ? 'https://jellyfin.example.com or http://192.168.1.50:8096' : 'https://music.example.com or http://192.168.1.50:4533'}
+          />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+          <div className="form-field">
+            <label>Username</label>
+            <input className="input" value={s.mediaServer.username} onChange={(e) => setServer({ username: e.target.value })} placeholder="admin" />
+          </div>
+          <div className="form-field">
+            <label>Password</label>
+            <input className="input" type="password" value={s.mediaServer.password} onChange={(e) => setServer({ password: e.target.value })} placeholder="••••••••" />
+          </div>
+        </div>
+        {s.mediaServer.type === 'jellyfin' && (
+          <div className="form-field">
+            <label>Jellyfin API Key (optional — can be used instead of password)</label>
+            <input className="input" type="password" value={s.mediaServer.apiKey} onChange={(e) => setServer({ apiKey: e.target.value })} placeholder="Optional X-Emby-Token API key" />
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+          <button className="btn secondary small" onClick={runServerTest} disabled={srvTesting}>
+            {srvTesting ? 'Testing…' : 'Test connection'}
+          </button>
+          <button className="btn ghost small" onClick={() => navigate('/library?tab=server')}>
+            Open server library
+          </button>
+          {srvStatus && (
+            <span className={`badge ${srvStatus.ok ? 'accent' : ''}`} style={{ textTransform: 'none', letterSpacing: 0, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              {srvStatus.ok ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
+              {srvStatus.ok ? `Connected · ${srvStatus.serverName}${srvStatus.version ? ` ${srvStatus.version}` : ''}` : srvStatus.error}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3><Plug size={17} /> Open catalogs & integrations</h3>
+        <Row label="Audius catalog" desc="Free, open, CORS-enabled electronic, indie & creator music (direct 320kbps MP3, no ads, no API key)">
+          <Toggle checked={s.audiusEnabled} onChange={(v) => set({ audiusEnabled: v })} />
+        </Row>
+        <Row label="Jamendo catalog" desc="Free Creative Commons & independent releases (direct WebAudio stream, no ads)">
+          <Toggle checked={s.jamendoEnabled} onChange={(v) => set({ jamendoEnabled: v })} />
+        </Row>
+        {s.jamendoEnabled && (
+          <div className="form-field">
+            <label>Custom Jamendo Client ID (optional — works out of the box when left blank)</label>
+            <input className="input" defaultValue={s.jamendoClientId} onBlur={(e) => set({ jamendoClientId: e.target.value.trim() })} placeholder="Leave blank to use built-in Jamendo key" />
+          </div>
+        )}
         <Row label="ListenBrainz scrobbling"><Toggle checked={s.listenbrainzEnabled} onChange={(v) => set({ listenbrainzEnabled: v })} /></Row>
         {s.listenbrainzEnabled && <div className="form-field"><label>User token</label><input className="input" type="password" defaultValue={s.listenbrainzToken} onBlur={(e) => set({ listenbrainzToken: e.target.value.trim() })} placeholder="ListenBrainz token" /></div>}
         <Row label="Scrobble threshold" desc="Seconds before a play counts"><Range value={s.scrobbleThreshold} min={5} max={120} step={5} onChange={(v) => set({ scrobbleThreshold: v })} suffix="s" /></Row>
-        <div className="setting-desc">Audio resolves automatically through Lossless FLAC (Monochrome / Hi-Res addons) → JioSaavn 320kbps AAC → Piped / Invidious → YouTube IFrame fallback.</div>
+        <div className="setting-desc">Fallback order: Default Lossless FLAC → 1st JioSaavn → 2nd Piped / Invidious → 3rd YT Music.</div>
       </div>
 
       <div className="settings-section">

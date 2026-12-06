@@ -62,6 +62,7 @@ export class AudioEngine {
   private expectPlaying = false;
 
   constructor() {
+    if (typeof document === 'undefined') return;
     for (let i = 0; i < 2; i++) {
       this.webDecks.push(this.makeDeck('webaudio'));
       this.directDecks.push(this.makeDeck('direct'));

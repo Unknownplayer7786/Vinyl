@@ -1,7 +1,17 @@
-export type SourceKind = 'youtube' | 'local';
+export type SourceKind = 'youtube' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin';
+export type MediaServerKind = 'subsonic' | 'jellyfin';
 export type EngineKind = 'audio' | 'youtube' | 'none';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type ThemeMode = 'dark' | 'light' | 'system';
+
+export interface MediaServerConfig {
+  enabled: boolean;
+  type: MediaServerKind;
+  url: string;
+  username: string;
+  password: string;
+  apiKey: string;
+}
 
 export interface Track {
   id: string;
@@ -12,6 +22,7 @@ export interface Track {
   thumbnail?: string;
   source: SourceKind;
   videoId?: string;
+  serverId?: string; // Audius / Jamendo / Subsonic / Jellyfin native item ID
   url?: string; // direct audio URL or idb:<id>
   mime?: string;
   explicit?: boolean;
@@ -120,6 +131,11 @@ export interface Settings {
   hideExplicit: boolean;
   safeSearch: boolean;
   preferLossless: boolean;
+  lowDataMode: boolean;
+  audiusEnabled: boolean;
+  jamendoEnabled: boolean;
+  jamendoClientId: string;
+  mediaServer: MediaServerConfig;
   losslessInstances: string[];
   saavnInstances: string[];
   pipedInstances: string[];

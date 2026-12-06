@@ -72,6 +72,7 @@ class LibraryStore {
     if (purged.changed) this.scheduleSave();
     setApiContext({
       preferLossless: settings.preferLossless,
+      lowDataMode: settings.lowDataMode,
       losslessInstances: settings.losslessInstances,
       saavnInstances: settings.saavnInstances,
       pipedInstances: settings.pipedInstances,
@@ -161,7 +162,8 @@ class LibraryStore {
 
   // ---- likes ----
   isLiked(id: string) { return this.state.liked.includes(id); }
-  toggleLike(id: string) {
+  toggleLike(id: string, track?: Track) {
+    if (track && !this.state.tracks[id]) this.addTracks([track]);
     const now = Date.now();
     if (this.state.liked.includes(id)) {
       const likedAt = { ...this.state.likedAt }; delete likedAt[id];
@@ -323,10 +325,16 @@ class LibraryStore {
 
   // ---- settings ----
   updateSettings(patch: Partial<Settings>) {
-    const settings = { ...this.state.settings, ...patch, eq: { ...this.state.settings.eq, ...(patch.eq || {}) } };
+    const settings = {
+      ...this.state.settings,
+      ...patch,
+      eq: { ...this.state.settings.eq, ...(patch.eq || {}) },
+      mediaServer: { ...this.state.settings.mediaServer, ...(patch.mediaServer || {}) },
+    };
     this.set({ settings, settingsUpdatedAt: Date.now() });
     setApiContext({
       preferLossless: settings.preferLossless,
+      lowDataMode: settings.lowDataMode,
       losslessInstances: settings.losslessInstances,
       saavnInstances: settings.saavnInstances,
       pipedInstances: settings.pipedInstances,
@@ -413,8 +421,10 @@ class LibraryStore {
         ...this.state.settings,
         ...(data.settings || {}),
         preferLossless: typeof data.settings?.preferLossless === 'boolean' ? data.settings.preferLossless : this.state.settings.preferLossless,
+        lowDataMode: typeof data.settings?.lowDataMode === 'boolean' ? data.settings.lowDataMode : this.state.settings.lowDataMode,
         losslessInstances: Array.isArray(data.settings?.losslessInstances) ? data.settings!.losslessInstances : this.state.settings.losslessInstances,
         saavnInstances: Array.isArray(data.settings?.saavnInstances) ? data.settings!.saavnInstances : this.state.settings.saavnInstances,
+        mediaServer: { ...this.state.settings.mediaServer, ...(data.settings?.mediaServer || {}) },
       },
       following: data.following || [],
       drops: data.drops || [],
@@ -424,6 +434,7 @@ class LibraryStore {
     });
     setApiContext({
       preferLossless: this.state.settings.preferLossless,
+      lowDataMode: this.state.settings.lowDataMode,
       losslessInstances: this.state.settings.losslessInstances,
       saavnInstances: this.state.settings.saavnInstances,
       pipedInstances: this.state.settings.pipedInstances,

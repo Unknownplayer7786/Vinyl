@@ -4,10 +4,12 @@ import { library, type LibraryState } from '../state/library';
 import { player } from '../player/controller';
 import { toast } from '../state/toast';
 import { search, trending, relatedTracks, musicCharts } from './api';
+import { audiusSearch, audiusTrending, jamendoTrending } from './openmusic';
+import { splitArtistCredits } from './saavn';
 import { loadJSON, saveJSON } from './storage';
 import { uid, clamp } from './format';
 import {
-  buildTasteProfile, rankTracks, tasteMatch, trackGenres, GENRE_BY_ID, SLOT_LABEL,
+  buildTasteProfile, rankTracks, tasteMatch, trackGenres, GENRE_BY_ID, SLOT_LABEL, normalizeText,
   type TasteProfile, type ScoreOpts, type DaySlot,
 } from './taste';
 import { mapLimit } from './syncUtils';
@@ -23,6 +25,8 @@ export interface Suggestion {
   match: number;
   hue: number;
   cover: string;
+  collage?: string[];
+  artistCount?: number;
   createdAt: number;
   remote: boolean;
   seedArtist?: string;
@@ -38,6 +42,30 @@ export interface SuggestionState {
   disabled: boolean;
 }
 
+/** Curated multi-artist sonic peers per genre so mixes span diverse artists like Spotify Daily Mixes. */
+const SONIC_PEERS: Record<string, string[]> = {
+  pop: ['Dua Lipa', 'The Weeknd', 'Billie Eilish', 'Sabrina Carpenter', 'Taylor Swift', 'Charli xcx'],
+  rock: ['Arctic Monkeys', 'The Strokes', 'Foo Fighters', 'Queen', 'Nirvana', 'Radiohead'],
+  indie: ['Tame Impala', 'Beach House', 'Cigarettes After Sex', 'MGMT', 'Mac DeMarco', 'Phoebe Bridgers'],
+  hiphop: ['Kendrick Lamar', 'Travis Scott', 'Metro Boomin', 'J. Cole', 'Drake', 'Tyler, The Creator'],
+  rnb: ['SZA', 'Frank Ocean', 'Daniel Caesar', 'Brent Faiyaz', 'Steve Lacy', 'Kali Uchis'],
+  electronic: ['Daft Punk', 'Disclosure', 'Fred again..', 'Justice', 'RÜFÜS DU SOL', 'ODESZA'],
+  dnb: ['Sub Focus', 'Wilkinson', 'Pendulum', 'Chase & Status', 'Netsky'],
+  dubstep: ['Skrillex', 'Zeds Dead', 'Subtronics', 'Virtual Riot'],
+  lofi: ['Nujabes', 'Jinsang', 'Idealism', 'Kupla', 'potsu'],
+  chill: ['Bonobo', 'Tycho', 'Khruangbin', 'FKJ', 'Tom Misch'],
+  ambient: ['Brian Eno', 'Nils Frahm', 'Ólafur Arnalds', 'Hammock'],
+  jazz: ['Miles Davis', 'Kamasi Washington', 'Norah Jones', 'Robert Glasper', 'Chet Baker'],
+  classical: ['Ludovico Einaudi', 'Max Richter', 'Hans Zimmer', 'Joe Hisaishi'],
+  latin: ['Bad Bunny', 'Rauw Alejandro', 'Karol G', 'Feid', 'Rosalía'],
+  afrobeats: ['Burna Boy', 'Wizkid', 'Tems', 'Rema', 'Ayra Starr'],
+  kpop: ['NewJeans', 'LE SSERAFIM', 'BTS', 'BLACKPINK', 'aespa'],
+  jpop: ['YOASOBI', 'Fujii Kaze', 'Kenshi Yonezu', 'Ado', 'Official HIGE DANdism'],
+  indian: ['Arijit Singh', 'Pritam', 'AR Rahman', 'Diljit Dosanjh', 'Shreya Ghoshal', 'Anuv Jain'],
+  synthwave: ['The Midnight', 'Kavinsky', 'FM-84', 'Gunship', 'Timecop1983'],
+  funk: ['Parcels', 'Anderson .Paak', 'Bruno Mars', 'Jungle', 'Jamiroquai'],
+};
+
 let state: SuggestionState = { suggestions: [], loading: false, enriching: false, generatedAt: 0, disabled: false };
 const listeners = new Set<() => void>();
 let ensuring: Promise<void> | null = null;
@@ -50,9 +78,191 @@ export function subscribeSuggestions(fn: () => void) { listeners.add(fn); return
 export function getSuggestionState(): SuggestionState { return state; }
 
 export function coverFor(hue: number, label: string): string {
-  const initials = label.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('');
+  const initials = label.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="hsl(${hue},72%,52%)"/><stop offset="100%" stop-color="hsl(${(hue + 55) % 360},70%,30%)"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/><circle cx="150" cy="140" r="86" fill="rgba(0,0,0,.32)"/><circle cx="150" cy="140" r="62" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="2"/><circle cx="150" cy="140" r="40" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2"/><circle cx="150" cy="140" r="14" fill="rgba(255,255,255,.85)"/><text x="150" y="268" font-family="sans-serif" font-size="34" font-weight="700" fill="rgba(255,255,255,.92)" text-anchor="middle">${initials}</text></svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
+export function canonicalArtist(track: Track): string {
+  const primary = splitArtistCredits(track.artist || '')[0];
+  return primary || normalizeText(track.artist || '') || 'unknown';
+}
+
+function cleanArtistDisplay(raw: string): string {
+  return (raw || '')
+    .replace(/\s*-\s*topic$/i, '')
+    .replace(/vevo$/i, '')
+    .trim();
+}
+
+function buildCollage(tracks: Track[]): string[] {
+  const seenArtists = new Set<string>();
+  const seenUrls = new Set<string>();
+  const art: string[] = [];
+  for (const t of tracks) {
+    if (!t.thumbnail) continue;
+    const ak = canonicalArtist(t);
+    if (seenArtists.has(ak) || seenUrls.has(t.thumbnail)) continue;
+    seenArtists.add(ak);
+    seenUrls.add(t.thumbnail);
+    art.push(t.thumbnail);
+    if (art.length === 4) return art;
+  }
+  for (const t of tracks) {
+    if (!t.thumbnail || seenUrls.has(t.thumbnail)) continue;
+    seenUrls.add(t.thumbnail);
+    art.push(t.thumbnail);
+    if (art.length === 4) break;
+  }
+  return art.length === 4 ? art : [];
+}
+
+function describeLineup(tracks: Track[], fallbackDesc: string): { desc: string; artistCount: number } {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const t of tracks) {
+    const key = canonicalArtist(t);
+    if (!key || key === 'unknown' || seen.has(key)) continue;
+    seen.add(key);
+    const label = cleanArtistDisplay(t.artist);
+    if (label) names.push(label);
+  }
+  if (names.length < 2) return { desc: fallbackDesc, artistCount: Math.max(1, names.length) };
+  const head = names.slice(0, 3).join(', ');
+  const rem = names.length - 3;
+  return {
+    desc: rem > 0 ? `Featuring ${head} & ${rem} more artists` : `Featuring ${names.join(', ')}`,
+    artistCount: names.length,
+  };
+}
+
+/**
+ * Spotify-style multi-artist diversification & interleaving:
+ *  1. Caps tracks per artist (`maxPerArtist`) and per source playlist (`maxPerPlaylist`)
+ *     so no single playlist or artist monopolizes a mix.
+ *  2. Deprioritizes tracks already placed in sibling mixes (`usedAcrossMixes`).
+ *  3. Interleaves tracks so the same artist never plays back-to-back when other
+ *     artists are available.
+ */
+export function diversifyMixTracks(
+  candidates: Track[],
+  profile: TasteProfile,
+  lib: LibraryState,
+  opts: {
+    limit?: number;
+    maxPerArtist?: number;
+    noveltyBias?: number;
+    usedAcrossMixes?: Set<string>;
+    playlistMembership?: Map<string, string>;
+  } = {},
+): Track[] {
+  const limit = opts.limit ?? 24;
+  const maxPerArtist = opts.maxPerArtist ?? 3;
+  const clean = candidates.filter((t) => !(lib.settings.hideExplicit && t.explicit));
+  const uniqueById = Array.from(new Map(clean.map((t) => [t.id, t])).values());
+  if (uniqueById.length <= 3) return uniqueById;
+
+  const ranked = rankTracks(uniqueById, profile, scoreOpts(lib, { noveltyBias: opts.noveltyBias }));
+
+  // Determine how many distinct artists exist in the pool; only relax cap if pool is tiny
+  const distinctArtists = new Set(ranked.map(canonicalArtist)).size;
+  const effectiveArtistCap = distinctArtists >= 6 ? maxPerArtist : distinctArtists >= 3 ? Math.max(maxPerArtist, 4) : limit;
+
+  // Map tracks to user playlist IDs so one saved playlist doesn't swallow the whole mix
+  const plMap = opts.playlistMembership || buildPlaylistMembership(lib);
+  const distinctSources = new Set(ranked.map((t) => plMap.get(t.id) || `remote:${canonicalArtist(t)}`)).size;
+  const maxPerSource = distinctSources >= 4 ? Math.max(6, Math.ceil(limit * 0.45)) : limit;
+
+  const freshPass: Track[] = [];
+  const overflowPass: Track[] = [];
+  const artistCounts = new Map<string, number>();
+  const sourceCounts = new Map<string, number>();
+
+  // Put tracks not yet used in sibling mixes ahead of already-used ones (soft penalty)
+  const ordered = opts.usedAcrossMixes?.size
+    ? [
+        ...ranked.filter((t) => !opts.usedAcrossMixes!.has(t.id)),
+        ...ranked.filter((t) => opts.usedAcrossMixes!.has(t.id)),
+      ]
+    : ranked;
+
+  for (const t of ordered) {
+    const ak = canonicalArtist(t);
+    const sk = plMap.get(t.id) || '';
+    const ac = artistCounts.get(ak) || 0;
+    const sc = sk ? (sourceCounts.get(sk) || 0) : 0;
+    if (ac < effectiveArtistCap && (!sk || sc < maxPerSource)) {
+      freshPass.push(t);
+      artistCounts.set(ak, ac + 1);
+      if (sk) sourceCounts.set(sk, sc + 1);
+      if (freshPass.length >= limit) break;
+    } else {
+      overflowPass.push(t);
+    }
+  }
+
+  // Only top up from overflow if we have fewer than 8 tracks total
+  while (freshPass.length < Math.min(8, ordered.length) && overflowPass.length > 0) {
+    freshPass.push(overflowPass.shift()!);
+  }
+
+  // Anti-clumping pass: prevent back-to-back tracks by the same artist.
+  // Prefer picking from artists with more remaining tracks first so a single
+  // artist's tracks never stranded together at the tail, followed by swap cleanup.
+  const interleaved: Track[] = [];
+  const remaining = [...freshPass];
+  const remCounts = new Map<string, number>();
+  for (const t of remaining) {
+    const k = canonicalArtist(t);
+    remCounts.set(k, (remCounts.get(k) || 0) + 1);
+  }
+  while (remaining.length > 0) {
+    const prevArtist = interleaved.length ? canonicalArtist(interleaved[interleaved.length - 1]) : '';
+    let bestIdx = -1;
+    let bestRem = -1;
+    for (let i = 0; i < remaining.length; i++) {
+      const k = canonicalArtist(remaining[i]);
+      if (k === prevArtist) continue;
+      const rc = remCounts.get(k) || 0;
+      if (rc > bestRem) { bestRem = rc; bestIdx = i; }
+    }
+    if (bestIdx < 0) bestIdx = 0;
+    const picked = remaining.splice(bestIdx, 1)[0];
+    const pk = canonicalArtist(picked);
+    remCounts.set(pk, Math.max(0, (remCounts.get(pk) || 1) - 1));
+    interleaved.push(picked);
+  }
+
+  for (let i = 1; i < interleaved.length; i++) {
+    const curA = canonicalArtist(interleaved[i]);
+    if (curA !== canonicalArtist(interleaved[i - 1])) continue;
+    for (let j = 0; j < interleaved.length; j++) {
+      if (j === i || j === i - 1) continue;
+      const candA = canonicalArtist(interleaved[j]);
+      if (candA === curA) continue;
+      const prevI = canonicalArtist(interleaved[i - 1]);
+      const nextI = i + 1 < interleaved.length ? canonicalArtist(interleaved[i + 1]) : '';
+      const prevJ = j > 0 ? canonicalArtist(interleaved[j - 1]) : '';
+      const nextJ = j + 1 < interleaved.length ? canonicalArtist(interleaved[j + 1]) : '';
+      if (candA !== prevI && candA !== nextI && curA !== prevJ && curA !== nextJ) {
+        const tmp = interleaved[i];
+        interleaved[i] = interleaved[j];
+        interleaved[j] = tmp;
+        break;
+      }
+    }
+  }
+  return interleaved.slice(0, limit);
+}
+
+function buildPlaylistMembership(lib: LibraryState): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const p of lib.playlists) {
+    for (const tid of p.trackIds) {
+      if (!m.has(tid)) m.set(tid, p.id);
+    }
+  }
+  return m;
 }
 
 function hueForTracks(tracks: Track[], fallback = 265): number {
@@ -68,153 +278,361 @@ function scoreOpts(lib: LibraryState, extra: Partial<ScoreOpts> = {}): ScoreOpts
     recentIds: new Set(lib.history.slice(0, 60).map((h) => h.trackId)),
     discovery: lib.settings.discoveryIntensity,
     hideExplicit: lib.settings.hideExplicit,
-    knownArtists: new Set(Object.values(lib.tracks).map((t) => t.artist.toLowerCase())),
+    knownArtists: new Set(Object.values(lib.tracks).map((t) => canonicalArtist(t))),
     ...extra,
   };
 }
 
-function makeSuggestion(id: string, kind: SuggestionKind, title: string, description: string, tracks: Track[], profile: TasteProfile, lib: LibraryState, hue?: number, seeds: Partial<Suggestion> = {}): Suggestion | null {
-  const clean = tracks.filter((t) => !(lib.settings.hideExplicit && t.explicit));
-  if (clean.length < 3) return null;
-  const ranked = rankTracks(clean, profile, scoreOpts(lib)).slice(0, 24);
-  const h = hue ?? hueForTracks(ranked);
+function makeSuggestion(
+  id: string,
+  kind: SuggestionKind,
+  title: string,
+  fallbackDesc: string,
+  tracks: Track[],
+  profile: TasteProfile,
+  lib: LibraryState,
+  hue?: number,
+  seeds: Partial<Suggestion> = {},
+  usedAcrossMixes?: Set<string>,
+  playlistMembership?: Map<string, string>,
+): Suggestion | null {
+  const maxPerArtist = kind === 'discover' || kind === 'fresh' || kind === 'starter' ? 2 : 3;
+  const noveltyBias = kind === 'discover' || kind === 'fresh' ? 1.65 : kind === 'daily' ? 1.15 : 1.0;
+  const diversified = diversifyMixTracks(tracks, profile, lib, {
+    limit: 24,
+    maxPerArtist,
+    noveltyBias,
+    usedAcrossMixes,
+    playlistMembership,
+  });
+  if (diversified.length < 3) return null;
+  if (usedAcrossMixes) {
+    for (const t of diversified.slice(0, 12)) usedAcrossMixes.add(t.id);
+  }
+  const h = hue ?? hueForTracks(diversified);
+  const collage = buildCollage(diversified);
+  const lineup = describeLineup(diversified, fallbackDesc);
   return {
-    id, kind, title, description,
-    trackIds: ranked.map((t) => t.id),
-    match: tasteMatch(ranked, profile),
-    hue: h, cover: coverFor(h, title),
-    createdAt: Date.now(), remote: false,
+    id,
+    kind,
+    title,
+    description: lineup.artistCount >= 3 ? lineup.desc : fallbackDesc,
+    trackIds: diversified.map((t) => t.id),
+    match: tasteMatch(diversified, profile),
+    hue: h,
+    cover: collage[0] || coverFor(h, title),
+    collage: collage.length === 4 ? collage : undefined,
+    artistCount: lineup.artistCount,
+    createdAt: Date.now(),
+    remote: false,
     ...seeds,
   };
 }
 
 const SLOT_ENERGY: Record<DaySlot, number> = { morning: 0.55, afternoon: 0.65, evening: 0.45, night: 0.25 };
 const SLOT_QUERY: Record<DaySlot, string> = {
-  morning: 'morning acoustic chill music',
-  afternoon: 'afternoon upbeat music',
-  evening: 'evening wind down music',
-  night: 'late night ambient chill music',
+  morning: 'morning indie acoustic pop',
+  afternoon: 'upbeat groove indie electronic',
+  evening: 'evening chill r&b soul',
+  night: 'late night synth ambient lo-fi',
 };
 
 export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState): Suggestion[] {
   const out: Suggestion[] = [];
   const pool = Object.values(lib.tracks).filter((t) => !(lib.settings.hideExplicit && t.explicit));
   const recent = new Set(lib.history.slice(0, 60).map((h) => h.trackId));
+  const usedAcrossMixes = new Set<string>();
+  const plMembership = buildPlaylistMembership(lib);
 
-  // Time-of-day mix
+  // 1. Time-of-day multi-artist mix
   const slot = profile.currentSlot;
   const target = SLOT_ENERGY[slot];
   const slotGenres = profile.genres
     .map((g) => ({ g, def: GENRE_BY_ID.get(g.key) }))
     .filter((x) => x.def && Math.abs(x.def.energy - target) < 0.4)
-    .slice(0, 2)
+    .slice(0, 3)
     .map((x) => x.g.key);
   const slotTracks = pool.filter((t) => trackGenres(t).some((g) => slotGenres.includes(g.id)));
-  const slotMix = makeSuggestion(`slot:${slot}`, 'slot',
+  const slotCandidatePool = slotTracks.length >= 8 ? [...slotTracks, ...pool.slice(0, 20)] : pool;
+  const slotMix = makeSuggestion(
+    `slot:${slot}`,
+    'slot',
     `${SLOT_LABEL[slot]} ${target > 0.6 ? 'energy' : 'wind-down'}`,
-    `Matched to your ${SLOT_LABEL[slot].toLowerCase()} listening and preferred energy.`,
-    slotTracks.length >= 4 ? slotTracks : pool, profile, lib, undefined, { seedSlot: slot });
+    `Matched to your ${SLOT_LABEL[slot].toLowerCase()} listening across artists.`,
+    slotCandidatePool,
+    profile,
+    lib,
+    undefined,
+    { seedSlot: slot },
+    usedAcrossMixes,
+    plMembership,
+  );
   if (slotMix) out.push(slotMix);
 
-  // Daily mixes per top artist
-  for (const a of profile.artists.slice(0, 3)) {
-    const byArtist = pool.filter((t) => t.artist.toLowerCase() === a.key);
-    const s = makeSuggestion(`daily:${a.key}`, 'daily', `${a.label} · Daily Mix`,
-      `Your ${a.label} rotation, blended with nearby sounds.`,
-      byArtist, profile, lib, undefined, { seedArtist: a.label });
+  // 2. Spotify-style Daily Mixes: blend anchor artist + peer artists from shared genres + other playlists
+  for (let i = 0; i < Math.min(3, profile.artists.length); i++) {
+    const a = profile.artists[i];
+    const anchorTracks = pool.filter((t) => canonicalArtist(t) === normalizeText(a.label) || t.artist.toLowerCase() === a.key);
+    const anchorGenres = new Set<string>();
+    for (const t of anchorTracks) for (const g of trackGenres(t)) anchorGenres.add(g.id);
+    // Pull songs from OTHER artists in similar genres (and general library peers) so even local mixes are multi-artist!
+    const peerTracks = pool.filter((t) => {
+      if (t.artist.toLowerCase() === a.key) return false;
+      if (!anchorGenres.size) return true;
+      return trackGenres(t).some((g) => anchorGenres.has(g.id));
+    });
+    const blended = [...anchorTracks, ...peerTracks, ...pool.filter((t) => t.artist.toLowerCase() !== a.key).slice(i * 5, i * 5 + 16)];
+    const s = makeSuggestion(
+      `daily:${a.key}`,
+      'daily',
+      `Daily Mix ${i + 1} · ${a.label}`,
+      `${a.label} blended with kindred artists & sounds.`,
+      blended,
+      profile,
+      lib,
+      undefined,
+      { seedArtist: a.label },
+      usedAcrossMixes,
+      plMembership,
+    );
     if (s) out.push(s);
   }
 
-  // Genre currents
+  // 3. Genre currents (multi-artist genre blends)
   for (const g of profile.genres.slice(0, 2)) {
     const def = GENRE_BY_ID.get(g.key);
     const genreTracks = pool.filter((t) => trackGenres(t).some((x) => x.id === g.key));
-    const s = makeSuggestion(`genre:${g.key}`, 'genre', `${g.label} currents`,
-      `A flowing mix of ${g.label.toLowerCase()} picked for your taste.`,
-      genreTracks, profile, lib, def?.hue, { seedGenre: g.key });
+    const s = makeSuggestion(
+      `genre:${g.key}`,
+      'genre',
+      `${g.label} Mix`,
+      `Essential & emerging ${g.label.toLowerCase()} across artists.`,
+      genreTracks.length >= 6 ? genreTracks : [...genreTracks, ...pool],
+      profile,
+      lib,
+      def?.hue,
+      { seedGenre: g.key },
+      usedAcrossMixes,
+      plMembership,
+    );
     if (s) out.push(s);
   }
 
-  // Back in rotation (favorites not heard recently)
+  // 4. Back in rotation (favorites across different artists not heard recently)
   const favIds = Array.from(new Set([...lib.liked, ...profile.tracks.map((t) => t.key)]));
   const favs = favIds.map((id) => lib.tracks[id]).filter((t): t is Track => !!t && !recent.has(t.id));
-  const redis = makeSuggestion('rediscover', 'rediscover', 'Back in rotation',
-    'Favorites you haven’t heard in a while — resurfaced for you.',
-    favs as Track[], profile, lib, 300);
+  const redis = makeSuggestion(
+    'rediscover',
+    'rediscover',
+    'On Repeat & Rewind',
+    'Favorites from across your artists resurfaced for you.',
+    favs,
+    profile,
+    lib,
+    300,
+    {},
+    usedAcrossMixes,
+    plMembership,
+  );
   if (redis) out.push(redis);
 
-  // Discover placeholder (remote enrichment fills it with new artists)
-  const discover = makeSuggestion('discover', 'discover', 'Discover Weekly',
-    'New artists and deep cuts aligned with your taste DNA.',
-    pool.slice(0, 12), profile, lib, 190);
+  // 5. Discover Weekly (high novelty, multi-artist)
+  const discover = makeSuggestion(
+    'discover',
+    'discover',
+    'Discover Weekly',
+    'Fresh artists and deep cuts aligned with your taste DNA.',
+    pool,
+    profile,
+    lib,
+    190,
+    {},
+    usedAcrossMixes,
+    plMembership,
+  );
   if (discover) out.push(discover);
 
-  // Warm-up / fresh picks when there is little history
-  if (profile.confidence < 0.25 || out.length < 3) {
-    const starter = makeSuggestion('starter', 'starter', 'Starter groove',
-      'A gentle intro while Vinyl learns your taste. Play, like and skip to teach it.',
-      pool, profile, lib, 25);
+  // 6. Warm-up / Fresh Finds
+  if (profile.confidence < 0.25 || out.length < 4) {
+    const starter = makeSuggestion(
+      'starter',
+      'starter',
+      'Starter Groove',
+      'A multi-artist intro — play, like and skip to sharpen your taste.',
+      pool,
+      profile,
+      lib,
+      25,
+      {},
+      usedAcrossMixes,
+      plMembership,
+    );
     if (starter) out.push(starter);
-    const fresh = makeSuggestion('fresh', 'fresh', 'Fresh finds',
-      'Trending and new releases to explore.',
-      pool.slice(0, 12), profile, lib, 140);
+    const fresh = makeSuggestion(
+      'fresh',
+      'fresh',
+      'Fresh Finds & Indie Radar',
+      'Trending songs and creator releases across genres.',
+      pool,
+      profile,
+      lib,
+      140,
+      {},
+      usedAcrossMixes,
+      plMembership,
+    );
     if (fresh) out.push(fresh);
   }
 
-  // Guarantee at least three cards
   while (out.length < 3) {
-    const s = makeSuggestion(`starter:${out.length}`, 'starter', `Mix ${out.length + 1}`,
-      'A starting point — your taste profile will sharpen as you listen.',
-      pool, profile, lib, 200 + out.length * 40);
+    const s = makeSuggestion(
+      `starter:${out.length}`,
+      'starter',
+      `Mix ${out.length + 1}`,
+      'A multi-artist starting point — your taste profile sharpens as you listen.',
+      pool,
+      profile,
+      lib,
+      200 + out.length * 40,
+    );
     if (!s) break;
     out.push(s);
   }
   return out.slice(0, 8);
 }
 
-async function candidatesFor(s: Suggestion, profile: TasteProfile, _lib: LibraryState): Promise<Track[]> {
+/**
+ * Multi-artist, multi-source candidate fetcher (Spotify-style fan-out):
+ * combines collaborative `relatedTracks` graphs, sonic peer artists from
+ * different playlists/genres, and open Audius/Jamendo creator releases so
+ * mixes NEVER collapse to a single playlist or single artist.
+ */
+async function candidatesFor(s: Suggestion, profile: TasteProfile, lib: LibraryState): Promise<Track[]> {
   const queries: string[] = [];
-  const topArtist = profile.artists[0]?.label;
-  const topGenre = profile.genres[0] ? GENRE_BY_ID.get(profile.genres[0].key)?.query : undefined;
+  const relatedSeeds: Track[] = [];
+  const allLocal = Object.values(lib.tracks);
+  const topGenreId = s.seedGenre || profile.genres[0]?.key || 'pop';
+  const peers = SONIC_PEERS[topGenreId] || SONIC_PEERS.pop;
+
+  // Pick a distinct peer artist that is NOT the seed artist
+  const distinctPeers = peers.filter((p) => p.toLowerCase() !== (s.seedArtist || '').toLowerCase());
+  const otherUserArtists = profile.artists
+    .map((a) => a.label)
+    .filter((name) => name.toLowerCase() !== (s.seedArtist || '').toLowerCase());
+
   switch (s.kind) {
-    case 'daily': if (s.seedArtist) queries.push(`${s.seedArtist} mix`, `${s.seedArtist} greatest hits`); break;
-    case 'genre': if (s.seedGenre) queries.push(GENRE_BY_ID.get(s.seedGenre)?.query || s.seedGenre); break;
-    case 'slot': queries.push(SLOT_QUERY[s.seedSlot || profile.currentSlot]); break;
-    case 'rediscover': if (topArtist) queries.push(`${topArtist} deep cuts`); break;
-    case 'discover': if (topArtist) queries.push(`${topArtist} similar artists`); if (topGenre) queries.push(`${topGenre} new music`); break;
-    case 'fresh': queries.push(topGenre || 'new music this week'); break;
-    case 'starter': queries.push(topGenre || 'chill music'); break;
+    case 'daily': {
+      if (s.seedArtist) {
+        const seedTrack = allLocal.find((t) => t.videoId && t.artist.toLowerCase().includes(s.seedArtist!.toLowerCase()));
+        if (seedTrack) relatedSeeds.push(seedTrack);
+        queries.push(s.seedArtist);
+      }
+      if (otherUserArtists[0]) queries.push(otherUserArtists[0]);
+      if (distinctPeers[0]) queries.push(distinctPeers[0]);
+      if (distinctPeers[1]) queries.push(distinctPeers[1]);
+      break;
+    }
+    case 'genre': {
+      const gDef = GENRE_BY_ID.get(topGenreId);
+      if (gDef) queries.push(gDef.query);
+      for (const peer of distinctPeers.slice(0, 3)) queries.push(peer);
+      break;
+    }
+    case 'slot': {
+      queries.push(SLOT_QUERY[s.seedSlot || profile.currentSlot]);
+      for (const peer of distinctPeers.slice(0, 2)) queries.push(peer);
+      if (otherUserArtists[0]) queries.push(otherUserArtists[0]);
+      break;
+    }
+    case 'rediscover': {
+      for (const a of profile.artists.slice(0, 3)) queries.push(a.label);
+      if (distinctPeers[0]) queries.push(distinctPeers[0]);
+      break;
+    }
+    case 'discover': {
+      // Seed related-streams graph from up to 2 favorite tracks by DIFFERENT artists
+      const seenA = new Set<string>();
+      for (const id of [...lib.liked, ...profile.tracks.map((t) => t.key)]) {
+        const tr = lib.tracks[id];
+        if (tr?.videoId && !seenA.has(canonicalArtist(tr))) {
+          seenA.add(canonicalArtist(tr));
+          relatedSeeds.push(tr);
+          if (relatedSeeds.length >= 2) break;
+        }
+      }
+      for (const peer of distinctPeers.slice(0, 3)) queries.push(peer);
+      break;
+    }
+    case 'fresh':
+    case 'starter': {
+      for (const peer of distinctPeers.slice(0, 2)) queries.push(peer);
+      queries.push(GENRE_BY_ID.get(topGenreId)?.query || 'popular songs');
+      break;
+    }
   }
-  const results = await Promise.allSettled([
-    ...queries.slice(0, 2).map((q) => search(q, 'songs')),
-    ...(s.kind === 'fresh' || s.kind === 'starter' ? [trending()] : []),
-  ]);
+
+  const jobs: Promise<Track[]>[] = [];
+  for (const seed of relatedSeeds.slice(0, 2)) {
+    jobs.push(relatedTracks(seed.videoId!, `${seed.artist} ${seed.title}`).catch(() => []));
+  }
+  for (const q of Array.from(new Set(queries)).slice(0, 4)) {
+    jobs.push(search(q, 'songs').then((res) => res.map((r) => r.track!).filter(Boolean)).catch(() => []));
+  }
+  if (s.kind === 'fresh' || s.kind === 'starter') {
+    jobs.push(trending().then((res) => res.map((r) => r.track!).filter(Boolean)).catch(() => []));
+  }
+  if (lib.settings.audiusEnabled && (s.kind === 'discover' || s.kind === 'fresh' || topGenreId === 'electronic' || topGenreId === 'lofi' || topGenreId === 'indie')) {
+    jobs.push((s.kind === 'fresh' ? audiusTrending(8) : audiusSearch(GENRE_BY_ID.get(topGenreId)?.label || 'electronic', 8)).catch(() => []));
+  }
+  if (lib.settings.jamendoEnabled && s.kind === 'fresh') {
+    jobs.push(jamendoTrending(6, lib.settings.jamendoClientId, lib.settings.lowDataMode).catch(() => []));
+  }
+
+  const results = await Promise.allSettled(jobs);
   const tracks: Track[] = [];
   for (const r of results) {
-    if (r.status !== 'fulfilled') continue;
-    for (const item of r.value) if (item.track) tracks.push(item.track);
+    if (r.status === 'fulfilled') tracks.push(...r.value);
   }
   return tracks;
 }
 
 async function enrichRemote(suggestions: Suggestion[], profile: TasteProfile, lib: LibraryState) {
   set({ enriching: true });
+  const usedAcrossMixes = new Set<string>();
+  const plMembership = buildPlaylistMembership(lib);
+
   await mapLimit(suggestions, 2, async (s) => {
     try {
       const remote = await candidatesFor(s, profile, lib);
       if (!remote.length) return;
       const existing = library.getTracks(s.trackIds);
-      const merged = [...existing, ...remote];
-      const dedupe = Array.from(new Map(merged.map((t) => [t.id, t])).values());
-      const noveltyBias = s.kind === 'discover' || s.kind === 'fresh' ? 1.7 : 1;
-      const ranked = rankTracks(dedupe, profile, scoreOpts(library.getSnapshot(), { noveltyBias })).slice(0, 24);
-      if (ranked.length < 3) return;
-      library.addTracks(ranked);
+      const snap = library.getSnapshot();
+      // Blend remote multi-artist discoveries ahead of single-playlist repeats
+      const maxPerArtist = s.kind === 'discover' || s.kind === 'fresh' ? 2 : 3;
+      const noveltyBias = s.kind === 'discover' || s.kind === 'fresh' ? 1.85 : s.kind === 'daily' ? 1.25 : 1.1;
+      const diversified = diversifyMixTracks([...remote, ...existing], profile, snap, {
+        limit: 24,
+        maxPerArtist,
+        noveltyBias,
+        usedAcrossMixes,
+        playlistMembership: plMembership,
+      });
+      if (diversified.length < 3) return;
+      for (const t of diversified.slice(0, 12)) usedAcrossMixes.add(t.id);
+      library.addTracks(diversified);
+      const collage = buildCollage(diversified);
+      const lineup = describeLineup(diversified, s.description);
       const updated: Suggestion = {
-        ...s, trackIds: ranked.map((t) => t.id), remote: true,
-        match: tasteMatch(ranked, profile),
+        ...s,
+        trackIds: diversified.map((t) => t.id),
+        description: lineup.artistCount >= 3 ? lineup.desc : s.description,
+        cover: collage[0] || s.cover,
+        collage: collage.length === 4 ? collage : s.collage,
+        artistCount: lineup.artistCount,
+        remote: true,
+        match: tasteMatch(diversified, profile),
       };
-      set({ suggestions: state.suggestions.map((x) => x.id === s.id ? updated : x) });
+      set({ suggestions: state.suggestions.map((x) => (x.id === s.id ? updated : x)) });
     } catch { /* keep local */ }
   });
   set({ enriching: false });
@@ -222,7 +640,7 @@ async function enrichRemote(suggestions: Suggestion[], profile: TasteProfile, li
 }
 
 function persistSuggestions() {
-  saveJSON('suggestions', { date: new Date().toDateString(), generatedAt: state.generatedAt, items: state.suggestions });
+  saveJSON('suggestions', { version: 2, date: new Date().toDateString(), generatedAt: state.generatedAt, items: state.suggestions });
 }
 
 export async function ensureSuggestions(force = false): Promise<void> {
@@ -234,8 +652,8 @@ export async function ensureSuggestions(force = false): Promise<void> {
   }
   set({ disabled: false });
   const today = new Date().toDateString();
-  const cached = loadJSON<{ date: string; generatedAt: number; items: Suggestion[] }>('suggestions', { date: '', generatedAt: 0, items: [] });
-  if (!force && cached.date === today && cached.items?.length) {
+  const cached = loadJSON<{ version?: number; date: string; generatedAt: number; items: Suggestion[] }>('suggestions', { date: '', generatedAt: 0, items: [] });
+  if (!force && cached.version === 2 && cached.date === today && cached.items?.length) {
     const items = cached.items
       .map((s) => ({ ...s, trackIds: s.trackIds.filter((id) => lib.tracks[id]) }))
       .filter((s) => s.trackIds.length >= 3);
@@ -247,9 +665,6 @@ export async function ensureSuggestions(force = false): Promise<void> {
 
   ensuring = (async () => {
     set({ loading: true });
-    // Cold start: a brand-new library has too few tracks to build mixes from.
-    // Seed the pool with real regional charts (never sample audio) so For You
-    // has something meaningful on the very first visit.
     if (Object.keys(library.getSnapshot().tracks).length < 10) {
       try {
         const charts = await musicCharts(library.getSnapshot().settings.country);
@@ -285,22 +700,27 @@ export async function startSongRadio(track: Track) {
   const lib = library.getSnapshot();
   const profile = buildTasteProfile(lib);
   toast(`Building song radio · ${track.title}`, 'info');
-  let candidates: Track[] = [];
+  const candidates: Track[] = [];
+  const genres = trackGenres(track);
+  const peerArtists = (SONIC_PEERS[genres[0]?.id || 'pop'] || [])
+    .filter((p) => p.toLowerCase() !== track.artist.toLowerCase())
+    .slice(0, 2);
   try {
-    const [rel, artist] = await Promise.allSettled([
-      relatedTracks(track.videoId || '', `${track.artist} ${track.title}`),
-      search(track.artist, 'songs'),
-    ]);
-    if (rel.status === 'fulfilled') candidates.push(...rel.value);
-    if (artist.status === 'fulfilled') candidates.push(...artist.value.map((r) => r.track!).filter(Boolean));
+    const jobs: Promise<Track[]>[] = [
+      relatedTracks(track.videoId || '', `${track.artist} ${track.title}`).catch(() => []),
+      search(track.artist, 'songs').then((r) => r.map((x) => x.track!).filter(Boolean)).catch(() => []),
+      ...peerArtists.map((pa) => search(pa, 'songs').then((r) => r.map((x) => x.track!).filter(Boolean)).catch(() => [])),
+    ];
+    const settled = await Promise.allSettled(jobs);
+    for (const s of settled) if (s.status === 'fulfilled') candidates.push(...s.value);
   } catch { /* ignore */ }
-  if (candidates.length < 4) {
-    const gs = new Set(trackGenres(track).map((g) => g.id));
+  if (candidates.length < 6) {
+    const gs = new Set(genres.map((g) => g.id));
     candidates.push(...Object.values(lib.tracks).filter((t) => t.id !== track.id && (t.artist === track.artist || trackGenres(t).some((g) => gs.has(g.id)))));
   }
-  const dedupe = Array.from(new Map(candidates.map((t) => [t.id, t])).values()).filter((t) => t.id !== track.id);
-  const ranked = rankTracks(dedupe, profile, scoreOpts(lib, { noveltyBias: 1.2 })).slice(0, 24);
-  const queue = [track, ...ranked];
+  const pool = candidates.filter((t) => t.id !== track.id);
+  const diversified = diversifyMixTracks(pool, profile, lib, { limit: 24, maxPerArtist: 3, noveltyBias: 1.25 });
+  const queue = [track, ...diversified];
   library.addTracks(queue);
   await player.playTracks(queue);
   toast(`Song radio · ${queue.length} tracks`, 'success');

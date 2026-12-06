@@ -65,10 +65,11 @@ export class YouTubeEngine {
   private generation = 0;
   private expectPlaying = false;
   private listeners = new Set<(e: YtEvent) => void>();
-  private container: HTMLDivElement;
+  private container!: HTMLDivElement;
   private created = false;
 
   constructor() {
+    if (typeof document === 'undefined') return;
     this.container = document.createElement('div');
     this.container.setAttribute('aria-hidden', 'true');
     // Kept in the layout (not display:none) — Chromium suspends decoding for

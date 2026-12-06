@@ -6,6 +6,8 @@ import { ListenTracker } from './listen';
 import { library } from '../state/library';
 import { toast } from '../state/toast';
 import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search } from '../lib/api';
+import { resolveAudiusStreamUrl, resolveJamendoStreamUrl } from '../lib/openmusic';
+import { resolveMediaServerStream } from '../lib/mediaserver';
 import { fileUrl, getFile, putFile } from '../lib/storage';
 import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorblock';
 import { clamp } from '../lib/format';
@@ -21,7 +23,7 @@ interface ResolvedEntry {
   engine: 'audio' | 'youtube';
   codec: string;
   corsSafe: boolean;
-  tier: 'local' | 'lossless' | 'direct' | 'youtube';
+  tier: 'local' | 'lossless' | 'saavn' | 'piped' | 'youtube';
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[([{].*?[)\]}]/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -93,14 +95,18 @@ class PlayerController {
     library.subscribe(() => this.applySettings());
     this.applySettings();
     this.setupMediaSession();
-    window.addEventListener('online', () => this.recover());
-    document.addEventListener('visibilitychange', () => {
-      // A backgrounded tab is throttled; settle the books on the way out and
-      // re-read the engine on the way back in.
-      if (document.hidden) this.flushListen(false);
-      else this.poll();
-    });
-    window.addEventListener('pagehide', () => this.flushListen(true));
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => this.recover());
+      window.addEventListener('pagehide', () => this.flushListen(true));
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        // A backgrounded tab is throttled; settle the books on the way out and
+        // re-read the engine on the way back in.
+        if (document.hidden) this.flushListen(false);
+        else this.poll();
+      });
+    }
   }
 
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
@@ -112,7 +118,7 @@ class PlayerController {
 
   private applySettings() {
     const s = library.getSnapshot().settings;
-    const cfgKey = `${s.preferLossless}|${(s.losslessInstances || []).join(',')}|${(s.saavnInstances || []).join(',')}|${s.pipedInstances.join(',')}|${s.customProxy}`;
+    const cfgKey = `${s.preferLossless}|${s.lowDataMode}|${(s.losslessInstances || []).join(',')}|${(s.saavnInstances || []).join(',')}|${s.pipedInstances.join(',')}|${s.customProxy}|${s.mediaServer?.url || ''}|${s.mediaServer?.enabled || false}`;
     if (this.sourceConfigKey && this.sourceConfigKey !== cfgKey) {
       this.resolvedCache.clear();
     }
@@ -138,7 +144,7 @@ class PlayerController {
   }
 
   private setupMediaSession() {
-    if (!('mediaSession' in navigator)) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     // Browsers support different action sets; an unsupported name throws, and
     // one throw used to abort the whole handler registration.
@@ -172,11 +178,12 @@ class PlayerController {
     } catch { /* ignore */ }
   }
 
-  private async resolve(track: Track, videoId?: string, opts?: { skipLossless?: boolean }): Promise<ResolvedEntry> {
-    if (!opts?.skipLossless) {
+  private async resolve(track: Track, videoId?: string, opts?: { skipLossless?: boolean; skipSaavn?: boolean }): Promise<ResolvedEntry> {
+    if (!opts?.skipLossless && !opts?.skipSaavn) {
       const cached = this.resolvedCache.get(track.id);
       if (cached) return cached;
     }
+    const settings = library.getSnapshot().settings;
     if (track.source === 'local') {
       let url = track.url || '';
       if (url.startsWith('idb:')) {
@@ -188,7 +195,7 @@ class PlayerController {
       this.resolvedCache.set(track.id, r);
       return r;
     }
-    // YouTube: offline cache first
+    // Offline cache first for any remote track
     const offline = await getFile(`audio:${track.id}`);
     if (offline) {
       const url = URL.createObjectURL(offline);
@@ -196,8 +203,38 @@ class PlayerController {
       this.resolvedCache.set(track.id, r);
       return r;
     }
+    if (track.source === 'audius') {
+      const url = await resolveAudiusStreamUrl(track);
+      if (!url) throw new Error('Audius stream unavailable');
+      const r: ResolvedEntry = { url, mime: 'audio/mpeg', engine: 'audio', codec: 'Audius · 320kbps', corsSafe: true, tier: 'local' };
+      this.resolvedCache.set(track.id, r);
+      return r;
+    }
+    if (track.source === 'jamendo') {
+      const url = await resolveJamendoStreamUrl(track, settings.jamendoClientId, settings.lowDataMode);
+      if (!url) throw new Error('Jamendo stream unavailable');
+      const proxy = settings.customProxy.trim();
+      const finalUrl = proxy && proxy.includes('{url}') ? proxy.replace('{url}', encodeURIComponent(url)) : url;
+      const r: ResolvedEntry = {
+        url: finalUrl,
+        mime: 'audio/mpeg',
+        engine: 'audio',
+        codec: settings.lowDataMode ? 'Jamendo · 96kbps' : 'Jamendo · MP3',
+        corsSafe: Boolean(proxy && proxy.includes('{url}')),
+        tier: 'local',
+      };
+      this.resolvedCache.set(track.id, r);
+      return r;
+    }
+    if (track.source === 'subsonic' || track.source === 'jellyfin') {
+      const srv = await resolveMediaServerStream(track, settings.mediaServer, settings.lowDataMode);
+      if (!srv.url) throw new Error('Media server stream unavailable');
+      const r: ResolvedEntry = { url: srv.url, mime: srv.mime, engine: 'audio', codec: srv.codec, corsSafe: srv.corsSafe || Boolean(settings.customProxy.trim()), tier: 'local' };
+      this.resolvedCache.set(track.id, r);
+      return r;
+    }
     if (track.url && !track.url.startsWith('idb:')) {
-      const r: ResolvedEntry = { url: track.url, mime: track.mime || 'audio/mp4', engine: 'audio', codec: track.mime || 'direct', corsSafe: true, tier: 'direct' };
+      const r: ResolvedEntry = { url: track.url, mime: track.mime || 'audio/mp4', engine: 'audio', codec: track.mime || 'direct', corsSafe: true, tier: 'local' };
       this.resolvedCache.set(track.id, r);
       return r;
     }
@@ -211,15 +248,63 @@ class PlayerController {
           engine: 'audio',
           codec,
           corsSafe: stream.corsSafe !== false,
-          tier: stream.tier || 'direct',
+          tier: stream.tier || 'piped',
         };
         this.resolvedCache.set(track.id, r);
         return r;
       }
     }
-    const r: ResolvedEntry = { url: '', mime: '', engine: 'youtube', codec: 'YouTube iframe', corsSafe: true, tier: 'youtube' };
+    const r: ResolvedEntry = { url: '', mime: '', engine: 'youtube', codec: 'YT Music · YouTube', corsSafe: true, tier: 'youtube' };
     this.resolvedCache.set(track.id, r);
     return r;
+  }
+
+  /**
+   * Escalate cleanly down the remaining direct-audio tiers before falling back
+   * to YT Music / YouTube:
+   *   Default (FLAC) -> 1st (JioSaavn) -> 2nd (Piped/Invidious) -> 3rd (YT Music)
+   */
+  private async escalateDirectFallback(
+    failedTier: ResolvedEntry['tier'] | undefined,
+    track: Track,
+    altId: string | undefined,
+    token: number,
+  ): Promise<boolean> {
+    const steps: { skipLossless: boolean; skipSaavn?: boolean }[] = [];
+    if (failedTier === 'lossless') {
+      steps.push({ skipLossless: true });
+      steps.push({ skipLossless: true, skipSaavn: true });
+    } else if (failedTier === 'saavn') {
+      steps.push({ skipLossless: true, skipSaavn: true });
+    }
+    for (const step of steps) {
+      try {
+        const rNext = await this.resolve(track, altId, step);
+        if (token !== this.playToken) return true;
+        if (!this.wantPlaying) return true;
+        if (rNext.engine !== 'audio') break;
+        this.yt.stop();
+        this.set({ engine: 'audio', codec: rNext.codec, loading: true, playing: true, error: null });
+        await this.audio.play(rNext.url, rNext.mime, 0, rNext.corsSafe);
+        if (token !== this.playToken) return true;
+        if (!this.wantPlaying) { this.audio.pause(); this.set({ loading: false, playing: false }); return true; }
+        this.errorCount = 0;
+        this.set({ loading: false, playing: true, error: null });
+        this.listen.start(Date.now(), 0);
+        this.startPolling();
+        this.updateMediaSession();
+        this.prefetchNext();
+        this.scrobbleNowPlaying(track);
+        this.applySettings();
+        return true;
+      } catch (err: any) {
+        if (token !== this.playToken || err instanceof StalePlayback) return true;
+        // If step 1 already skipped JioSaavn (i.e. resolved straight to Piped and failed), don't repeat Piped
+        const latest = this.resolvedCache.get(track.id);
+        if (latest?.tier === 'piped') break;
+      }
+    }
+    return false;
   }
 
   async playTracks(tracks: Track[], startIndex = 0) {
@@ -317,39 +402,42 @@ class PlayerController {
       if (token !== this.playToken || e instanceof StalePlayback) return;
       this.set({ loading: false, playing: false, crossfading: false });
 
-      // Tier-1 Lossless FLAC failed -> try Tier-2/3 direct stream (JioSaavn 320kbps / Piped) first!
-      if (track.source === 'youtube' && resolved?.tier === 'lossless') {
+      // Rescue open/self-hosted streams if a reverse proxy omitted CORS headers on audio bytes
+      if (
+        resolved?.engine === 'audio' &&
+        resolved.corsSafe &&
+        track.source !== 'youtube' &&
+        track.source !== 'local'
+      ) {
         try {
-          const r2 = await this.resolve(track, altId, { skipLossless: true });
+          this.resolvedCache.set(track.id, { ...resolved, corsSafe: false });
+          this.set({ engine: 'audio', codec: resolved.codec, loading: true, playing: true, error: null });
+          await this.audio.play(resolved.url, resolved.mime, 0, false);
           if (token !== this.playToken) return;
-          if (!this.wantPlaying) return;
-          if (r2.engine === 'audio') {
-            this.yt.stop();
-            this.set({ engine: 'audio', codec: r2.codec, loading: true, playing: true, error: null });
-            await this.audio.play(r2.url, r2.mime, 0, r2.corsSafe);
-            if (token !== this.playToken) return;
-            if (!this.wantPlaying) { this.audio.pause(); this.set({ loading: false, playing: false }); return; }
-            this.errorCount = 0;
-            this.set({ loading: false, playing: true, error: null });
-            this.listen.start(Date.now(), 0);
-            this.startPolling();
-            this.updateMediaSession();
-            this.prefetchNext();
-            this.scrobbleNowPlaying(track);
-            this.applySettings();
-            return;
-          }
-        } catch (eMid: any) {
-          if (token !== this.playToken || eMid instanceof StalePlayback) return;
-        }
+          if (!this.wantPlaying) { this.audio.pause(); this.set({ loading: false, playing: false }); return; }
+          this.errorCount = 0;
+          this.set({ loading: false, playing: true, error: null });
+          this.listen.start(Date.now(), 0);
+          this.startPolling();
+          this.updateMediaSession();
+          this.scrobbleNowPlaying(track);
+          this.applySettings();
+          return;
+        } catch { /* fall through to error handler */ }
       }
 
-      // Direct stream could not play -> silent fallback to YouTube iframe on the exact same song.
+      // Escalate cleanly down remaining direct tiers: FLAC -> 1st: JioSaavn -> 2nd: Piped/Invidious
+      if (track.source === 'youtube' && (resolved?.tier === 'lossless' || resolved?.tier === 'saavn')) {
+        const recovered = await this.escalateDirectFallback(resolved.tier, track, altId, token);
+        if (recovered) return;
+      }
+
+      // 3rd fallback: YT Music / YouTube on the exact same song
       if (track.source === 'youtube' && this.state.engine === 'audio') {
         try {
           this.audio.stop();
-          this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YouTube iframe', corsSafe: true, tier: 'youtube' });
-          this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : 'YouTube iframe' });
+          this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YT Music · YouTube', corsSafe: true, tier: 'youtube' });
+          this.set({ engine: 'youtube', codec: altId ? 'YT Music · alt' : 'YT Music · YouTube' });
           const ok = await this.yt.play(effective, 0);
           if (token !== this.playToken) return;
           if (!this.wantPlaying) { this.yt.pause(); this.set({ loading: false, playing: false }); return; }
@@ -471,25 +559,13 @@ class PlayerController {
         this.audio.stop();
         const altId = this.altIds.get(track.id);
         (async () => {
-          if (cached?.tier === 'lossless') {
-            try {
-              const r2 = await this.resolve(track, altId, { skipLossless: true });
-              if (token !== this.playToken) return;
-              if (r2.engine === 'audio') {
-                this.set({ engine: 'audio', codec: r2.codec, loading: true, error: null });
-                await this.audio.play(r2.url, r2.mime, 0, r2.corsSafe);
-                if (token === this.playToken) {
-                  this.set({ playing: true, loading: false, error: null });
-                  this.startPolling();
-                  this.updateMediaSession();
-                }
-                return;
-              }
-            } catch { /* fall through to YouTube */ }
+          if (cached?.tier === 'lossless' || cached?.tier === 'saavn') {
+            const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token);
+            if (recovered) return;
           }
           if (token !== this.playToken) return;
-          this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YouTube iframe', corsSafe: true, tier: 'youtube' });
-          this.set({ engine: 'youtube', codec: altId ? 'YouTube · alt upload' : 'YouTube iframe', loading: true });
+          this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YT Music · YouTube', corsSafe: true, tier: 'youtube' });
+          this.set({ engine: 'youtube', codec: altId ? 'YT Music · alt' : 'YT Music · YouTube', loading: true });
           this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
             .then((ok) => { if (token === this.playToken) { this.set({ playing: true, loading: !ok, error: null }); this.startPolling(); this.updateMediaSession(); } })
             .catch(() => { if (token === this.playToken) this.handleFailure(track, token, this.playOrigin, e.message || `Playback error ${e.code || ''}`); });
@@ -645,13 +721,23 @@ class PlayerController {
   setRepeat(mode: RepeatMode) { this.set({ repeat: mode }); saveJSON('repeat', mode); }
 
   addToQueue(tracks: Track[]) {
+    if (!tracks.length) return;
     library.addTracks(tracks);
-    this.set({ queue: [...this.state.queue, ...tracks] });
+    if (!this.state.queue.length || !this.state.current) {
+      this.set({ queue: tracks.slice(), index: 0, current: tracks[0] });
+    } else {
+      this.set({ queue: [...this.state.queue, ...tracks] });
+    }
     this.saveQueue();
     toast(`Added ${tracks.length} to queue`, 'success');
   }
   playNext(tracks: Track[]) {
+    if (!tracks.length) return;
     library.addTracks(tracks);
+    if (!this.state.queue.length || !this.state.current) {
+      void this.playTracks(tracks, 0);
+      return;
+    }
     const q = this.state.queue.slice();
     q.splice(this.state.index + 1, 0, ...tracks);
     this.set({ queue: q });

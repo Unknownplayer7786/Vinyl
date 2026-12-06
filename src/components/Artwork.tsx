@@ -1,16 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Track } from '../lib/types';
 import { ytThumb } from '../lib/api';
 
 /**
- * Track artwork with a dependable source chain.
+ * Track artwork with a dependable source chain and hung-CDN watchdog.
  *
  * YouTube's `hqdefault.jpg` is a 4:3 frame with black letterbox bars, which
  * looks broken inside a square tile. `mqdefault`/`maxresdefault` are true
  * 16:9 with no bars, so they are preferred; if a size is missing we fall back
  * to `hqdefault` and crop the bars away in CSS, then to the Vinyl mark.
- * Instance thumbnail proxies are never used, so artwork keeps working even
- * when a Piped instance goes down.
+ * If an external host hangs without responding in 4.5s, we advance cleanly
+ * to the next stage so no dead mirror or offline NAS IP leaves a blank tile.
  */
 export default function Artwork({ track, className = '', large = false, style, alt = '' }: {
   track?: Track | null;
@@ -21,7 +21,13 @@ export default function Artwork({ track, className = '', large = false, style, a
 }) {
   const vid = track?.source === 'youtube' ? track.videoId : undefined;
   const [stage, setStage] = useState(0);
-  useEffect(() => { setStage(0); }, [track?.id, track?.thumbnail]);
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    setStage(0);
+    setLoaded(false);
+  }, [track?.id, track?.thumbnail]);
 
   let src: string;
   if (vid) {
@@ -31,15 +37,31 @@ export default function Artwork({ track, className = '', large = false, style, a
   }
   const cropped = !!vid && stage === 1;
 
+  useEffect(() => {
+    if (src === './vinyl.svg' || loaded) return;
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!imgRef.current?.complete) {
+        setStage((s) => Math.min(s + 1, 2));
+      }
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [src, loaded]);
+
   return (
     <img
+      ref={imgRef}
       className={`${className}${cropped ? ' art-crop' : ''}`}
       src={src}
       alt={alt}
       style={style}
       loading="lazy"
       decoding="async"
-      onError={() => setStage((s) => Math.min(s + 1, 2))}
+      onLoad={() => setLoaded(true)}
+      onError={() => { setLoaded(false); setStage((s) => Math.min(s + 1, 2)); }}
     />
   );
 }

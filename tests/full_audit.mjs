@@ -333,16 +333,15 @@ await check('Playlist page + delete', async () => {
   const id = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:playlists') || '[]').find((p) => p.name === 'Audit Mix')?.id);
   await go('/playlist/' + encodeURIComponent(id), 1500);
   assert(await page.locator('.track-row').count() > 0, 'playlist empty');
-  const editBtn = page.getByRole('button', { name: /edit/i }).first();
-  if (await editBtn.count()) {
-    await editBtn.click(); await page.waitForTimeout(700);
-    page.once('dialog', (d) => d.accept());
-    await page.getByRole('button', { name: /delete/i }).first().click(); await page.waitForTimeout(1200);
-    const names = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:playlists') || '[]').map((p) => p.name));
-    assert(!names.includes('Audit Mix'), 'not deleted');
-    return 'added, opened, deleted';
-  }
-  return 'opened (no edit control)';
+  const moreBtn = page.locator('.detail-actions button[aria-label="More options"]').first();
+  assert(await moreBtn.count() > 0, 'More options button missing on playlist header');
+  await moreBtn.click();
+  await page.waitForSelector('.ctx-menu', { timeout: 5000 });
+  await page.locator('.ctx-item.danger:has-text("Delete playlist")').click();
+  await page.waitForTimeout(800);
+  const names = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:playlists') || '[]').map((p) => p.name));
+  assert(!names.includes('Audit Mix'), 'playlist not deleted via More menu');
+  return 'added, opened, deleted directly via More menu';
 });
 await check('Liked songs page', async () => {
   await go('/library?tab=liked', 1200);
