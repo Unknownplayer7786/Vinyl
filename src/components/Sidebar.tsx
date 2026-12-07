@@ -1,12 +1,16 @@
-import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, Cloud, Server } from 'lucide-react';
+import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, Cloud, Server, Users, PictureInPicture2 } from 'lucide-react';
 import { useLibrary } from '../state/library';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
+import { useListenRoom } from '../lib/listenTogether';
+import { useMiniPlayer, toggleMiniPlayer } from '../lib/pip';
 
 export default function Sidebar() {
   const lib = useLibrary();
   const route = useRoute();
   const ui = useUI();
+  const room = useListenRoom();
+  const mini = useMiniPlayer();
   const items = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/search', label: 'Search', icon: Search },
@@ -31,6 +35,20 @@ export default function Sidebar() {
             {it.path === '/foryou' && lib.drops.some((d) => !d.seen) && <span className="nav-badge">{lib.drops.filter((d) => !d.seen).length}</span>}
           </button>
         ))}
+        <button
+          className={`nav-item ${room.active ? 'active' : ''}`}
+          onClick={() => { ui.setSidebarOpen(false); ui.setListenRoomOpen(true); }}
+        >
+          <Users size={19} /> Listen Together
+          {room.active && <span className="nav-badge">{room.code}</span>}
+        </button>
+        <button
+          className={`nav-item ${mini.open ? 'active' : ''}`}
+          onClick={() => { ui.setSidebarOpen(false); void toggleMiniPlayer(); }}
+        >
+          <PictureInPicture2 size={19} /> Mini-Player
+          {mini.open && <span className="nav-badge">On</span>}
+        </button>
       </nav>
       <div className="sidebar-section">
         <span>Playlists</span>

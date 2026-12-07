@@ -1,16 +1,47 @@
+import { useSyncExternalStore } from 'react';
 import { player } from '../player/controller';
 import { library } from '../state/library';
 import { fetchLyrics, activeLineIndex } from './lyrics';
 import { formatTime } from './format';
 import { toast } from '../state/toast';
 
+export interface MiniPlayerState {
+  open: boolean;
+  mode: 'idle' | 'doc-pip' | 'video-pip' | 'floating';
+}
+
 let docPipWin: Window | null = null;
 let unsubPip: (() => void) | null = null;
 let fallbackVideo: HTMLVideoElement | null = null;
 let fallbackTimer: any = null;
 
+let miniState: MiniPlayerState = { open: false, mode: 'idle' };
+const miniListeners = new Set<() => void>();
+
+function setMiniState(patch: Partial<MiniPlayerState>) {
+  miniState = { ...miniState, ...patch };
+  miniListeners.forEach((fn) => fn());
+}
+
+export function getMiniPlayerSnapshot(): MiniPlayerState {
+  return miniState;
+}
+
+export function subscribeMiniPlayer(fn: () => void): () => void {
+  miniListeners.add(fn);
+  return () => miniListeners.delete(fn);
+}
+
+export function useMiniPlayer(): MiniPlayerState {
+  return useSyncExternalStore(subscribeMiniPlayer, getMiniPlayerSnapshot, getMiniPlayerSnapshot);
+}
+
 export function isMiniPlayerOpen(): boolean {
-  return Boolean((docPipWin && !docPipWin.closed) || (typeof document !== 'undefined' && document.pictureInPictureElement));
+  return Boolean(
+    miniState.open ||
+      (docPipWin && !docPipWin.closed) ||
+      (typeof document !== 'undefined' && document.pictureInPictureElement),
+  );
 }
 
 export function closeMiniPlayer() {
@@ -29,6 +60,9 @@ export function closeMiniPlayer() {
     try { fallbackVideo.pause(); fallbackVideo.srcObject = null; fallbackVideo.remove(); } catch { /* ignore */ }
     fallbackVideo = null;
   }
+  if (miniState.open || miniState.mode !== 'idle') {
+    setMiniState({ open: false, mode: 'idle' });
+  }
 }
 
 export async function toggleMiniPlayer(): Promise<void> {
@@ -37,7 +71,8 @@ export async function toggleMiniPlayer(): Promise<void> {
     return;
   }
 
-  const docPip = (window as any).documentPictureInPicture;
+  // Tier 1: Always-on-top OS Document Picture-in-Picture (Desktop Chrome / Edge / Brave / Opera)
+  const docPip = typeof window !== 'undefined' ? (window as any).documentPictureInPicture : null;
   if (docPip && typeof docPip.requestWindow === 'function') {
     try {
       const pipWin: Window = await docPip.requestWindow({ width: 336, height: 390 });
@@ -68,7 +103,7 @@ export async function toggleMiniPlayer(): Promise<void> {
           }
           .disc.spin { animation: r 7.5s linear infinite; }
           @keyframes r { to { transform: rotate(360deg); } }
-          .disc img { width: 46%; height: 46%; border-radius: 50%; object-fit: cover; background: ${surface}; }
+          .disc img { width: 64%; height: 64%; border-radius: 50%; object-fit: cover; background: ${surface}; box-shadow: 0 0 0 3px #100e17; }
           .spindle { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: #e8e4f2; box-shadow: inset 0 1px 2px rgba(0,0,0,.6); }
           .meta { text-align: center; width: 100%; }
           .title { font-weight: 800; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -154,7 +189,7 @@ export async function toggleMiniPlayer(): Promise<void> {
         }
         if (cachedSynced.length) {
           const idx = activeLineIndex(cachedSynced as any, snap.time);
-          lyricEl.textContent = idx >= 0 ? (cachedSynced[idx]?.text || '♪') : '';
+          lyricEl.textContent = idx >= 0 ? cachedSynced[idx]?.text || '♪' : '';
         }
       };
 
@@ -162,84 +197,91 @@ export async function toggleMiniPlayer(): Promise<void> {
       const u1 = player.subscribe(render);
       const u2 = library.subscribe(render);
       unsubPip = () => { u1(); u2(); };
-      pipWin.addEventListener('pagehide', () => closeMiniPlayer(), { once: true });
+      setMiniState({ open: true, mode: 'doc-pip' });
+
+      pipWin.addEventListener('pagehide', () => {
+        unsubPip?.();
+        unsubPip = null;
+        docPipWin = null;
+        setMiniState({ open: false, mode: 'idle' });
+      });
       return;
     } catch {
-      /* fall through to video PiP */
+      // Fall through to Video PiP or in-app Floating Mini-Player
     }
   }
 
-  // Fallback for Safari / browsers with standard Video Picture-in-Picture
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 480;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-    if (!ctx || typeof (canvas as any).captureStream !== 'function' || !document.pictureInPictureEnabled) {
-      toast('Picture-in-Picture is not supported in this browser', 'info');
-      return;
+  // Tier 2: Canvas-streamed HTMLVideoElement Picture-in-Picture (Desktop Safari)
+  const isTouchPhone = typeof window !== 'undefined' && window.innerWidth <= 900;
+  if (!isTouchPhone && typeof document !== 'undefined' && (document as any).pictureInPictureEnabled) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 480;
+      const ctx = canvas.getContext('2d');
+      if (ctx && typeof (canvas as any).captureStream === 'function') {
+        let angle = 0;
+        const draw = () => {
+          const snap = player.getSnapshot();
+          const tr = snap.current;
+          ctx.fillStyle = '#0d0b14';
+          ctx.fillRect(0, 0, 480, 480);
+          if (snap.playing && !snap.loading) angle = (angle + 1.8) % 360;
+          ctx.save();
+          ctx.translate(240, 175);
+          ctx.rotate((angle * Math.PI) / 180);
+          ctx.beginPath();
+          ctx.arc(0, 0, 118, 0, Math.PI * 2);
+          ctx.fillStyle = '#1b1726';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(0, 0, 74, 0, Math.PI * 2);
+          ctx.fillStyle = '#ff7a59';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(0, 0, 9, 0, Math.PI * 2);
+          ctx.fillStyle = '#0d0b14';
+          ctx.fill();
+          ctx.restore();
+
+          ctx.fillStyle = '#f5f2fb';
+          ctx.font = 'bold 24px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText((tr?.title || 'Vinyl').slice(0, 30), 240, 355);
+          ctx.fillStyle = '#a89fbd';
+          ctx.font = '18px sans-serif';
+          ctx.fillText((tr?.artist || 'Mini-Player').slice(0, 36), 240, 386);
+          const dur = snap.duration || tr?.duration || 0;
+          const p = dur > 0 ? Math.min(1, snap.time / dur) : 0;
+          ctx.fillStyle = 'rgba(255,255,255,0.14)';
+          ctx.fillRect(60, 418, 360, 6);
+          ctx.fillStyle = '#ff7a59';
+          ctx.fillRect(60, 418, 360 * p, 6);
+        };
+        draw();
+        const stream = (canvas as any).captureStream(15);
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;';
+        video.srcObject = stream;
+        document.body.appendChild(video);
+        await video.play();
+        await (video as any).requestPictureInPicture();
+        fallbackVideo = video;
+        fallbackTimer = setInterval(draw, 80);
+        setMiniState({ open: true, mode: 'video-pip' });
+        video.addEventListener('leavepictureinpicture', () => {
+          closeMiniPlayer();
+        });
+        return;
+      }
+    } catch {
+      // Fall through to Tier 3 In-App Draggable Floating Mini-Player
     }
-
-    let angle = 0;
-    const drawFrame = () => {
-      const snap = player.getSnapshot();
-      const tr = snap.current;
-      if (snap.playing) angle = (angle + 4) % 360;
-      ctx.fillStyle = '#0d0b14';
-      ctx.fillRect(0, 0, 480, 480);
-
-      // Vinyl platter
-      ctx.save();
-      ctx.translate(240, 195);
-      ctx.rotate((angle * Math.PI) / 180);
-      ctx.beginPath();
-      ctx.arc(0, 0, 125, 0, Math.PI * 2);
-      ctx.fillStyle = '#1b1726';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, 46, 0, Math.PI * 2);
-      ctx.fillStyle = '#ff7a59';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(0, 0, 7, 0, Math.PI * 2);
-      ctx.fillStyle = '#0d0b14';
-      ctx.fill();
-      ctx.restore();
-
-      ctx.fillStyle = '#f5f2fb';
-      ctx.font = 'bold 24px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText((tr?.title || 'Vinyl').slice(0, 32), 240, 382);
-      ctx.fillStyle = '#a89fbd';
-      ctx.font = '18px sans-serif';
-      ctx.fillText((tr?.artist || 'Ready').slice(0, 38), 240, 414);
-
-      const dur = snap.duration || tr?.duration || 0;
-      const p = dur > 0 ? Math.min(1, snap.time / dur) : 0;
-      ctx.fillStyle = '#2b2538';
-      ctx.fillRect(60, 442, 360, 6);
-      ctx.fillStyle = '#ff7a59';
-      ctx.fillRect(60, 442, 360 * p, 6);
-    };
-
-    drawFrame();
-    const stream = (canvas as any).captureStream(10);
-    const vid = document.createElement('video');
-    vid.muted = true;
-    vid.playsInline = true;
-    vid.srcObject = stream;
-    vid.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;';
-    document.body.appendChild(vid);
-    fallbackVideo = vid;
-    await vid.play();
-    await vid.requestPictureInPicture();
-    fallbackTimer = setInterval(drawFrame, 120);
-    vid.addEventListener('leavepictureinpicture', () => closeMiniPlayer(), { once: true });
-  } catch {
-    closeMiniPlayer();
-    toast('Start playing a song first to pop out Mini-Player', 'info');
   }
+
+  // Tier 3: Universal In-App Draggable Floating Mini-Player (works on ALL mobile browsers, iOS, Android & Firefox!)
+  setMiniState({ open: true, mode: 'floating' });
+  toast('Mini-Player pinned — drag anywhere on screen', 'info');
 }

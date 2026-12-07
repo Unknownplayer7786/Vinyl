@@ -1,9 +1,10 @@
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Mic2, Loader2, PictureInPicture2 } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Mic2, Loader2, PictureInPicture2, Users } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
-import { toggleMiniPlayer } from '../lib/pip';
+import { toggleMiniPlayer, useMiniPlayer } from '../lib/pip';
+import { useListenRoom } from '../lib/listenTogether';
 import Artwork from './Artwork';
 import WaveformBar from './WaveformBar';
 
@@ -11,6 +12,8 @@ export default function PlayerBar() {
   const snap = usePlayer();
   const lib = useLibrary();
   const ui = useUI();
+  const room = useListenRoom();
+  const mini = useMiniPlayer();
   const t = snap.current;
   const liked = t ? lib.liked.includes(t.id) : false;
   const RepeatIcon = snap.repeat === 'one' ? Repeat1 : Repeat;
@@ -55,7 +58,22 @@ export default function PlayerBar() {
         {lib.settings.showCodecInfo && snap.codec && (
           <span className={`badge desktop-only ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Source">{snap.codec}</span>
         )}
-        <button className="icon-btn desktop-only" onClick={() => { void toggleMiniPlayer(); }} aria-label="Mini player" title="Floating Mini-Player"><PictureInPicture2 size={17} /></button>
+        <button
+          className={`icon-btn desktop-only ${room.active ? 'active' : ''}`}
+          onClick={() => ui.setListenRoomOpen(true)}
+          aria-label="Listen Together"
+          title={room.active ? `Listen Together · Room ${room.code}` : 'Listen Together'}
+        >
+          <Users size={17} />
+        </button>
+        <button
+          className={`icon-btn desktop-only ${mini.open ? 'active' : ''}`}
+          onClick={() => { void toggleMiniPlayer(); }}
+          aria-label="Mini player"
+          title="Floating Mini-Player (PiP)"
+        >
+          <PictureInPicture2 size={17} />
+        </button>
         <button className="icon-btn desktop-only" onClick={() => { ui.setFullPlayerOpen(true); ui.setPlayerTab('lyrics'); }} aria-label="Lyrics"><Mic2 size={17} /></button>
         <button className={`icon-btn ${ui.queueOpen ? 'active' : ''}`} onClick={() => ui.setQueueOpen(!ui.queueOpen)} aria-label="Queue"><ListMusic size={18} /></button>
         <div className="volume-wrap desktop-only">

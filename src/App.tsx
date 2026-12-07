@@ -14,6 +14,7 @@ import PlaylistEditor from './components/PlaylistEditor';
 import CommandPalette from './components/CommandPalette';
 import PlaylistImportModal from './components/PlaylistImportModal';
 import ListenTogetherModal from './components/ListenTogetherModal';
+import FloatingMiniPlayer from './components/FloatingMiniPlayer';
 import SearchBar from './components/SearchBar';
 import Home from './pages/Home';
 import Search from './pages/Search';
@@ -33,10 +34,11 @@ import { initAutoSync } from './lib/sync';
 import { initCloudSync, useAccount } from './state/account';
 import { initHomeFeed } from './lib/feed';
 import { importLocalFiles } from './lib/metadata';
-import { startListenRoom, getListenRoomSnapshot } from './lib/listenTogether';
+import { startListenRoom, getListenRoomSnapshot, useListenRoom } from './lib/listenTogether';
+import { toggleMiniPlayer, useMiniPlayer } from './lib/pip';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
-import { Menu, ChevronLeft, ChevronRight, Cloud } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Cloud, Users, PictureInPicture2 } from 'lucide-react';
 
 function applyTheme() {
   const s = library.getSnapshot().settings;
@@ -57,6 +59,8 @@ export default function App() {
   const snap = usePlayer();
   const ui = useUI();
   const acc = useAccount();
+  const room = useListenRoom();
+  const mini = useMiniPlayer();
   const [dynamicAccent, setDynamicAccent] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   // Hold the recession layer until the close transition has finished, so the
@@ -204,8 +208,36 @@ export default function App() {
           </div>
           <SearchBar />
           <div className="topbar-right">
+            <button
+              type="button"
+              className={`chip desktop-only ${room.active ? 'active' : ''}`}
+              onClick={() => ui.setListenRoomOpen(true)}
+              aria-label="Listen Together"
+            >
+              <Users size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
+              {room.active ? `Room ${room.code}` : 'Listen Together'}
+            </button>
+            <button
+              type="button"
+              className={`chip desktop-only ${mini.open ? 'active' : ''}`}
+              onClick={() => { void toggleMiniPlayer(); }}
+              aria-label="Mini-Player"
+            >
+              <PictureInPicture2 size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
+              {mini.open ? 'Mini On' : 'Mini-Player'}
+            </button>
             <button className="chip desktop-only" onClick={() => navigate('/local')}>Local files</button>
             <button className="chip desktop-only" onClick={() => navigate('/stats')}>Stats</button>
+            <button
+              type="button"
+              className={`icon-btn mobile-only cloud-topbar ${room.active ? 'active' : ''}`}
+              onClick={() => ui.setListenRoomOpen(true)}
+              aria-label="Listen Together"
+              title={room.active ? `Room ${room.code}` : 'Listen Together'}
+            >
+              <Users size={19} />
+              {room.active && <span className="cloud-dot" />}
+            </button>
             <button className={`icon-btn cloud-topbar ${acc.token ? 'active' : ''}`} onClick={() => navigate('/account')} aria-label="Cloud account" title={acc.token ? `Synced as ${acc.login}` : 'Cloud account'}>
               <Cloud size={19} />
               {acc.token && <span className={`cloud-dot ${acc.status === 'error' ? 'err' : acc.status === 'syncing' ? 'busy' : ''}`} />}
@@ -229,6 +261,7 @@ export default function App() {
       <CommandPalette />
       <PlaylistImportModal />
       <ListenTogetherModal />
+      <FloatingMiniPlayer />
       {dragOver && <div className="drop-overlay"><div>Drop audio files to import</div></div>}
     </div>
   );

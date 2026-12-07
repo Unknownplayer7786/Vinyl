@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic } from 'lucide-react';
+import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic, Users, PictureInPicture2 } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library, useSettings } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
 import { extractPalette, type AlbumPalette } from '../lib/color';
+import { useListenRoom } from '../lib/listenTogether';
+import { toggleMiniPlayer, useMiniPlayer, getMiniPlayerSnapshot } from '../lib/pip';
 import LyricsPanel from './LyricsPanel';
 import QueuePanel from './QueuePanel';
 import EqPanel from './EqPanel';
@@ -18,6 +20,8 @@ export default function FullPlayer() {
   const lib = useLibrary();
   const settings = useSettings();
   const ui = useUI();
+  const room = useListenRoom();
+  const mini = useMiniPlayer();
   const t = snap.current;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [palette, setPalette] = useState<AlbumPalette | null>(null);
@@ -44,16 +48,6 @@ export default function FullPlayer() {
   const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
   const bufferedPct = dur > 0 ? Math.min(100, ((snap.time + (snap.bufferedAhead || 0)) / dur) * 100) : pct;
 
-  /* Drag the header down to dismiss. The gesture drives the same
-     --sheet-p value the open/close transition uses, so the sheet, the
-     scrim and the recessed app behind it all move together in real time.
-
-     Two rules make this safe for the buttons that live inside the header:
-       · a press that starts on a control is never a drag;
-       · the pointer is only captured once the finger has actually travelled
-         far enough to be a drag. Capturing on pointerdown retargets the
-         subsequent click to the header, which silently killed Close and More
-         (Chromium and Edge both do this, Edge more readily with touch). */
   const DRAG_SLOP = 8;
   const setSheetP = (p: number) => {
     document.documentElement.style.setProperty('--sheet-p', String(p));
@@ -63,7 +57,7 @@ export default function FullPlayer() {
     const d = drag.current;
     if (!d) return;
     drag.current = null;
-    if (!d.active) return;                       // a plain tap: let the click through
+    if (!d.active) return;
     delete document.documentElement.dataset.sheetDragging;
     if (!commit) { setSheetP(1); return; }
     if (d.p < 0.72 || d.v > 0.5) ui.setFullPlayerOpen(false);
@@ -81,11 +75,6 @@ export default function FullPlayer() {
     };
   };
 
-  /* Movement is tracked on the window, not on the handle. The grabber is only
-     four pixels tall, so a quick flick leaves it before the slop threshold is
-     reached — with element-bound handlers the drag never started at all. No
-     pointer capture is used anywhere: capture retargets the click, which is
-     what made the header's own buttons stop working. */
   useEffect(() => {
     const move = (e: PointerEvent) => {
       const d = drag.current;
@@ -99,12 +88,13 @@ export default function FullPlayer() {
       const now = performance.now();
       const dt = Math.max(1, now - d.lastT);
       d.v = (e.clientY - d.lastY) / dt;
-      d.lastY = e.clientY; d.lastT = now;
-      setSheetP(Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.55))));
+      d.lastY = e.clientY;
+      d.lastT = now;
+      const p = Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.85)));
+      setSheetP(p);
     };
     const up = (e: PointerEvent) => {
-      if (drag.current && e.pointerId !== drag.current.pointerId) return;
-      endDrag(true);
+      if (drag.current && e.pointerId === drag.current.pointerId) endDrag(true);
     };
     const cancel = () => endDrag(false);
     window.addEventListener('pointermove', move, { passive: true });
@@ -131,6 +121,13 @@ export default function FullPlayer() {
         ['--fp-c3' as any]: palette.tertiary,
       } as React.CSSProperties)
     : undefined;
+
+  const handleLaunchMini = async () => {
+    await toggleMiniPlayer();
+    if (getMiniPlayerSnapshot().open) {
+      ui.setFullPlayerOpen(false);
+    }
+  };
 
   return (
     <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} aria-hidden={!ui.fullPlayerOpen} {...closedProps}>
@@ -192,9 +189,27 @@ export default function FullPlayer() {
             <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={26} fill="currentColor" /></button>
             <button className={`icon-btn ${snap.repeat !== 'off' ? 'active' : ''}`} onClick={() => player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off')} aria-label="Repeat"><RepeatIcon size={20} /></button>
           </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <div className="fp-utility-row">
             <button className={`icon-btn ${liked ? 'liked' : ''}`} onClick={() => t && library.toggleLike(t.id, t)} aria-label="Like"><Heart size={20} fill={liked ? 'currentColor' : 'none'} /></button>
             <button className="icon-btn" onClick={() => ui.setPlayerTab('lyrics')} aria-label="Lyrics"><ListMusic size={20} /></button>
+            <button
+              type="button"
+              className={`chip fp-pill ${room.active ? 'active' : ''}`}
+              onClick={() => ui.setListenRoomOpen(true)}
+              aria-label="Listen Together"
+            >
+              <Users size={14} />
+              <span>{room.active ? `Room ${room.code}` : 'Listen Together'}</span>
+            </button>
+            <button
+              type="button"
+              className={`chip fp-pill ${mini.open ? 'active' : ''}`}
+              onClick={handleLaunchMini}
+              aria-label="Mini-Player"
+            >
+              <PictureInPicture2 size={14} />
+              <span>{mini.open ? 'Mini On' : 'Mini-Player'}</span>
+            </button>
             {settings.showCodecInfo && snap.codec && (
               <span className={`badge ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Audio source">{snap.codec}</span>
             )}

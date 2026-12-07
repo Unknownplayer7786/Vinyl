@@ -14,7 +14,17 @@ interface Props {
   time: number;
 }
 
-export default function VinylTurntable({ track, playing, loading, pct, duration, time }: Props) {
+/**
+ * Precision Vinyl Turntable Stage (100x100 normalized coordinate space):
+ * - Platter & disc sit at left: 2%, top: 5%, width/height: 88% (center = 46, 49; radius R = 44).
+ * - Enlarged album cover label is 64% of the disc (radius = 0.64 R = 28.16), showcasing artwork prominently.
+ * - Outer black vinyl groove border spans 0.64 R .. 0.98 R.
+ * - Tonearm gimbal pivot sits OUTSIDE the disc at (91, 16), and the stylus tip (88, 60 at 0°)
+ *   starts at the inner edge of the black border (+17.5°, r = 0.69 R) at 0:00 and slowly,
+ *   continuously progresses OUTWARD across the black border to the outer rim (+3.0°, r = 0.943 R)
+ *   as the song advances to 100%, parking outside at -4.5° (r = 1.064 R) when no track is loaded.
+ */
+export default function VinylTurntable({ track, playing, loading, duration, time }: Props) {
   const settings = useSettings();
   const showVinyl = settings.vinylMode || settings.hidePlayerThumbnail;
   const discRef = useRef<HTMLDivElement>(null);
@@ -132,8 +142,12 @@ export default function VinylTurntable({ track, playing, loading, pct, duration,
     };
   }, [showVinyl]);
 
-  // Tonearm angle: parked at 2deg when paused/idle; drops onto outer groove (17deg) and sweeps inward to 32deg as song advances
-  const armDeg = track && playing ? 17 + Math.min(1, Math.max(0, pct / 100)) * 15 : 2;
+  // Continuous progress [0..1] drives smooth outward sweep across the black border:
+  // 0% -> +17.50° (inner edge of black vinyl rim, r = 0.69 R, outside the 0.64 R cover)
+  // 100% -> +3.00° (outer edge of black vinyl rim, r = 0.943 R)
+  // No track -> -4.50° (parked on external rest clip at r = 1.064 R)
+  const progress = duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0;
+  const armDeg = track ? 17.5 - progress * 14.5 : -4.5;
 
   return (
     <div className={`fp-art-wrap ${showVinyl ? 'is-vinyl' : 'is-sleeve'}`}>
@@ -144,7 +158,7 @@ export default function VinylTurntable({ track, playing, loading, pct, duration,
             ref={discRef}
             className="fp-vinyl fp-vinyl-disc"
             onPointerDown={onDiscPointerDown}
-            title={track ? 'Drag platter to scrub' : undefined}
+            title={track ? 'Drag vinyl rim to scrub' : undefined}
           >
             <div className="fp-vinyl-sheen" aria-hidden="true" />
             <div className="fp-vinyl-grooves" aria-hidden="true" />
@@ -153,35 +167,48 @@ export default function VinylTurntable({ track, playing, loading, pct, duration,
               <div className="fp-vinyl-spindle" aria-hidden="true" />
             </div>
           </div>
+
+          {/* Stationary external tonearm mount & rest post (strictly outside the platter) */}
+          <svg className="fp-tonearm-base" viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="91" cy="16" r="7.4" fill="rgba(16,14,24,0.94)" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
+            <circle cx="91" cy="16" r="4.8" fill="rgba(42,38,56,0.95)" stroke="rgba(255,255,255,0.12)" strokeWidth="0.5" />
+            {/* External tonearm rest cradle */}
+            <rect x="91.2" y="38" width="2.8" height="5.5" rx="1.2" fill="rgba(32,29,44,0.9)" stroke="rgba(255,255,255,0.16)" strokeWidth="0.45" />
+          </svg>
+
+          {/* Rotating S-tonearm riding strictly on the outer black vinyl border */}
           <svg
-            className={`fp-tonearm ${track && playing ? 'engaged' : 'parked'}`}
-            viewBox="0 0 120 220"
+            className={`fp-tonearm ${track && playing ? 'engaged' : track ? 'cued' : 'parked'}`}
+            viewBox="0 0 100 100"
             aria-hidden="true"
-            style={{ transform: `rotate(${armDeg.toFixed(2)}deg)` }}
+            data-arm-deg={armDeg.toFixed(2)}
+            style={{ transform: `rotate(${armDeg.toFixed(3)}deg)` }}
           >
             <defs>
               <linearGradient id="vinylArmMetal" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#f3f1f9" />
-                <stop offset="48%" stopColor="#9d96b2" />
-                <stop offset="100%" stopColor="#58526a" />
+                <stop offset="0%" stopColor="#f5f3fb" />
+                <stop offset="48%" stopColor="#a49db9" />
+                <stop offset="100%" stopColor="#59536c" />
               </linearGradient>
             </defs>
-            {/* Gimbal base & counterweight */}
-            <circle cx="88" cy="30" r="20" fill="rgba(18,16,26,0.9)" stroke="rgba(255,255,255,0.18)" strokeWidth="1.5" />
-            <circle cx="88" cy="30" r="11" fill="url(#vinylArmMetal)" />
-            <rect x="81" y="6" width="14" height="11" rx="3" fill="#3b364a" stroke="rgba(255,255,255,0.2)" strokeWidth="1" />
-            {/* S-shaped precision tonearm tube */}
+            {/* Counterweight behind pivot */}
+            <rect x="88.4" y="4.8" width="5.2" height="5.6" rx="1.4" fill="#322d42" stroke="rgba(255,255,255,0.24)" strokeWidth="0.55" />
+            <line x1="91" y1="10.4" x2="91" y2="16" stroke="url(#vinylArmMetal)" strokeWidth="1.9" strokeLinecap="round" />
+            {/* Precision gimbal bearing cap */}
+            <circle cx="91" cy="16" r="3.4" fill="url(#vinylArmMetal)" />
+            {/* Curved tonearm tube tracking along the outside black rim */}
             <path
-              d="M 88 30 L 86 108 Q 85 144 64 174 L 54 190"
+              d="M 91 16 L 91.2 41 Q 91.2 50 88.6 56.5"
               fill="none"
               stroke="url(#vinylArmMetal)"
-              strokeWidth="4.6"
+              strokeWidth="1.85"
               strokeLinecap="round"
             />
-            {/* Headshell & glowing stylus */}
-            <g transform="translate(54 190) rotate(32)">
-              <rect x="-6" y="-3" width="13" height="20" rx="3" fill="#231f30" stroke="rgba(255,255,255,0.26)" strokeWidth="1.2" />
-              <circle cx="0" cy="15" r="2.6" fill="var(--accent)" />
+            {/* Angled headshell & glowing stylus tip at exact (88, 60) */}
+            <g transform="translate(88.6 56.5) rotate(14)">
+              <rect x="-2.1" y="-0.8" width="4.2" height="5.8" rx="1" fill="#211d2e" stroke="rgba(255,255,255,0.28)" strokeWidth="0.48" />
+              <line x1="2.1" y1="1.2" x2="3.7" y2="0.5" stroke="#d8d4e6" strokeWidth="0.55" strokeLinecap="round" />
+              <circle cx="0" cy="3.7" r="1.05" fill={playing ? 'var(--accent)' : '#b8b2cc'} />
             </g>
           </svg>
         </div>

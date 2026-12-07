@@ -12,7 +12,7 @@ function renderKaraokeLine(line: LyricLine, time: number, isActive: boolean) {
   return line.words.map((w, idx) => {
     const span = Math.max(0.05, w.end - w.start);
     const pct = time >= w.end ? 100 : time <= w.start ? 0 : Math.round(((time - w.start) / span) * 100);
-    const cls = pct >= 100 ? 'lyric-word sung' : pct > 0 ? 'lyric-word singing' : 'lyric-word';
+    const cls = pct >= 100 ? 'lyric-word sung' : pct > 0 ? 'lyric-word singing' : 'lyric-word upcoming';
     return (
       <React.Fragment key={idx}>
         {idx > 0 ? ' ' : ''}
@@ -31,28 +31,77 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
   const [trans, setTrans] = useState<Record<number, string>>({});
   const [romaji, setRomaji] = useState<Record<number, string>>({});
   const activeRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const userScrollUntilRef = useRef<number>(0);
 
   useEffect(() => {
     if (!track || !settings.lyricsEnabled) { setLyrics(null); return; }
     let cancelled = false;
+    userScrollUntilRef.current = 0;
     setLoading(true); setTrans({}); setRomaji({});
     fetchLyrics(track, { lrclib: settings.lrclibEnabled }).then((l) => { if (!cancelled) { setLyrics(l); setLoading(false); } }).catch(() => setLoading(false));
     return () => { cancelled = true; };
   }, [track?.id, settings.lyricsEnabled, settings.lrclibEnabled]);
 
+  // Pause auto-scroll briefly when the user manually drags/wheels the lyrics container
+  useEffect(() => {
+    const box = wrapRef.current?.closest('.fp-tab-body') as HTMLElement | null;
+    if (!box) return;
+    const markManual = () => { userScrollUntilRef.current = Date.now() + 3200; };
+    box.addEventListener('touchmove', markManual, { passive: true });
+    box.addEventListener('wheel', markManual, { passive: true });
+    return () => {
+      box.removeEventListener('touchmove', markManual);
+      box.removeEventListener('wheel', markManual);
+    };
+  }, [lyrics]);
+
   const active = lyrics ? activeLineIndex(lyrics.synced, time) : -1;
 
   useEffect(() => {
-    // scrollIntoView walks every ancestor, so a hidden player sheet would
-    // scroll the page behind it as the song advances. Scroll only the panel's
-    // own scroll container, and only while the panel is visible.
-    if (!visible) return;
+    // Scroll ONLY the panel's own .fp-tab-body container using exact bounding-rect
+    // deltas so stacked mobile layouts (where .fp-right sits below .fp-left inside
+    // .fp-body) never add .fp-left's height into the scroll offset.
+    if (!visible || active < 0) return;
+    if (Date.now() < userScrollUntilRef.current) return;
     const el = activeRef.current;
     if (!el) return;
     const box = el.closest('.fp-tab-body') as HTMLElement | null;
-    if (!box) return;
-    const target = el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2;
-    box.scrollTo({ top: Math.max(0, target), behavior: settings.animations ? 'smooth' : 'auto' });
+    if (!box || box.clientHeight <= 0) return;
+
+    const boxRect = box.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    if (boxRect.height <= 0) return;
+    const scaleY = boxRect.height / box.clientHeight || 1;
+    const relTop = (elRect.top - boxRect.top) / scaleY;
+    const elHeight = elRect.height / scaleY;
+    const target = box.scrollTop + relTop - box.clientHeight * 0.38 + elHeight * 0.5;
+    const clampedTarget = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, target));
+
+    if (Math.abs(clampedTarget - box.scrollTop) <= 2) return;
+    if (!settings.animations) {
+      box.scrollTop = clampedTarget;
+      return;
+    }
+
+    // Critically-damped rAF glide (~180ms) avoids mobile WebKit/Blink native
+    // smooth-scroll cancellation lag when lines advance rapidly.
+    let raf = 0;
+    let lastTs = performance.now();
+    const glide = (ts: number) => {
+      if (Date.now() < userScrollUntilRef.current) return;
+      const dt = Math.min(0.06, Math.max(0.004, (ts - lastTs) / 1000));
+      lastTs = ts;
+      const diff = clampedTarget - box.scrollTop;
+      if (Math.abs(diff) <= 1.2) {
+        box.scrollTop = clampedTarget;
+        return;
+      }
+      box.scrollTop += diff * Math.min(1, dt * 16);
+      raf = requestAnimationFrame(glide);
+    };
+    raf = requestAnimationFrame(glide);
+    return () => cancelAnimationFrame(raf);
   }, [active, visible, settings.animations]);
 
   useEffect(() => {
@@ -106,7 +155,7 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
   if (lyrics.instrumental) return <div className="lyrics-empty">Instrumental track.</div>;
 
   return (
-    <div>
+    <div ref={wrapRef}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <span className="badge">{lyrics.source}{lyrics.synced.length ? ' · synced' : ' · plain'}</span>
         <div style={{ display: 'flex', gap: 4 }}>
@@ -121,11 +170,14 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
               key={i}
               ref={i === active ? activeRef : undefined}
               className={`lyric-line ${i === active ? 'active' : i < active ? 'past' : ''}`}
-              onClick={() => player.seek(l.time)}
+              onClick={() => {
+                userScrollUntilRef.current = 0;
+                player.seek(l.time);
+              }}
             >
               {renderKaraokeLine(l, time, i === active)}
-              {trans[i] && <div className="lyric-trans">{trans[i]}</div>}
-              {romaji[i] && <div className="lyric-romaji">{romaji[i]}</div>}
+              {settings.romajiEnabled && romaji[i] && <div className="lyric-romaji">{romaji[i]}</div>}
+              {settings.translationEnabled && trans[i] && <div className="lyric-trans">{trans[i]}</div>}
             </div>
           ))}
         </div>
