@@ -219,3 +219,46 @@ describe('Universal Playlist Importer (Spotify/YT URLs, CSV, M3U8, JSON, Plain T
     expect(await extractPalette('')).toBeNull();
   });
 });
+
+describe('Dataset, Storage & Formatter Fallbacks', () => {
+  it('guards formatTime, formatDurationLong, formatDate, formatRelative, and clamp against NaN/Infinity', async () => {
+    const { formatTime, formatDurationLong, formatDate, formatRelative, clamp, shuffleArray, cleanTitle } = await import('../src/lib/format');
+    expect(formatTime(NaN)).toBe('0:00');
+    expect(formatTime(Infinity)).toBe('0:00');
+    expect(formatTime(-12)).toBe('0:00');
+    expect(formatDurationLong(NaN)).toBe('0s');
+    expect(formatDurationLong(Infinity)).toBe('0s');
+    expect(formatDate(NaN)).toBe('');
+    expect(formatRelative(NaN)).toBe('');
+    expect(clamp(NaN, 5, 10)).toBe(5);
+    expect(shuffleArray(null as any)).toEqual([]);
+    expect(cleanTitle(null as any)).toBe('');
+  });
+
+  it('stores and retrieves audio Blobs via in-memory fallback when IndexedDB is unavailable in Node', async () => {
+    const { putFile, getFile, listFileIds, deleteFile, parseBackup } = await import('../src/lib/storage');
+    const blob = new Blob(['test-audio'], { type: 'audio/wav' });
+    await putFile('audio:test1', blob);
+    expect(await listFileIds()).toContain('audio:test1');
+    const out = await getFile('audio:test1');
+    expect(out?.size).toBe(blob.size);
+    await deleteFile('audio:test1');
+    expect(await getFile('audio:test1')).toBeUndefined();
+
+    const sanitized = parseBackup(JSON.stringify({
+      app: 'vinyl',
+      version: 1,
+      tracks: [null, { id: 'yt:1', title: 'One', artist: 'A' }],
+      playlists: [null, { id: 'pl:1', name: '', trackIds: [null, 'yt:1', 99] }],
+      liked: [null, 'yt:1', 42],
+      history: 'corrupt',
+      stats: [],
+    }));
+    expect(sanitized.tracks).toHaveLength(1);
+    expect(sanitized.playlists[0]).toMatchObject({ id: 'pl:1', name: 'Playlist', trackIds: ['yt:1'] });
+    expect(sanitized.liked).toEqual(['yt:1']);
+    expect(sanitized.history).toEqual([]);
+    expect(sanitized.stats).toEqual({});
+  });
+});
+

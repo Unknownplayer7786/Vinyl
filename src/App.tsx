@@ -68,9 +68,10 @@ export default function App() {
   const [sheetLayer, setSheetLayer] = useState(false);
   useEffect(() => {
     if (ui.fullPlayerOpen) { setSheetLayer(true); return; }
+    if (!settings.animations) { setSheetLayer(false); return; }
     const id = setTimeout(() => setSheetLayer(false), 520);
     return () => clearTimeout(id);
-  }, [ui.fullPlayerOpen]);
+  }, [ui.fullPlayerOpen, settings.animations]);
 
   useEffect(() => { applyTheme(); }, [settings.theme, settings.pureBlack, settings.animations, settings.blur, settings.compact, settings.accent]);
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
@@ -133,7 +134,12 @@ export default function App() {
       if (ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen) return;
 
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+      const isRangeInput = target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'range';
+      const isNonTextControl =
+        target.tagName === 'INPUT' &&
+        ['range', 'checkbox', 'radio', 'color', 'file'].includes((target as HTMLInputElement).type);
+      if ((target.tagName === 'INPUT' && !isNonTextControl) || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+      if (isRangeInput && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
       if (e.key === 'Enter' && target.closest('button, a, [role="button"], select, summary')) return;
       if (e.key === ' ' && target.closest('button, [role="button"], select, summary')) return;
       switch (e.key) {
@@ -226,8 +232,8 @@ export default function App() {
               <PictureInPicture2 size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
               {mini.open ? 'Mini On' : 'Mini-Player'}
             </button>
-            <button className="chip desktop-only" onClick={() => navigate('/local')}>Local files</button>
-            <button className="chip desktop-only" onClick={() => navigate('/stats')}>Stats</button>
+            <button className="chip desktop-only topbar-extra" onClick={() => navigate('/local')}>Local files</button>
+            <button className="chip desktop-only topbar-extra" onClick={() => navigate('/stats')}>Stats</button>
             <button
               type="button"
               className={`icon-btn mobile-only cloud-topbar ${room.active ? 'active' : ''}`}

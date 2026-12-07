@@ -1,4 +1,4 @@
-const CACHE = 'vinyl-shell-v13';
+const CACHE = 'vinyl-shell-v14';
 const SHELL = ['./', './index.html', './vinyl.svg', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

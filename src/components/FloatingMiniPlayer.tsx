@@ -17,6 +17,7 @@ export default function FloatingMiniPlayer() {
   const snap = usePlayer();
   const settings = useSettings();
   const ui = useUI();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [lyricLine, setLyricLine] = useState<string>('');
   const [synced, setSynced] = useState<{ time: number; text: string }[]>([]);
@@ -46,10 +47,34 @@ export default function FloatingMiniPlayer() {
     setLyricLine(idx >= 0 ? synced[idx]?.text || '' : '');
   }, [synced, snap.time]);
 
+  // Keep custom dragged coordinates safely inside viewport across window resizes & rotations
+  useEffect(() => {
+    if (!active || !pos) return;
+    const clampToViewport = () => {
+      setPos((prev) => {
+        if (!prev) return null;
+        const w = rootRef.current?.offsetWidth || 296;
+        const h = rootRef.current?.offsetHeight || 72;
+        const maxX = Math.max(8, window.innerWidth - w - 8);
+        const maxY = Math.max(8, window.innerHeight - h - 8);
+        const nx = Math.max(8, Math.min(maxX, prev.x));
+        const ny = Math.max(8, Math.min(maxY, prev.y));
+        return nx === prev.x && ny === prev.y ? prev : { x: nx, y: ny };
+      });
+    };
+    window.addEventListener('resize', clampToViewport);
+    window.addEventListener('orientationchange', clampToViewport);
+    return () => {
+      window.removeEventListener('resize', clampToViewport);
+      window.removeEventListener('orientationchange', clampToViewport);
+    };
+  }, [active, pos]);
+
   if (!active) return null;
 
-  const dur = snap.duration || t?.duration || 0;
-  const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
+  const rawDur = snap.duration || t?.duration || 0;
+  const dur = isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
+  const pct = dur > 0 ? Math.min(100, Math.max(0, (snap.time / dur) * 100)) : 0;
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
@@ -68,8 +93,10 @@ export default function FloatingMiniPlayer() {
     const dy = e.clientY - d.sy;
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
     d.moved = true;
-    const maxW = Math.max(12, window.innerWidth - 296);
-    const maxH = Math.max(12, window.innerHeight - 110);
+    const w = rootRef.current?.offsetWidth || 296;
+    const h = rootRef.current?.offsetHeight || 72;
+    const maxW = Math.max(8, window.innerWidth - w - 8);
+    const maxH = Math.max(8, window.innerHeight - h - 8);
     setPos({
       x: Math.max(8, Math.min(maxW, d.ox + dx)),
       y: Math.max(8, Math.min(maxH, d.oy + dy)),
@@ -88,6 +115,7 @@ export default function FloatingMiniPlayer() {
 
   return (
     <div
+      ref={rootRef}
       className="floating-pip"
       style={style}
       onPointerDown={onPointerDown}
@@ -132,13 +160,14 @@ export default function FloatingMiniPlayer() {
             className="icon-btn"
             onClick={() => closeMiniPlayer()}
             aria-label="Close mini-player"
+            title="Close mini-player"
           >
             <X size={15} />
           </button>
         </div>
       </div>
       <div className="fpip-bar">
-        <div className="fpip-bar-fill" style={{ width: `${pct}%` }} />
+        <div className="fpip-bar-fill" style={{ width: `${pct.toFixed(1)}%` }} />
       </div>
     </div>
   );

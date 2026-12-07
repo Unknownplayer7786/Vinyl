@@ -446,7 +446,11 @@ class PlayerController {
       }
     } catch (e: any) {
       if (token !== this.playToken || e instanceof StalePlayback) return;
-      this.set({ loading: false, playing: false, crossfading: false });
+      if (!this.wantPlaying) {
+        this.set({ loading: false, playing: false, crossfading: false });
+        return;
+      }
+      this.set({ loading: true, playing: true, crossfading: false });
 
       // Rescue open/self-hosted streams if a reverse proxy omitted CORS headers on audio bytes
       if (
@@ -525,7 +529,9 @@ class PlayerController {
       }
     }
     if (token !== this.playToken) return;
-    this.set({ loading: false, playing: false, error: message });
+    this.audio.stop();
+    this.yt.stop();
+    this.set({ engine: 'none', loading: false, playing: false, error: message });
     this.stopPolling();
     toast(`Couldn't play “${track.title}”`, 'error', {
       label: 'Retry',
@@ -611,18 +617,21 @@ class PlayerController {
             toast('Buffer dip — switched seamlessly to JioSaavn (FLAC will auto-resume)', 'info');
             return;
           }
-          if (token !== this.playToken) return;
+          if (token !== this.playToken || !this.wantPlaying) {
+            if (token === this.playToken && !this.wantPlaying) this.set({ playing: false, loading: false });
+            return;
+          }
           this.audio.stop();
           this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YT Music · YouTube', corsSafe: true, tier: 'youtube' });
           this.set({ engine: 'youtube', codec: altId ? 'YT Music · alt' : 'YT Music · YouTube', loading: true });
           this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
             .then((ok) => {
-              if (token === this.playToken) {
-                if (resumeAt > 1) this.yt.seek(resumeAt);
-                this.set({ playing: true, loading: !ok, error: null });
-                this.startPolling();
-                this.updateMediaSession();
-              }
+              if (token !== this.playToken) return;
+              if (!this.wantPlaying) { this.yt.pause(); this.set({ playing: false, loading: false }); return; }
+              if (resumeAt > 1) this.yt.seek(resumeAt);
+              this.set({ playing: true, loading: !ok, error: null });
+              this.startPolling();
+              this.updateMediaSession();
             })
             .catch(() => { if (token === this.playToken) this.handleFailure(track, token, this.playOrigin, 'Stream stalled'); });
         })();
@@ -642,11 +651,20 @@ class PlayerController {
             const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token, resumeAt > 1 ? resumeAt : 0);
             if (recovered) return;
           }
-          if (token !== this.playToken) return;
+          if (token !== this.playToken || !this.wantPlaying) {
+            if (token === this.playToken && !this.wantPlaying) this.set({ playing: false, loading: false });
+            return;
+          }
           this.resolvedCache.set(track.id, { url: '', mime: '', engine: 'youtube', codec: 'YT Music · YouTube', corsSafe: true, tier: 'youtube' });
           this.set({ engine: 'youtube', codec: altId ? 'YT Music · alt' : 'YT Music · YouTube', loading: true });
           this.yt.play(altId ? { ...track, videoId: altId } : track, 0)
-            .then((ok) => { if (token === this.playToken) { this.set({ playing: true, loading: !ok, error: null }); this.startPolling(); this.updateMediaSession(); } })
+            .then((ok) => {
+              if (token !== this.playToken) return;
+              if (!this.wantPlaying) { this.yt.pause(); this.set({ playing: false, loading: false }); return; }
+              this.set({ playing: true, loading: !ok, error: null });
+              this.startPolling();
+              this.updateMediaSession();
+            })
             .catch(() => { if (token === this.playToken) this.handleFailure(track, token, this.playOrigin, e.message || `Playback error ${e.code || ''}`); });
         })();
       } else {
@@ -771,7 +789,7 @@ class PlayerController {
     if (!this.state.current) { if (this.state.queue.length) this.playCurrent(0, 'user'); return; }
     // A queue restored from storage has no engine yet: pressing play has to
     // load the track, not just flip the icon to "playing".
-    if (this.state.engine === 'none') { this.playCurrent(0, 'user'); return; }
+    if (this.state.engine === 'none' || this.state.error) { this.playCurrent(0, 'user'); return; }
     this.wantPlaying = true;
     if (this.state.engine === 'audio') this.audio.resume();
     else if (this.state.engine === 'youtube') this.yt.resume();

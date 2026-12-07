@@ -43,12 +43,19 @@ class LibraryStore {
 
   constructor() {
     const settings = loadSettings();
+    const safePlaylists = loadJSON<Playlist[]>('playlists', [])
+      .filter((p): p is Playlist => !!p && typeof p === 'object' && typeof p.id === 'string')
+      .map((p) => ({
+        ...p,
+        name: typeof p.name === 'string' && p.name ? p.name : 'Playlist',
+        trackIds: Array.isArray(p.trackIds) ? p.trackIds.filter((id): id is string => typeof id === 'string') : [],
+      }));
     const purged = purgeDemo({
       tracks: loadJSON<Record<string, Track>>('tracks', {}),
-      playlists: loadJSON<Playlist[]>('playlists', []),
-      liked: loadJSON<string[]>('liked', []),
+      playlists: safePlaylists,
+      liked: loadJSON<string[]>('liked', []).filter((x): x is string => typeof x === 'string'),
       likedAt: loadJSON<Record<string, number>>('likedAt', {}),
-      history: loadJSON<HistoryEntry[]>('history', []),
+      history: loadJSON<HistoryEntry[]>('history', []).filter((h): h is HistoryEntry => !!h && typeof h.trackId === 'string'),
       stats: loadJSON<Record<string, PlayStat>>('stats', {}),
       tombstones: loadJSON<Record<string, number>>('tombstones', {}),
     });
@@ -58,10 +65,10 @@ class LibraryStore {
       liked: purged.liked,
       history: purged.history,
       stats: purged.stats,
-      searchHistory: loadJSON<string[]>('searchHistory', []),
+      searchHistory: loadJSON<string[]>('searchHistory', []).filter((s): s is string => typeof s === 'string'),
       settings,
-      following: loadJSON<FollowedArtist[]>('following', []),
-      drops: loadJSON<Drop[]>('drops', []),
+      following: loadJSON<FollowedArtist[]>('following', []).filter((f): f is FollowedArtist => !!f && typeof f.id === 'string'),
+      drops: loadJSON<Drop[]>('drops', []).filter((d): d is Drop => !!d && typeof d.id === 'string'),
       sync: { ...DEFAULT_SYNC, ...loadJSON<Partial<SyncState>>('sync', {}), running: false },
       tombstones: purged.tombstones,
       likedAt: purged.likedAt,
