@@ -7,6 +7,7 @@ import { player } from '../player/controller';
 import TrackRow from '../components/TrackRow';
 import PlaylistMenu from '../components/PlaylistMenu';
 import { shuffleArray, plural } from '../lib/format';
+import { buildTasteProfile, isFrequentedArtist, cleanArtistName, splitArtistCredits } from '../lib/taste';
 import type { Playlist, Track } from '../lib/types';
 import {
   fetchMediaServerOverview,
@@ -100,25 +101,65 @@ export default function LibraryPage() {
   const localTracks = Object.values(lib.tracks).filter((t) => t.source === 'local');
   const offlineTracks = Object.values(lib.tracks).filter((t) => t.offline && t.source !== 'local');
 
+  /**
+   * Curation (item #9): Albums only ever shows albums that belong to artists
+   * the user actually frequents, follows, has liked, or saved — never the
+   * untouched chart cache that just happens to be sitting in `lib.tracks`.
+   */
+  const tasteSig = useMemo(
+    () => buildTasteProfile(lib),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lib.history.length, lib.liked.length, lib.following.length, lib.playlists.length, lib.stats],
+  );
+
+  const engagedIds = useMemo(() => {
+    // Track ids this user genuinely touched (played past 2s, liked, or saved
+    // into one of their own playlists).
+    const ids = new Set<string>(lib.liked);
+    for (const h of lib.history) if (!h.skipped && (h.seconds || 0) >= 2) ids.add(h.trackId);
+    for (const p of lib.playlists) for (const id of p.trackIds) ids.add(id);
+    return ids;
+  }, [lib.liked, lib.history, lib.playlists]);
+
   const albums = useMemo(() => {
     const map = new Map<string, { title: string; artist: string; thumbnail?: string; ids: string[] }>();
     for (const t of Object.values(lib.tracks)) {
       if (!t.album) continue;
+      if (!isFrequentedArtist(t.artist, lib, tasteSig) && !engagedIds.has(t.id)) continue;
       const key = `${t.album}::${t.artist}`;
       if (!map.has(key)) map.set(key, { title: t.album, artist: t.artist, thumbnail: t.thumbnail, ids: [] });
       map.get(key)!.ids.push(t.id);
     }
-    return Array.from(map.values());
-  }, [lib.tracks]);
-
-  const artists = useMemo(() => {
-    const map = new Map<string, { name: string; thumbnail?: string; ids: string[] }>();
-    for (const t of Object.values(lib.tracks)) {
-      if (!map.has(t.artist)) map.set(t.artist, { name: t.artist, thumbnail: t.thumbnail, ids: [] });
-      map.get(t.artist)!.ids.push(t.id);
-    }
     return Array.from(map.values()).sort((a, b) => b.ids.length - a.ids.length);
-  }, [lib.tracks]);
+  }, [lib, tasteSig, engagedIds]);
+
+  /**
+   * Artists tab shows ONLY followed artists (item #9): `lib.following` is the
+   * single source of truth, enriched with any local tracks we hold for them.
+   */
+  const artists = useMemo(() => {
+    const byKey = new Map<string, string[]>();
+    const thumbByKey = new Map<string, string>();
+    for (const t of Object.values(lib.tracks)) {
+      const credits = splitArtistCredits(t.artist);
+      for (const raw of credits) {
+        const name = cleanArtistName(raw);
+        if (!name) continue;
+        const k = name.toLowerCase();
+        const arr = byKey.get(k) || [];
+        arr.push(t.id);
+        byKey.set(k, arr);
+        if (t.thumbnail && !thumbByKey.has(k)) thumbByKey.set(k, t.thumbnail);
+      }
+    }
+    return lib.following
+      .map((f) => {
+        const k = cleanArtistName(f.name).toLowerCase();
+        const ids = byKey.get(k) || [];
+        return { id: f.id, name: f.name, thumbnail: f.thumbnail || thumbByKey.get(k), ids, auto: Boolean(f.auto) };
+      })
+      .sort((a, b) => b.ids.length - a.ids.length);
+  }, [lib.following, lib.tracks]);
 
   const tabs = [
     { id: 'playlists', label: 'Playlists', icon: ListMusic },
@@ -167,6 +208,7 @@ export default function LibraryPage() {
             return (
               <div
                 key={p.id}
+                data-ctx-playlist-id={p.id}
                 className="card"
                 onClick={() => navigate(`/playlist/${encodeURIComponent(p.id)}`)}
                 onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setPlMenu({ playlist: p, x: e.clientX, y: e.clientY }); }}
@@ -228,18 +270,45 @@ export default function LibraryPage() {
 
       {tab === 'albums' && (
         albums.length ? <div className="card-grid">{albums.map((a) => (
-          <div key={a.title + a.artist} className="card" onClick={() => player.playTracks(library.getTracks(a.ids))}>
+          <div key={a.title + a.artist} className="card" data-ctx-entity-kind="album" data-ctx-entity-title={a.title} data-ctx-entity-sub={a.artist} data-ctx-entity-thumb={a.thumbnail || ''} onClick={() => player.playTracks(library.getTracks(a.ids))}>
             <div className="card-art-wrap"><img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.title}</div><div className="card-sub">{a.artist}</div>
           </div>
-        ))}</div> : <div className="empty"><Disc3 size={36} /><div>Albums appear here as you save tracks with album metadata.</div></div>
+        ))}</div> : <div className="empty"><Disc3 size={36} /><div>Albums from artists you listen to appear here as you save and play their music.</div></div>
       )}
 
       {tab === 'artists' && (
         artists.length ? <div className="card-grid">{artists.map((a) => (
-          <div key={a.name} className="card" onClick={() => player.playTracks(library.getTracks(a.ids))}>
-            <div className="card-art-wrap" style={{ borderRadius: '50%' }}><img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.name}</div><div className="card-sub">{plural(a.ids.length, 'track')}</div>
+          <div
+            key={a.id}
+            className="card artist-card"
+            data-ctx-handled="true"
+            onClick={() => {
+              const tracks = library.getTracks(a.ids);
+              if (tracks.length) player.playTracks(tracks);
+              else navigate(`/search?q=${encodeURIComponent(a.name)}&type=artists`);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              navigate(`/search?q=${encodeURIComponent(a.name)}&type=artists`);
+            }}
+          >
+            <div className="card-art-wrap" style={{ borderRadius: '50%' }}>
+              {a.thumbnail
+                ? <img className="card-art" src={a.thumbnail} alt="" loading="lazy" decoding="async" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
+                : <img className="card-art" src="./vinyl.svg" alt="" loading="lazy" />}
+            </div>
+            <div className="card-title">{a.name}</div>
+            <div className="card-sub">{a.ids.length ? plural(a.ids.length, 'track') : 'Followed artist'}</div>
           </div>
-        ))}</div> : <div className="empty"><User size={36} /><div>No artists yet.</div></div>
+        ))}</div> : (
+          <div className="empty">
+            <User size={36} />
+            <div style={{ maxWidth: 420 }}>
+              <strong>No followed artists yet</strong>
+              <div style={{ marginTop: 6, color: 'var(--muted)' }}>Follow artists you love and they will live here — Library keeps only the artists you actually chose.</div>
+            </div>
+          </div>
+        )
       )}
 
       {tab === 'server' && (

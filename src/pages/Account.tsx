@@ -1,8 +1,14 @@
-import { useState } from 'react';
-import { Cloud, Github, ShieldCheck, RefreshCw, Upload, Download, LogOut, ExternalLink, CheckCircle2, AlertTriangle, Smartphone, KeyRound } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Cloud, Github, ShieldCheck, RefreshCw, Upload, Download, LogOut, ExternalLink, CheckCircle2,
+  AlertTriangle, Smartphone, KeyRound, Sparkles, Link2, Radio, FileUp, Trash2, Music4, ListMusic, Heart,
+} from 'lucide-react';
 import { useAccount, account, cloudRepoUrl } from '../state/account';
+import { useLibrary } from '../state/library';
 import { formatRelative } from '../lib/format';
 import { CLOUD_REPO } from '../lib/cloud';
+import { useTasteSync, tasteSync, detectLinkProvider, PROVIDER_LABEL, type SyncProvider } from '../lib/tasteSync';
+import { toast } from '../state/toast';
 
 const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo&description=Vinyl%20Cloud%20Sync';
 
@@ -18,7 +24,7 @@ function StatusPill({ status }: { status: string }) {
   return <span className={`cloud-pill ${m.cls}`}>{m.label}</span>;
 }
 
-export default function Account() {
+function CloudPanel() {
   const acc = useAccount();
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,20 +39,12 @@ export default function Account() {
   };
 
   return (
-    <div style={{ maxWidth: 760 }}>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Cloud account</h1>
-          <div className="page-sub">Your taste profile, playlists, likes and history — synced and available on any device.</div>
-        </div>
-        <StatusPill status={acc.status} />
-      </div>
-
+    <>
       <div className="cloud-hero">
         <Cloud size={30} />
         <div>
           <h3>Free forever. No third-party cloud.</h3>
-          <p>Your <b>GitHub account is your Vinyl account</b>. Your library is stored in a <b>private repository you own</b> (<code>{CLOUD_REPO}</code>) and synced through GitHub's free API. No servers to host, no trials, no subscriptions, no free-tier limits to outgrow.</p>
+          <p>Your <b>GitHub account is your Vinyl account</b>. Your library is stored in a <b>private repository you own</b> (<code>{CLOUD_REPO}</code>) and synced through GitHub's free API. No servers to host, no trials, no subscriptions.</p>
         </div>
       </div>
 
@@ -56,7 +54,7 @@ export default function Account() {
           <ol className="cloud-steps">
             <li>Create a free GitHub token with <b>repo</b> access (one click below). It only ever talks to GitHub.</li>
             <li>Paste it here. Vinyl creates a private <code>{CLOUD_REPO}</code> repo and uploads your library.</li>
-            <li>On any other device, open Vinyl → Cloud account → paste the same token. Everything loads.</li>
+            <li>On any other device, open Vinyl → <b>Account</b> → paste the same token. Everything loads.</li>
           </ol>
           <a className="btn secondary" href={TOKEN_URL} target="_blank" rel="noreferrer"><KeyRound size={15} /> Create a token on GitHub <ExternalLink size={13} /></a>
           <div className="form-field" style={{ marginTop: 16 }}>
@@ -110,14 +108,231 @@ export default function Account() {
           <div className="settings-section">
             <h3><Smartphone size={17} /> Use on another device</h3>
             <ol className="cloud-steps">
-              <li>Open <b>vinyl</b> on the other phone/computer.</li>
-              <li>Go to <b>Cloud account</b> and paste the same GitHub token.</li>
+              <li>Open <b>Vinyl</b> on the other phone/computer.</li>
+              <li>Go to <b>Account</b> and paste the same GitHub token.</li>
               <li>Vinyl downloads your library and keeps it in sync from then on.</li>
             </ol>
             <button className="btn ghost" onClick={() => { if (confirm('Sign out on this device? Your local library stays here; the cloud copy is untouched.')) account.signOut(); }}><LogOut size={15} /> Sign out on this device</button>
           </div>
         </>
       )}
+    </>
+  );
+}
+
+function SourceRow({ src, onRemove }: { src: { id: string; label: string; username?: string; url?: string; fileName?: string; artists: number; tracks: number; totalPlays: number; syncedAt: number; error?: string }; onRemove: () => void }) {
+  const detail = src.username ? `@${src.username}` : src.fileName || src.url || '';
+  return (
+    <div className="ts-source">
+      <div className="ts-source-main">
+        <span className="ts-source-label">{src.label}</span>
+        <span className="ts-source-detail" title={detail}>{detail}</span>
+      </div>
+      <div className="ts-source-stats">
+        <span><Music4 size={12} /> {src.tracks}</span>
+        <span><ListMusic size={12} /> {src.artists}</span>
+        <span className={src.error ? 'ts-err' : ''} title={src.error || ''}>{src.error ? 'error' : formatRelative(src.syncedAt)}</span>
+      </div>
+      <button className="icon-btn" onClick={onRemove} aria-label={`Remove ${src.label}`} title="Remove this source"><Trash2 size={14} /></button>
+    </div>
+  );
+}
+
+function TastePanel() {
+  const lib = useLibrary();
+  const ts = useTasteSync();
+  const [provider, setProvider] = useState<SyncProvider>('lastfm');
+  const [username, setUsername] = useState('');
+  const [link, setLink] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const detected = useMemo(() => detectLinkProvider(link.trim()), [link]);
+  const busy = Boolean(ts.busy);
+  const sources = [...ts.live, ...ts.links, ...ts.files];
+
+  const addLive = async () => {
+    setError(null);
+    try { await tasteSync.addLive(provider, username); setUsername(''); toast(`${PROVIDER_LABEL[provider]} taste synced`, 'success'); }
+    catch (e: any) { setError(e?.message || 'Sync failed'); }
+  };
+  const addLink = async () => {
+    setError(null);
+    try { await tasteSync.addLink(link); setLink(''); toast('Taste seeded from that link', 'success'); }
+    catch (e: any) { setError(e?.message || 'Could not read that link'); }
+  };
+  const addFiles = async (files: FileList | File[]) => {
+    setError(null);
+    let ok = 0;
+    for (const f of Array.from(files).slice(0, 12)) {
+      try { await tasteSync.addFile(f); ok += 1; }
+      catch (e: any) { setError(e?.message || `Could not read ${f.name}`); }
+    }
+    if (ok) toast(`Imported ${ok} file${ok === 1 ? '' : 's'} into your taste profile`, 'success');
+  };
+
+  return (
+    <>
+      <div className="cloud-hero">
+        <Sparkles size={28} />
+        <div>
+          <h3>Bring your listening history from anywhere.</h3>
+          <p>Three ways in — paste a <b>share link</b>, connect a <b>username</b> for live sync, or <b>drop an export file</b>. Everything lands in your private library as play counts, likes and follows, so your mixes, Home and Library learn your taste in seconds.</p>
+        </div>
+      </div>
+
+      {/* 1 — Live continuous sync */}
+      <div className="settings-section ts-card">
+        <h3><Radio size={17} /> Live continuous sync <span className="ts-badge">auto {ts.intervalMinutes}m</span></h3>
+        <div className="setting-desc" style={{ marginBottom: 12 }}>Connect your Last.fm or ListenBrainz username once — Vinyl keeps pulling your scrobbles in the background.</div>
+        <div className="ts-row">
+          <select className="select" value={provider} onChange={(e) => setProvider(e.target.value as SyncProvider)} style={{ width: 160 }} aria-label="Taste sync provider">
+            <option value="lastfm">Last.fm</option>
+            <option value="listenbrainz">ListenBrainz</option>
+          </select>
+          <input
+            className="input"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder={provider === 'lastfm' ? 'Last.fm username' : 'ListenBrainz username'}
+            aria-label="Username"
+            onKeyDown={(e) => { if (e.key === 'Enter' && username.trim()) addLive(); }}
+            style={{ flex: '1 1 200px' }}
+          />
+          <button className="btn" onClick={addLive} disabled={busy || !username.trim()}>
+            {ts.busy?.startsWith('live:') ? <RefreshCw size={15} className="vinyl-spin" /> : <Radio size={15} />} Connect
+          </button>
+        </div>
+        <div className="ts-toggle-row">
+          <label className="switch"><input type="checkbox" checked={ts.autoSync} onChange={(e) => tasteSync.setAutoSync(e.target.checked)} /><span className="slider" /></label>
+          <span className="setting-desc">Keep syncing in the background every</span>
+          <select className="select" value={ts.intervalMinutes} onChange={(e) => tasteSync.setIntervalMinutes(Number(e.target.value))} style={{ width: 100 }} aria-label="Live sync interval">
+            {[5, 15, 30, 60, 180].map((m) => <option key={m} value={m}>{m} min</option>)}
+          </select>
+        </div>
+        {ts.live.length > 0 && (
+          <div className="ts-list">
+            {ts.live.map((s) => <SourceRow key={s.id} src={s} onRemove={() => tasteSync.removeSource(s.id)} />)}
+          </div>
+        )}
+      </div>
+
+      {/* 2 — 1-paste share link */}
+      <div className="settings-section ts-card">
+        <h3><Link2 size={17} /> 1-paste share link</h3>
+        <div className="setting-desc" style={{ marginBottom: 12 }}>Share → Copy link from a public Spotify, YouTube Music, Apple Music or Deezer playlist or artist page.</div>
+        <div className="ts-row">
+          <input
+            className="input"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="https://open.spotify.com/playlist/…"
+            aria-label="Playlist share link"
+            onKeyDown={(e) => { if (e.key === 'Enter' && link.trim()) addLink(); }}
+            style={{ flex: '1 1 260px' }}
+          />
+          <button className="btn" onClick={addLink} disabled={busy || !link.trim()}>
+            {ts.busy?.startsWith('link:') ? <RefreshCw size={15} className="vinyl-spin" /> : <Link2 size={15} />} Seed taste
+          </button>
+        </div>
+        <div className="ts-provider-chips">
+          {(['spotify', 'youtube', 'applemusic', 'deezer'] as const).map((p) => (
+            <span key={p} className={`ts-chip ${detected === p ? 'active' : ''}`}>{PROVIDER_LABEL[p]}</span>
+          ))}
+        </div>
+        {ts.links.length > 0 && (
+          <div className="ts-list">
+            {ts.links.map((s) => <SourceRow key={s.id} src={s} onRemove={() => tasteSync.removeSource(s.id)} />)}
+          </div>
+        )}
+      </div>
+
+      {/* 3 — Local file drop */}
+      <div className="settings-section ts-card">
+        <h3><FileUp size={17} /> Drop an export file</h3>
+        <div
+          className={`ts-drop ${dragOver ? 'over' : ''}`}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files); }}
+          onClick={() => fileRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click(); } }}
+        >
+          <FileUp size={22} />
+          <div>
+            <strong>Drop files here, or tap to choose</strong>
+            <span>Spotify <code>StreamingHistory_music*.json</code> / <code>YourLibrary.json</code> · Exportify CSV · Apple Music XML/CSV · YouTube Music Takeout CSV/JSON</span>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json,.csv,.xml,.txt,application/json,text/csv,text/xml"
+            multiple
+            hidden
+            onChange={(e) => { if (e.target.files?.length) addFiles(e.target.files); e.target.value = ''; }}
+          />
+        </div>
+        {ts.files.length > 0 && (
+          <div className="ts-list">
+            {ts.files.map((s) => <SourceRow key={s.id} src={s} onRemove={() => tasteSync.removeSource(s.id)} />)}
+          </div>
+        )}
+      </div>
+
+      {(error || ts.lastError) && <div className="cloud-error"><AlertTriangle size={15} /> {error || ts.lastError}</div>}
+      {ts.progress && (
+        <div className="cloud-note"><RefreshCw size={14} className="vinyl-spin" /> {ts.progress.label} ({ts.progress.done}/{ts.progress.total})</div>
+      )}
+
+      <div className="settings-section">
+        <h3><CheckCircle2 size={17} /> What Vinyl learned</h3>
+        <div className="cloud-stats">
+          <div><span>Sources</span><b>{sources.length}</b></div>
+          <div><span>Last sync</span><b>{ts.lastAt ? formatRelative(ts.lastAt) : '—'}</b></div>
+          <div><span>Tracks played</span><b>{Object.values(lib.stats).reduce((n, s) => n + (s.count || 0), 0)}</b></div>
+          <div><span>Artists followed</span><b>{lib.following.length}</b></div>
+          <div><span>Liked songs</span><b><Heart size={12} /> {lib.liked.length}</b></div>
+        </div>
+        {sources.length > 0 && (
+          <button className="btn ghost" onClick={() => { if (confirm('Remove all synced external taste sources? Your own listening history stays untouched.')) tasteSync.clearAll(); }}>
+            <Trash2 size={15} /> Remove all synced sources
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function Account() {
+  const acc = useAccount();
+  const ts = useTasteSync();
+  const [tab, setTab] = useState<'cloud' | 'taste'>('cloud');
+  const sources = ts.live.length + ts.links.length + ts.files.length;
+
+  return (
+    <div style={{ maxWidth: 820 }}>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Account</h1>
+          <div className="page-sub">Cloud library sync and taste from Spotify, YouTube Music, Apple Music, Deezer, Last.fm &amp; ListenBrainz — all in one place.</div>
+        </div>
+        <StatusPill status={acc.status} />
+      </div>
+
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'cloud'} className={`tab ${tab === 'cloud' ? 'active' : ''}`} onClick={() => setTab('cloud')}>
+          <Cloud size={15} style={{ verticalAlign: -2, marginRight: 6 }} /> Cloud sync
+        </button>
+        <button role="tab" aria-selected={tab === 'taste'} className={`tab ${tab === 'taste' ? 'active' : ''}`} onClick={() => setTab('taste')}>
+          <Sparkles size={15} style={{ verticalAlign: -2, marginRight: 6 }} /> Taste sync
+          {sources > 0 && <span className="ts-count">{sources}</span>}
+        </button>
+      </div>
+
+      {tab === 'cloud' ? <CloudPanel /> : <TastePanel />}
     </div>
   );
 }

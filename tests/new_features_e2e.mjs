@@ -365,19 +365,27 @@ console.log('\n── 1. Enlarged Vinyl Cover, Outward Tonearm on Black Border &
     return `cover=${Math.round(gStart.coverRatio * 100)}% · pivot=${gStart.pivotDistRatio.toFixed(2)}R (outside) · outward r/R: ${gStart.stylusDistRatio.toFixed(2)} → ${gMid.stylusDistRatio.toFixed(2)} → ${gEnd.stylusDistRatio.toFixed(2)}`;
   });
 
-  await check('Feature 9 (Listen Together) & Feature 12 (Mini-Player) are visibly rendered in Topbar, Sidebar, FullPlayer & PlayerBar', async () => {
+  await check('Feature 9 (Listen Together) stays in nav; Feature 2 (Mini-Player) lives ONLY in PlayerBar + Settings', async () => {
     assert(await page.locator('.full-player.open .fp-pill:has-text("Listen Together")').isVisible(), 'Listen Together pill missing in FullPlayer');
-    assert(await page.locator('.full-player.open .fp-pill:has-text("Mini-Player")').isVisible(), 'Mini-Player pill missing in FullPlayer');
+    assert(await page.locator('.full-player.open .fp-pill:has-text("Mini-Player")').count() === 0, 'Mini-Player pill must be removed from FullPlayer');
     await page.locator('.fp-header button[aria-label="Close"]').click();
     await page.waitForTimeout(250);
 
     assert(await page.locator('.topbar-right button:has-text("Listen Together")').isVisible(), 'Listen Together chip missing in Topbar');
-    assert(await page.locator('.topbar-right button:has-text("Mini-Player")').isVisible(), 'Mini-Player chip missing in Topbar');
+    assert(await page.locator('.topbar-right button[aria-label="Mini-Player"]').count() === 0, 'Mini-Player must be removed from Topbar');
     assert(await page.locator('.sidebar-nav button:has-text("Listen Together")').isVisible(), 'Listen Together item missing in Sidebar');
-    assert(await page.locator('.sidebar-nav button:has-text("Mini-Player")').isVisible(), 'Mini-Player item missing in Sidebar');
+    assert(await page.locator('.sidebar-nav button:has-text("Mini-Player")').count() === 0, 'Mini-Player must be removed from Sidebar');
     assert(await page.locator('.pb-right button[aria-label="Listen Together"]').isVisible(), 'Listen Together icon missing in PlayerBar');
     assert(await page.locator('.pb-right button[aria-label="Mini player"]').isVisible(), 'Mini-Player icon missing in PlayerBar');
-    return 'visible across Topbar, Sidebar, FullPlayer & PlayerBar';
+
+    // Settings exposes the auto-mini-player toggle, enabled by default.
+    await page.locator('.sidebar-nav button:has-text("Settings")').click();
+    await page.waitForSelector('.setting-label:has-text("Auto mini-player when minimized")', { timeout: 5000 });
+    const autoOn = await page.locator('.setting-row:has-text("Auto mini-player when minimized") input[type="checkbox"]').isChecked();
+    assert(autoOn, 'autoMiniPlayer must default to ON');
+    await page.goto(BASE + '/#/playlist/playlist%3Afeat', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 10000 });
+    return 'nav tabs clean · Mini player kept in PlayerBar · Settings toggle ON';
   });
 
   await check('56-bar Waveform, Karaoke Spans, AutoEQ, Scrobbling, Importer, Offline Vault & PiP Window', async () => {
@@ -394,12 +402,14 @@ console.log('\n── 1. Enlarged Vinyl Cover, Outward Tonearm on Black Border &
     await page.locator('.fp-tab-body select.select').first().selectOption('airpods-pro-2');
     await page.waitForSelector('text=Clipping-safe headroom active', { timeout: 3000 });
 
-    // Launch OS documentPictureInPicture directly from FullPlayer's Mini-Player pill!
-    await page.locator('.full-player.open .fp-pill:has-text("Mini-Player")').click();
+    // Launch OS documentPictureInPicture from the PlayerBar's Mini player button.
+    await page.locator('.fx-close-fullplayer, .fp-header button[aria-label="Close"]').first().click();
+    await page.waitForTimeout(250);
+    await page.locator('.pb-right button[aria-label="Mini player"]').click();
     await page.waitForSelector('#__mock_pip_iframe', { timeout: 4000 });
-    await page.locator('.topbar-right button[aria-label="Mini-Player"]').click();
-    await page.waitForTimeout(150);
-    assert(await page.locator('#__mock_pip_iframe').count() === 0, 'closing Mini-Player from Topbar works');
+    await page.locator('.pb-right button[aria-label="Mini player"]').click();
+    await page.waitForTimeout(250);
+    assert(await page.locator('#__mock_pip_iframe').count() === 0, 'closing Mini-Player from PlayerBar works');
 
     await page.waitForTimeout(5400);
     // Advance track so final listen flush dispatches scrobble past 5s threshold
@@ -490,8 +500,10 @@ console.log('\n── 2. Mobile 360x740 Karaoke Multi-Line Scroll Stability & Mo
   });
 
   await check('Mobile Feature 9 (Topbar/FullPlayer Listen Together) & Feature 12 (Draggable Floating Mini-Player)', async () => {
-    // Tap Mini-Player pill inside mobile FullPlayer -> auto-minimizes sheet & pins draggable Floating Mini-Player!
-    await mobile.locator('.full-player.open .fp-pill:has-text("Mini-Player")').click();
+    // Mini-Player button in the mobile PlayerBar pins the draggable Floating Mini-Player.
+    await mobile.locator('.full-player.open .fp-header button[aria-label="Close"]').click();
+    await mobile.waitForTimeout(250);
+    await mobile.locator('.pb-right button[aria-label="Mini player"]').click();
     await mobile.waitForSelector('.floating-pip', { timeout: 4000 });
     await mobile.waitForTimeout(350);
 
@@ -506,6 +518,12 @@ console.log('\n── 2. Mobile 360x740 Karaoke Multi-Line Scroll Stability & Mo
     assert(pipMetrics.visible, `Floating Mini-Player out of bounds on mobile: ${JSON.stringify(pipMetrics)}`);
     assert(['Veridis Quo', 'Digital Love'].includes(pipMetrics.title), `expected current song in Floating Mini-Player, got "${pipMetrics.title}"`);
     assert(pipMetrics.overflow === 0, `expected 0px overflow with Floating Mini-Player open, got ${pipMetrics.overflow}px`);
+
+    // Take the floating player out of the way so it never covers the toolbar.
+    await mobile.locator('.floating-pip button[aria-label="Close mini-player"]').click().catch(async () => {
+      await mobile.evaluate(() => window.dispatchEvent(new Event('vinyl:close-mini')));
+    });
+    await mobile.waitForTimeout(200);
 
     // Tap mobile Topbar Listen Together icon -> opens Listen Together modal cleanly!
     await mobile.locator('.topbar-right button.mobile-only[aria-label="Listen Together"]').click();

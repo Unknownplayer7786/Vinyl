@@ -159,12 +159,12 @@ export function initAutoSync(): () => void {
   if (onlineHandler) window.removeEventListener('online', onlineHandler);
 
   if (s.autoSync) {
-    const interval = Math.max(5, s.syncIntervalMinutes) * 60000;
+    const interval = Math.max(1, s.syncIntervalMinutes || 5) * 60000;
     loopTimer = setInterval(() => { runSync({ silent: true }); }, interval);
     focusHandler = () => {
       const st = library.getSnapshot();
       if (!st.settings.autoSync || st.sync.running) return;
-      if (Date.now() - st.sync.lastAt > Math.max(5, st.settings.syncIntervalMinutes) * 60000 * 0.5) runSync({ silent: true });
+      if (Date.now() - st.sync.lastAt > Math.max(1, st.settings.syncIntervalMinutes || 5) * 60000 * 0.5) runSync({ silent: true });
     };
     onlineHandler = () => { runSync({ silent: true }); };
     window.addEventListener('focus', focusHandler);

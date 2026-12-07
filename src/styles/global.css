@@ -1586,3 +1586,300 @@ html[data-animations="false"] .fp-tonearm { transition: none; }
 }
 
 
+
+/* ==================================================================
+   Smoothness, context menu, splash, notch island, hero platter, taste
+   ================================================================== */
+
+/* ---------- 60 fps tiles: no per-tile backdrop-filter ---------- */
+/* Blurring every card over three animated 62vw ambient layers forced a
+   full-viewport repaint each frame. Tiles now use a solid-but-layered
+   translucent fill (identical look) that the compositor can cache. */
+.card, .suggestion-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  contain: layout style paint;
+  will-change: transform;
+  transform: translateZ(0);
+  transition: transform .18s var(--ease-out), background .16s linear,
+              border-color .16s linear, box-shadow .18s linear;
+}
+.card:hover, .suggestion-card:hover { transform: translate3d(0, -4px, 0); }
+/* Stop the art zoom (a 4th compositor layer per tile) on weak devices. */
+[data-perf="lite"] .card:hover .card-art,
+[data-perf="lite"] .suggestion-card:hover .suggestion-art { transform: none; }
+[data-perf="lite"] .card, [data-perf="lite"] .suggestion-card { will-change: auto; }
+[data-perf="lite"] .ambient-bg span { animation: none !important; }
+[data-perf="balanced"] .ambient-bg span:nth-child(3) { animation: none !important; }
+
+/* Off-thread decorative work pauses while the viewport is actually moving. */
+html[data-scrolling="true"] .ambient-bg span { animation-play-state: paused; }
+html[data-scrolling="true"] .hero-art.vinyl-spin { animation-play-state: paused; }
+
+/* Long grids skip rendering off-screen rows entirely. */
+.card-grid > .card { content-visibility: auto; contain-intrinsic-size: auto 260px; }
+
+/* ---------- Hero platter: GPU-only circular spin ---------- */
+.hero-art-wrap {
+  position: relative; flex-shrink: 0; width: 148px; height: 148px;
+  border-radius: 50%;
+  /* The static shadow lives on the wrapper so the rotating element itself
+     never repaints it — the disc is a pure compositor transform. */
+  box-shadow: 0 20px 44px -18px rgba(0, 0, 0, .8);
+  transform: translateZ(0);
+}
+.hero-art-wrap::after {
+  content: ''; position: absolute; inset: 12%; border-radius: 50%;
+  background: radial-gradient(circle, rgba(0,0,0,.42) 0 18%, transparent 19%),
+              radial-gradient(circle, transparent 0 62%, rgba(0,0,0,.35) 63% 64%, transparent 65%);
+  pointer-events: none;
+}
+.hero-art.vinyl-spin {
+  width: 100%; height: 100%; border-radius: 50%; object-fit: cover;
+  box-shadow: none;
+  animation: spin 7.5s linear infinite;
+  transform: rotate3d(0, 0, 1, 0deg);
+  backface-visibility: hidden;
+  will-change: transform;
+}
+.hero-art.vinyl-spin.hero-paused,
+html[data-animations="false"] .hero-art.vinyl-spin { animation-play-state: paused; }
+[data-perf="lite"] .hero-art.vinyl-spin { animation-duration: 14s; }
+
+/* ---------- Startup splash: pure black, logo only ---------- */
+.startup-splash {
+  position: fixed; inset: 0; z-index: 4000;
+  background: #000000;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 1; transition: opacity .42s var(--ease-out);
+  will-change: opacity;
+}
+.startup-splash.fading { opacity: 0; pointer-events: none; }
+.startup-splash-logo {
+  width: clamp(96px, 26vw, 168px); height: auto;
+  filter: drop-shadow(0 0 28px rgba(255, 255, 255, .10));
+  animation: startup-logo-breathe 1.6s var(--ease-out) infinite alternate;
+}
+@keyframes startup-logo-breathe {
+  from { opacity: .82; transform: scale(.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .startup-splash-logo { animation: none; }
+}
+
+/* ---------- Full player: whole top area pulls down ---------- */
+.fp-top-drag-zone {
+  position: relative; z-index: 3;
+  touch-action: none;      /* the top strip owns the vertical gesture */
+  -webkit-user-select: none; user-select: none;
+  cursor: grab;
+}
+.fp-top-drag-zone:active { cursor: grabbing; }
+.fp-top-drag-zone .fp-header { touch-action: none; }
+.fp-top-drag-zone::before {
+  content: ''; position: absolute; left: 0; right: 0; top: -80px; height: 80px;
+}
+@media (max-height: 520px) { .fp-top-drag-zone { touch-action: pan-x; } }
+
+/* ---------- iOS Dynamic Island / Android live media pill ---------- */
+.floating-pip.notch-island {
+  /* Docked just under the app's own top bar so it behaves like the phone's
+     Dynamic Island/live-media pill without ever covering the toolbar. */
+  top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h, 56px) + 8px);
+  left: 50%; right: auto; bottom: auto;
+  transform: translate3d(-50%, 0, 0);
+  width: min(268px, calc(100vw - 28px));
+  border-radius: 22px;
+  padding: 0;
+  background: rgba(10, 9, 14, .92);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .1);
+  animation: notch-drop .34s var(--ease-out);
+}
+@keyframes notch-drop {
+  from { opacity: 0; transform: translate3d(-50%, -18px, 0) scale(.94); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+}
+.floating-pip.notch-island .fpip-top { padding: 7px 9px 7px 8px; gap: 9px; }
+.floating-pip.notch-island .fpip-disc { width: 34px; height: 34px; }
+.floating-pip.notch-island .fpip-wave { height: 16px; }
+.floating-pip.notch-island .fpip-title { font-size: 12.5px; }
+.floating-pip.notch-island .fpip-artist { font-size: 11px; }
+
+.fpip-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; }
+.fpip-wave i {
+  display: block; width: 2.5px; border-radius: 2px;
+  background: var(--accent); height: 30%; opacity: .55;
+  transition: height .18s var(--ease-out), opacity .18s linear;
+}
+.fpip-wave.live i { opacity: 1; animation: fpip-wave-bounce .9s ease-in-out infinite; }
+.fpip-wave.live i:nth-child(2) { animation-delay: .12s; }
+.fpip-wave.live i:nth-child(3) { animation-delay: .26s; }
+.fpip-wave.live i:nth-child(4) { animation-delay: .38s; }
+@keyframes fpip-wave-bounce {
+  0%, 100% { height: 22%; }
+  50% { height: 100%; }
+}
+
+/* ---------- Global context menu ---------- */
+.global-ctx {
+  min-width: 236px; padding: 6px;
+  animation: ctx-in .13s var(--ease-out);
+  backdrop-filter: none;
+}
+@keyframes ctx-in { from { opacity: 0; transform: scale(.97) translateY(-3px); } to { opacity: 1; transform: none; } }
+.global-ctx .ctx-head {
+  display: flex; gap: 10px; align-items: center; padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--border); margin-bottom: 4px;
+}
+.global-ctx .ctx-head img {
+  width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
+  background: var(--surface2);
+}
+.global-ctx .ctx-head > svg { color: var(--muted); flex-shrink: 0; }
+.global-ctx .ctx-title {
+  font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.global-ctx .ctx-sub {
+  font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.global-ctx .ctx-foot {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px 3px;
+  font-size: 10.5px; letter-spacing: .5px; text-transform: uppercase; color: var(--muted);
+}
+.ctx-item:disabled { opacity: .5; }
+
+/* ---------- Frequent-artist spotlights (Home) ---------- */
+.spot-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.spot-avatar {
+  width: 48px; height: 48px; border-radius: 50%; flex-shrink: 0; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--surface2); color: var(--muted);
+  border: 2px solid color-mix(in srgb, hsl(var(--spot-hue, 265) 80% 60%) 60%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, hsl(var(--spot-hue, 265) 80% 60%) 16%, transparent);
+}
+.spot-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.spot-meta { display: flex; flex-direction: column; min-width: 0; }
+.spot-name {
+  font-size: 15px; font-weight: 800; letter-spacing: -.2px; color: var(--text);
+  text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw;
+}
+.spot-name:hover { text-decoration: underline; }
+.spot-sub { font-size: 12px; color: var(--muted); }
+.spot-actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+.spot-actions .btn.is-following { color: var(--accent); border-color: var(--glass-border-accent); }
+.spot-albums {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(104px, 1fr);
+  gap: 10px; margin-top: 14px; overflow-x: auto; padding-bottom: 4px;
+  scrollbar-width: thin; overscroll-behavior-x: contain;
+}
+.spot-album {
+  display: flex; flex-direction: column; gap: 6px; text-align: left;
+  padding: 8px; border-radius: var(--r-medium); background: var(--surface2);
+  transition: background .15s linear, transform .15s var(--ease-out);
+}
+.spot-album:hover { background: var(--surface3); transform: translate3d(0, -2px, 0); }
+.spot-album img { width: 100%; aspect-ratio: 1; border-radius: 8px; object-fit: cover; background: var(--surface3); }
+.spot-album-title {
+  font-size: 11.5px; font-weight: 650; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .spot-head { gap: 10px; }
+  .spot-avatar { width: 40px; height: 40px; }
+  .spot-name { max-width: 52vw; font-size: 14px; }
+  .spot-actions { width: 100%; margin-left: 0; }
+  .hero-art-wrap { width: 120px; height: 120px; }
+}
+
+/* ---------- Rich mix covers ---------- */
+.suggestion-card { --mix-hue: 265; }
+.mix-kind-pill {
+  position: absolute; left: 8px; top: 8px; z-index: 2;
+  font-size: 10px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase;
+  padding: 3px 7px; border-radius: 6px; color: #fff;
+  background: rgba(8, 6, 12, .62);
+  border: 1px solid rgba(255, 255, 255, .14);
+}
+.mix-accent-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 2;
+  background: linear-gradient(90deg,
+    hsl(var(--mix-hue, 265) 85% 60%),
+    hsl(calc(var(--mix-hue, 265) + 48) 85% 62%),
+    hsl(calc(var(--mix-hue, 265) + 310) 85% 60%));
+  opacity: .9;
+}
+
+/* ---------- Taste sync (Account) ---------- */
+.ts-card { position: relative; }
+.ts-badge {
+  margin-left: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .4px;
+  padding: 2px 7px; border-radius: 6px; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid var(--glass-border-accent); vertical-align: 2px;
+}
+.ts-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.ts-toggle-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.ts-provider-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ts-chip {
+  font-size: 11.5px; font-weight: 650; padding: 4px 10px; border-radius: var(--r-pill);
+  color: var(--muted); background: var(--surface2); border: 1px solid var(--border);
+  transition: color .15s linear, border-color .15s linear, background .15s linear;
+}
+.ts-chip.active { color: var(--accent); border-color: var(--glass-border-accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ts-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.ts-source {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 10px; background: var(--surface2); border: 1px solid var(--border);
+}
+.ts-source-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.ts-source-label { font-size: 12.5px; font-weight: 700; }
+.ts-source-detail {
+  font-size: 11.5px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px;
+}
+.ts-source-stats { display: flex; gap: 10px; align-items: center; font-size: 11.5px; color: var(--muted); flex-shrink: 0; }
+.ts-source-stats span { display: inline-flex; align-items: center; gap: 4px; }
+.ts-err { color: var(--danger); }
+.ts-drop {
+  display: flex; align-items: center; gap: 14px; padding: 20px 16px; margin-top: 12px;
+  border: 1.5px dashed var(--border-strong); border-radius: 14px; cursor: pointer;
+  background: var(--surface2); transition: border-color .15s linear, background .15s linear;
+}
+.ts-drop:hover, .ts-drop:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface2)); }
+.ts-drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface2)); }
+.ts-drop > svg { color: var(--accent); flex-shrink: 0; }
+.ts-drop strong { display: block; font-size: 13px; margin-bottom: 3px; }
+.ts-drop span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+.ts-drop code { background: var(--surface3); padding: 1px 5px; border-radius: 5px; font-size: 11px; }
+.ts-count {
+  margin-left: 6px; font-size: 10.5px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+  background: var(--accent); color: #12101a;
+}
+.artist-card .card-art-wrap { border-radius: 50% !important; }
+@media (max-width: 620px) {
+  .ts-source-stats span:nth-child(2) { display: none; }
+  .ts-source-detail { max-width: 180px; }
+  .ts-drop { flex-direction: column; text-align: center; gap: 10px; }
+}
+
+/* ---------- Frequent-artist chips (catalog-less fallback) ---------- */
+.spot-chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.spotlight-chip {
+  display: inline-flex; align-items: center; gap: 9px; padding: 7px 14px 7px 7px;
+  border-radius: var(--r-pill); background: var(--surface2); border: 1px solid var(--border);
+  transition: background .15s linear, transform .15s var(--ease-out), border-color .15s linear;
+}
+.spotlight-chip:hover {
+  background: var(--surface3);
+  border-color: color-mix(in srgb, hsl(var(--spot-hue, 265) 80% 60%) 55%, transparent);
+  transform: translate3d(0, -2px, 0);
+}
+.spotlight-chip-avatar {
+  width: 30px; height: 30px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--surface3); color: var(--muted);
+}
+.spotlight-chip-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.spotlight-chip-name { font-size: 13px; font-weight: 700; }

@@ -1,7 +1,17 @@
 import { EQ_FREQS } from '../lib/defaults';
 import { canPlayMime } from '../lib/saavn';
 import { transcodeAacToWavUrl } from '../lib/aacFallback';
+import { isIOSDevice } from '../lib/perf';
 import { StalePlayback } from './youtube';
+
+function configurePlaybackAudioSession() {
+  try {
+    const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
+    if (nav?.audioSession && nav.audioSession.type !== 'playback') {
+      nav.audioSession.type = 'playback';
+    }
+  } catch { /* ignore */ }
+}
 
 export interface AudioEvent {
   type: 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'stalled-stream';
@@ -73,16 +83,18 @@ export class AudioEngine {
   private eqEnabled = false;
   private eqBands = [0, 0, 0, 0, 0];
   private eqPreamp = 0;
-  private normalize = true;
+  private normalize = false;
   private listeners = new Set<(e: AudioEvent) => void>();
   private fadeTimer: any = null;
   private fadeInterval: any = null;
   private objectUrls: string[] = [];
   private expectPlaying = false;
+  private lastBgTransitionAt = 0;
   private rmsScratch: Float32Array<ArrayBuffer> | null = null;
 
   constructor() {
     if (typeof document === 'undefined') return;
+    configurePlaybackAudioSession();
     for (let i = 0; i < 2; i++) {
       this.webDecks.push(this.makeDeck('webaudio'));
       this.directDecks.push(this.makeDeck('direct'));
@@ -91,9 +103,28 @@ export class AudioEngine {
     w.preload = 'auto';
     w.muted = true;
     w.volume = 0;
+    w.setAttribute('playsinline', '');
+    w.setAttribute('webkit-playsinline', '');
     w.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;';
     document.body.appendChild(w);
     this.warmer = w;
+
+    // Keep iOS / mobile playback alive across Safari close, app switch, and lock screen
+    const onBgChange = () => {
+      this.lastBgTransitionAt = Date.now();
+      if (!this.expectPlaying) return;
+      configurePlaybackAudioSession();
+      if (this.ctx && (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')) {
+        this.ctx.resume().catch(() => {});
+      }
+      const live = this.live();
+      if (live && live.audio.paused && !live.audio.ended && !live.settling) {
+        live.audio.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onBgChange);
+    window.addEventListener('pagehide', onBgChange);
+    window.addEventListener('pageshow', onBgChange);
   }
 
   private clearStallWatch(deck: Deck) {
@@ -177,6 +208,10 @@ export class AudioEngine {
   private makeDeck(kind: 'webaudio' | 'direct'): Deck {
     const audio = document.createElement('audio');
     audio.preload = 'auto';
+    (audio as any).playsInline = true;
+    audio.setAttribute('playsinline', '');
+    audio.setAttribute('webkit-playsinline', '');
+    audio.setAttribute('x-webkit-airplay', 'allow');
     if (kind === 'webaudio') audio.crossOrigin = 'anonymous';
     audio.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;';
     document.body.appendChild(audio);
@@ -244,9 +279,21 @@ export class AudioEngine {
       this.clearStallWatch(deck);
       // HTML5 media fires `pause` right before `ended` when a track finishes
       // naturally — suppress that so we don't flicker paused before advancing.
-      if (isCurrent() && !deck.settling && !audio.ended) {
-        this.emit({ type: 'paused' });
+      if (!isCurrent() || deck.settling || audio.ended) return;
+      // On iOS Safari, swiping home or locking the phone can emit a transient
+      // browser-initiated pause while `expectPlaying` is still true (whereas
+      // lock-screen / Dynamic Island Pause calls player.pause() first, setting
+      // `expectPlaying = false`). Immediately reclaim playback so music never stops!
+      const bgWindow = (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+        || (Date.now() - this.lastBgTransitionAt < 1600);
+      if (this.expectPlaying && bgWindow && isIOSDevice()) {
+        configurePlaybackAudioSession();
+        audio.play().catch(() => {
+          if (isCurrent() && !deck.settling && !audio.ended) this.emit({ type: 'paused' });
+        });
+        return;
       }
+      this.emit({ type: 'paused' });
     });
     return deck;
   }
@@ -307,6 +354,11 @@ export class AudioEngine {
     if (this.ctx) return;
     const Ctx = window.AudioContext || (window as any).webkitAudioContext;
     this.ctx = new Ctx();
+    this.ctx.addEventListener?.('statechange', () => {
+      if (this.expectPlaying && this.ctx && (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')) {
+        this.ctx.resume().catch(() => {});
+      }
+    });
     this.preamp = this.ctx.createGain();
     this.filters = EQ_FREQS.map((f, i) => {
       const filter = this.ctx!.createBiquadFilter();
@@ -408,12 +460,12 @@ export class AudioEngine {
         cleanup();
         reject(err);
       };
-      // Hard 3.4s startup cap: if a FLAC host hasn't delivered playable data
-      // in 3.4s, fail fast so pre-resolved JioSaavn starts immediately!
+      // Crisp 2.1s startup cap: if a FLAC host hasn't delivered playable data
+      // quickly, fail fast so pre-resolved JioSaavn starts immediately!
       const hardTimer = setTimeout(() => {
         if (audio.readyState >= 2) done();
         else fail(new Error('Lossless stream startup timed out'));
-      }, 3400);
+      }, 2100);
 
       const check = () => {
         if (seq !== this.playSeq) { fail(new StalePlayback()); return; }
@@ -421,9 +473,9 @@ export class AudioEngine {
         if (audio.readyState >= 3) {
           if (!cushionStart) cushionStart = Date.now();
           const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 180;
-          const targetSec = dur <= 15 ? Math.min(1.0, dur * 0.25) : 3.2;
+          const targetSec = dur <= 15 ? Math.min(0.8, dur * 0.25) : 1.8;
           const ahead = bufferedAheadOf(audio, startAt);
-          if (ahead >= targetSec || audio.readyState >= 4 && ahead >= 2.2 || Date.now() - cushionStart >= 850) {
+          if (ahead >= targetSec || (audio.readyState >= 4 && ahead >= 1.2) || Date.now() - cushionStart >= 420) {
             done();
           }
         }
@@ -459,19 +511,20 @@ export class AudioEngine {
   async play(url: string, mime: string | undefined, crossfade = 0, corsSafe = true, startAt = 0): Promise<void> {
     const seq = ++this.playSeq;
     this.expectPlaying = true;
+    configurePlaybackAudioSession();
     // Free warmer bandwidth so 100% of connection capacity goes to active track
     this.stopWarmer();
 
     let playUrl = url;
     let playMime = mime;
+    // CRITICAL iOS BACKGROUND CONTINUITY:
+    // iOS Safari suspends AudioContext (`createMediaElementSource`) when closing
+    // or backgrounding the browser, muting webDecks until Control Center is used.
+    // Using native hardware `directDecks` on iOS whenever EQ/Normalize DSP is off
+    // keeps `AVAudioSessionCategoryPlayback` uninterrupted across browser close & lock!
+    const useWebAudio = corsSafe && (!isIOSDevice() || this.eqEnabled || this.normalize);
 
     if (corsSafe) {
-      this.ensureCtx();
-      if (this.ctx!.state === 'suspended') {
-        try { await this.ctx!.resume(); } catch { /* ignore */ }
-      }
-      if (seq !== this.playSeq) throw new StalePlayback();
-
       const needsWasmAac =
         Boolean(mime && /mp4|aac|m4a/i.test(mime)) &&
         !url.startsWith('data:') &&
@@ -488,12 +541,20 @@ export class AudioEngine {
       }
     }
 
+    if (useWebAudio) {
+      this.ensureCtx();
+      if (this.ctx!.state === 'suspended' || (this.ctx!.state as string) === 'interrupted') {
+        try { await this.ctx!.resume(); } catch { /* ignore */ }
+      }
+      if (seq !== this.playSeq) throw new StalePlayback();
+    }
+
     clearTimeout(this.fadeTimer);
     clearInterval(this.fadeInterval);
 
     const oldDeck = this.currentDeck;
     let deck: Deck;
-    if (corsSafe) {
+    if (useWebAudio) {
       this.webIdx = 1 - this.webIdx;
       deck = this.webDecks[this.webIdx];
     } else {

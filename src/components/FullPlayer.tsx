@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic, Users, PictureInPicture2 } from 'lucide-react';
+import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic, Users } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library, useSettings } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
 import { extractPalette, type AlbumPalette } from '../lib/color';
 import { useListenRoom } from '../lib/listenTogether';
-import { toggleMiniPlayer, useMiniPlayer, getMiniPlayerSnapshot } from '../lib/pip';
 import LyricsPanel from './LyricsPanel';
 import QueuePanel from './QueuePanel';
 import EqPanel from './EqPanel';
@@ -21,11 +20,12 @@ export default function FullPlayer() {
   const settings = useSettings();
   const ui = useUI();
   const room = useListenRoom();
-  const mini = useMiniPlayer();
   const t = snap.current;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [palette, setPalette] = useState<AlbumPalette | null>(null);
-  const drag = useRef<{ startY: number; lastY: number; lastT: number; v: number; p: number; pointerId: number; active: boolean } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const leftRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ startX: number; startY: number; lastY: number; lastT: number; v: number; p: number; pointerId: number; active: boolean; fromBody: boolean } | null>(null);
   // Keep the body mounted through the close transition, then unmount it: a
   // closed sheet must not run lyrics timers, a long queue or a canvas loop.
   const [renderBody, setRenderBody] = useState(ui.fullPlayerOpen);
@@ -48,7 +48,7 @@ export default function FullPlayer() {
   const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
   const bufferedPct = dur > 0 ? Math.min(100, ((snap.time + (snap.bufferedAhead || 0)) / dur) * 100) : pct;
 
-  const DRAG_SLOP = 8;
+  const DRAG_SLOP = 6;
   const setSheetP = (p: number) => {
     document.documentElement.style.setProperty('--sheet-p', String(p));
     if (drag.current) drag.current.p = p;
@@ -60,18 +60,57 @@ export default function FullPlayer() {
     if (!d.active) return;
     delete document.documentElement.dataset.sheetDragging;
     if (!commit) { setSheetP(1); return; }
-    if (d.p < 0.72 || d.v > 0.5) ui.setFullPlayerOpen(false);
+    if (d.p < 0.78 || d.v > 0.42) ui.setFullPlayerOpen(false);
     else setSheetP(1);
   }, [ui]);
 
-  const onDragStart = (e: React.PointerEvent) => {
+  /**
+   * Top-edge & header drag-to-minimize:
+   * Allows pulling smoothly downward from ANYWHERE along the entire top edge,
+   * pill tab, or header region (while preserving crisp button clicks on the
+   * ChevronDown arrow and More menu).
+   */
+  const onTopZonePointerDown = (e: React.PointerEvent) => {
     if (!ui.fullPlayerOpen) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a, input, select, textarea, [role="button"], [role="slider"]')) return;
     drag.current = {
-      startY: e.clientY, lastY: e.clientY, lastT: performance.now(),
-      v: 0, p: 1, pointerId: e.pointerId, active: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastY: e.clientY,
+      lastT: performance.now(),
+      v: 0,
+      p: 1,
+      pointerId: e.pointerId,
+      active: false,
+      fromBody: false,
+    };
+  };
+
+  /**
+   * Secondary overscroll pull-down from upper sheet body when scrollTop === 0
+   * (excluding turntable disc scrub, sliders, lyrics scroll, and buttons).
+   */
+  const onUpperBodyPointerDown = (e: React.PointerEvent) => {
+    if (!ui.fullPlayerOpen) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('button, a, input, select, textarea, .fp-vinyl-disc, .fp-right, [role="button"], [role="slider"]')) return;
+    const bodyScroll = bodyRef.current?.scrollTop || 0;
+    const leftScroll = leftRef.current?.scrollTop || 0;
+    if (bodyScroll > 2 || leftScroll > 2) return;
+    drag.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      lastY: e.clientY,
+      lastT: performance.now(),
+      v: 0,
+      p: 1,
+      pointerId: e.pointerId,
+      active: false,
+      fromBody: true,
     };
   };
 
@@ -79,18 +118,25 @@ export default function FullPlayer() {
     const move = (e: PointerEvent) => {
       const d = drag.current;
       if (!d || e.pointerId !== d.pointerId) return;
-      const dy = Math.max(0, e.clientY - d.startY);
+      const dx = Math.abs(e.clientX - d.startX);
+      const dyRaw = e.clientY - d.startY;
       if (!d.active) {
-        if (dy < DRAG_SLOP) return;
+        // Abort if user is swiping horizontally or scrolling upward inside body
+        if (d.fromBody && (dyRaw < -6 || dx > Math.max(12, dyRaw * 1.1))) {
+          drag.current = null;
+          return;
+        }
+        if (dyRaw < DRAG_SLOP) return;
         d.active = true;
         document.documentElement.dataset.sheetDragging = 'true';
       }
+      const dy = Math.max(0, dyRaw);
       const now = performance.now();
       const dt = Math.max(1, now - d.lastT);
       d.v = (e.clientY - d.lastY) / dt;
       d.lastY = e.clientY;
       d.lastT = now;
-      const p = Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.85)));
+      const p = Math.max(0, Math.min(1, 1 - dy / (window.innerHeight * 0.82)));
       setSheetP(p);
     };
     const up = (e: PointerEvent) => {
@@ -108,11 +154,11 @@ export default function FullPlayer() {
       window.removeEventListener('blur', cancel);
     };
   }, [endDrag]);
+
   useEffect(() => {
     if (!ui.fullPlayerOpen) { drag.current = null; delete document.documentElement.dataset.sheetDragging; }
   }, [ui.fullPlayerOpen]);
 
-  const dragProps = { onPointerDown: onDragStart };
   const closedProps = ui.fullPlayerOpen ? {} : ({ inert: '' } as any);
   const bgStyle = palette
     ? ({
@@ -122,27 +168,27 @@ export default function FullPlayer() {
       } as React.CSSProperties)
     : undefined;
 
-  const handleLaunchMini = async () => {
-    await toggleMiniPlayer();
-    if (getMiniPlayerSnapshot().open) {
-      ui.setFullPlayerOpen(false);
-    }
-  };
-
   return (
-    <div className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`} aria-hidden={!ui.fullPlayerOpen} {...closedProps}>
+    <div
+      className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`}
+      aria-hidden={!ui.fullPlayerOpen}
+      data-ctx-track-id={t?.id || ''}
+      {...closedProps}
+    >
       <div className="fp-bg" style={bgStyle} />
-      <div className="fp-grabber" {...dragProps} aria-hidden="true" />
-      <div className="fp-header" {...dragProps}>
-        <button className="icon-btn" onClick={() => ui.setFullPlayerOpen(false)} aria-label="Close"><ChevronDown size={24} /></button>
-        <div style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.5, color: 'var(--muted)', fontWeight: 700 }}>Now playing</div>
-          <div style={{ fontSize: 13, fontWeight: 700 }}>{t?.album || 'Vinyl'}</div>
+      <div className="fp-top-drag-zone" onPointerDown={onTopZonePointerDown}>
+        <div className="fp-grabber" aria-hidden="true" />
+        <div className="fp-header">
+          <button className="icon-btn" onClick={() => ui.setFullPlayerOpen(false)} aria-label="Close"><ChevronDown size={24} /></button>
+          <div style={{ textAlign: 'center', pointerEvents: 'none' }}>
+            <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.5, color: 'var(--muted)', fontWeight: 700 }}>Now playing</div>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{t?.album || 'Vinyl'}</div>
+          </div>
+          <button className="icon-btn" onClick={(e) => t && setMenu({ x: e.clientX, y: e.clientY })} aria-label="More"><MoreHorizontal size={22} /></button>
         </div>
-        <button className="icon-btn" onClick={(e) => t && setMenu({ x: e.clientX, y: e.clientY })} aria-label="More"><MoreHorizontal size={22} /></button>
       </div>
-      {renderBody && <div className="fp-body">
-        <div className="fp-left">
+      {renderBody && <div className="fp-body" ref={bodyRef} onPointerDown={onUpperBodyPointerDown}>
+        <div className="fp-left" ref={leftRef}>
           <VinylTurntable
             track={t}
             playing={snap.playing}
@@ -200,15 +246,6 @@ export default function FullPlayer() {
             >
               <Users size={14} />
               <span>{room.active ? `Room ${room.code}` : 'Listen Together'}</span>
-            </button>
-            <button
-              type="button"
-              className={`chip fp-pill ${mini.open ? 'active' : ''}`}
-              onClick={handleLaunchMini}
-              aria-label="Mini-Player"
-            >
-              <PictureInPicture2 size={14} />
-              <span>{mini.open ? 'Mini On' : 'Mini-Player'}</span>
             </button>
             {settings.showCodecInfo && snap.codec && (
               <span className={`badge ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Audio source">{snap.codec}</span>

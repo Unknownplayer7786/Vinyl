@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Shuffle, Sparkles, TrendingUp, Clock, RefreshCw, Cloud, CloudOff, Search as SearchIcon, ChevronLeft, ChevronRight, Radio } from 'lucide-react';
+import { Play, Shuffle, Sparkles, TrendingUp, Clock, RefreshCw, Cloud, CloudOff, Search as SearchIcon, ChevronLeft, ChevronRight, Radio, Disc3, UserPlus, UserCheck } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { useAccount } from '../state/account';
 import { player } from '../player/controller';
@@ -12,7 +12,8 @@ import TrackRow from '../components/TrackRow';
 import { shuffleArray } from '../lib/format';
 import { useSuggestions, saveSuggestion } from '../lib/recommend';
 import SuggestionCard, { SuggestionSkeleton } from '../components/SuggestionCard';
-import { useHomeFeed, refreshHomeFeed } from '../lib/feed';
+import { useHomeFeed, refreshHomeFeed, type ArtistSpotlight } from '../lib/feed';
+import { hasTasteSignal, buildTasteProfile, frequentArtists } from '../lib/taste';
 import { toast } from '../state/toast';
 
 function CardSkeletons({ n = 6 }: { n?: number }) {
@@ -77,19 +78,160 @@ function Rail({ tracks, onPlay }: { tracks: Track[]; onPlay: (i: number) => void
   );
 }
 
+/**
+ * Lightweight fallback for a frequented artist whose catalog could not be
+ * fetched (offline / all catalog mirrors down). No radio button, because there
+ * is genuinely nothing to stream — the chip just takes you to the artist.
+ */
+function SpotlightChips({ artists, onOpen }: { artists: { key: string; name: string; avatar?: string; hue: number }[]; onOpen: (name: string) => void }) {
+  if (!artists.length) return null;
+  return (
+    <Section title="Your artists" action={<button className="section-link" onClick={() => navigate('/library?tab=artists')}>Library</button>}>
+      <div className="row-sub">Artists your listening keeps coming back to</div>
+      <div className="spot-chips">
+        {artists.map((a) => (
+          <button
+            key={a.key}
+            type="button"
+            className="spotlight-chip"
+            style={{ ['--spot-hue' as any]: a.hue } as React.CSSProperties}
+            onClick={() => onOpen(a.name)}
+          >
+            <span className="spotlight-chip-avatar">
+              {a.avatar ? <img src={a.avatar} alt="" loading="lazy" decoding="async" /> : <Disc3 size={16} />}
+            </span>
+            <span className="spotlight-chip-name">{a.name}</span>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * Spotify-style "more like <artist>" section: circular avatar heading, an
+ * artist radio play button, follow toggle, and rails of songs/albums.
+ */
+function ArtistSpotlightSection({ spot, onOpen }: { spot: ArtistSpotlight; onOpen: (name: string) => void }) {
+  const lib = useLibrary();
+  const followed = lib.following.some((f) => f.name.toLowerCase() === spot.name.toLowerCase());
+  const ringStyle = { ['--spot-hue' as any]: spot.hue } as React.CSSProperties;
+  return (
+    <Section
+      title=""
+      action={
+        <div className="spot-head" style={ringStyle}>
+          <button
+            type="button"
+            className="spot-avatar"
+            onClick={() => onOpen(spot.name)}
+            aria-label={`Open ${spot.name}`}
+            title={spot.name}
+          >
+            {spot.avatar ? <img src={spot.avatar} alt="" loading="lazy" decoding="async" /> : <Disc3 size={22} />}
+          </button>
+          <div className="spot-meta">
+            <button className="spot-name" onClick={() => onOpen(spot.name)}>{spot.name}</button>
+            <span className="spot-sub">
+              {spot.plays > 0 ? `${spot.plays} play${spot.plays === 1 ? '' : 's'} · ` : ''}More like {spot.name}
+            </span>
+          </div>
+          <div className="spot-actions">
+            <button className="btn small" onClick={() => { player.setShuffle(false); player.playTracks(spot.radio.length ? spot.radio : spot.songs); }}>
+              <Radio size={15} /> Artist radio
+            </button>
+            <button
+              className={`btn ghost small ${followed ? 'is-following' : ''}`}
+              onClick={() => {
+                const f = lib.following.find((x) => x.name.toLowerCase() === spot.name.toLowerCase());
+                if (f) { library.unfollowArtist(f.id); toast(`Unfollowed ${spot.name}`, 'info'); }
+                else {
+                  library.followArtist({ id: spot.channelId || `artist:${spot.key}`, name: spot.name, thumbnail: spot.avatar }, false);
+                  toast(`Following ${spot.name}`, 'success');
+                }
+              }}
+            >
+              {followed ? <UserCheck size={15} /> : <UserPlus size={15} />} {followed ? 'Following' : 'Follow'}
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <Rail tracks={spot.songs} onPlay={(i) => player.playTracks(spot.songs, i)} />
+      {spot.albums.length > 0 && (
+        <div className="spot-albums">
+          {spot.albums.slice(0, 6).map((a) => (
+            <button key={a.id} className="spot-album" onClick={() => navigate(`/album/${encodeURIComponent(a.id)}`)}>
+              {a.thumbnail ? <img src={a.thumbnail} alt="" loading="lazy" decoding="async" /> : <Disc3 size={18} />}
+              <span className="spot-album-title">{a.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 export default function Home() {
   const lib = useLibrary();
   const acc = useAccount();
   const sug = useSuggestions();
   const feed = useHomeFeed();
+  const heroRef = useRef<HTMLImageElement>(null);
+
+  // Cold-start gate (items #6 & #8): nothing personalized can render until the
+  // app has sensed genuine taste — trending charts, moods and search stay live.
+  const tasteReady = useMemo(
+    () => hasTasteSignal(lib),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lib.history.length, lib.liked.length, lib.following.length, lib.playlists.length, lib.searchHistory.length, lib.stats],
+  );
+
+  // Off-screen hero platter pause: a rect check tied to the real scroller keeps
+  // the disc off the compositor's active list the moment it leaves the viewport
+  // (IntersectionObserver alone reports a false hit when the page cannot scroll).
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el) return;
+    const scroller = el.closest('.content') as HTMLElement | null;
+    let raf = 0;
+    const evaluate = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      const visible = r.bottom > -80 && r.top < window.innerHeight + 80 && r.width > 0;
+      el.classList.toggle('hero-paused', !visible);
+    };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(evaluate); };
+    evaluate();
+    window.addEventListener('scroll', queue, { passive: true, capture: true });
+    scroller?.addEventListener('scroll', queue, { passive: true });
+    window.addEventListener('resize', queue, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', queue, true);
+      scroller?.removeEventListener('scroll', queue);
+      window.removeEventListener('resize', queue);
+    };
+  }, []);
+
+  // Frequented artists straight from the local taste profile — used when a
+  // spotlight row could not be enriched from the catalog.
+  const frequentList = useMemo(() => {
+    if (!tasteReady) return [] as { key: string; name: string; avatar?: string; hue: number }[];
+    const profile = buildTasteProfile(lib);
+    return frequentArtists(lib, profile, 6).map((a) => ({
+      key: a.key, name: a.name, avatar: a.thumbnail, hue: Math.abs(a.key.length * 47) % 360,
+    }));
+  }, [tasteReady, lib]);
 
   const quickPicks = useMemo(() => {
+    if (!tasteReady) return [];
     const ids: string[] = [];
     for (const h of lib.history) if (!ids.includes(h.trackId)) ids.push(h.trackId);
     for (const id of lib.liked) if (!ids.includes(id)) ids.push(id);
     const tracks = library.getTracks(ids).slice(0, 12);
     return shuffleArray(tracks).slice(0, 8);
-  }, [lib.history, lib.liked]);
+  }, [tasteReady, lib.history, lib.liked]);
 
   const recent = useMemo(() => {
     const seen = new Set<string>();
@@ -103,9 +245,10 @@ export default function Home() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const dailyMix = feed.rows.find((r) => r.id === 'daily') || feed.rows[0];
-  const heroTracks = dailyMix?.tracks?.length ? dailyMix.tracks : feed.trending;
+  const heroTracks = tasteReady && dailyMix?.tracks?.length ? dailyMix.tracks : feed.trending;
   const signedIn = !!acc.token;
-  const tasteLine = feed.personalized
+  const showMixes = tasteReady && (sug.suggestions.length > 0 || sug.loading);
+  const tasteLine = tasteReady && feed.personalized
     ? `Tuned to your taste${feed.topArtist ? ` · ${feed.topArtist}` : ''}${feed.topGenre ? ` · ${feed.topGenre}` : ''}`
     : 'Live charts, real artwork, and a player that learns what you love.';
 
@@ -118,17 +261,26 @@ export default function Home() {
     player.setShuffle(true);
     player.playTracks(shuffleArray(heroTracks));
   };
+  const openArtist = (name: string) => navigate(`/search?q=${encodeURIComponent(name)}&type=artists`);
 
   return (
     <div className="home">
       <div className="hero">
-        <img className="hero-art vinyl-spin" src="./vinyl.svg" alt="Vinyl" />
+        <div className="hero-art-wrap">
+          <img
+            ref={heroRef}
+            className="hero-art vinyl-spin"
+            src="./vinyl.svg"
+            alt="Vinyl"
+            decoding="async"
+          />
+        </div>
         <div className="hero-body">
           <h1>{greeting}</h1>
           <p>{tasteLine}</p>
           <div className="hero-actions">
             <button className="btn" onClick={playHero} disabled={!heroTracks.length}>
-              <Play size={17} fill="currentColor" /> {dailyMix ? 'Play your mix' : 'Play trending'}
+              <Play size={17} fill="currentColor" /> {tasteReady && dailyMix ? 'Play your mix' : 'Play trending'}
             </button>
             <button className="btn secondary" onClick={shuffleHero} disabled={!heroTracks.length}><Shuffle size={16} /> Shuffle</button>
             <button className="btn ghost" onClick={() => navigate('/search')}><SearchIcon size={16} /> Search music</button>
@@ -139,12 +291,13 @@ export default function Home() {
             ) : (
               <button className="taste-pill" onClick={() => navigate('/account')}><CloudOff size={13} /> Connect cloud to carry your taste across devices</button>
             )}
-            {feed.confidence > 0 && <span className="taste-pill quiet">{Math.round(feed.confidence * 100)}% taste confidence</span>}
+            {tasteReady && feed.confidence > 0 && <span className="taste-pill quiet">{Math.round(feed.confidence * 100)}% taste confidence</span>}
           </div>
         </div>
       </div>
 
-      {sug.suggestions.length > 0 && (
+      {/* Made for you — only once real taste exists (item #8). */}
+      {showMixes && sug.suggestions.length > 0 && (
         <Section title="Made for you" action={<button className="section-link" onClick={() => navigate('/foryou')}>See all</button>}>
           <div className="suggestion-grid">
             {sug.suggestions.slice(0, 4).map((s) => (
@@ -155,11 +308,18 @@ export default function Home() {
           </div>
         </Section>
       )}
-      {sug.loading && sug.suggestions.length === 0 && (
+      {showMixes && sug.loading && sug.suggestions.length === 0 && (
         <Section title="Made for you"><div className="suggestion-grid">{[0, 1, 2, 3].map((i) => <SuggestionSkeleton key={i} />)}</div></Section>
       )}
 
-      {feed.rows.map((row) => (
+      {tasteReady && feed.spotlights.map((spot) => (
+        <ArtistSpotlightSection key={spot.key} spot={spot} onOpen={openArtist} />
+      ))}
+      {tasteReady && !feed.spotlightsLoading && feed.spotlights.length === 0 && frequentList.length > 0 && (
+        <SpotlightChips artists={frequentList} onOpen={openArtist} />
+      )}
+
+      {tasteReady && feed.rows.map((row) => (
         <Section key={row.id} title={row.title} action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> {row.tracks.length} tracks</span>}>
           <div className="row-sub">{row.subtitle}</div>
           <Rail tracks={row.tracks} onPlay={(i) => player.playTracks(row.tracks, i)} />
@@ -216,7 +376,7 @@ export default function Home() {
         </Section>
       )}
 
-      {!quickPicks.length && !recent.length && !feed.rowsLoading && (
+      {!tasteReady && !feed.rowsLoading && (
         <div className="hint-card">
           <Clock size={18} />
           <div>

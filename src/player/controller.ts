@@ -200,21 +200,60 @@ class PlayerController {
     bind('seekbackward', (d) => this.seek(this.state.time - (d.seekOffset || 10)));
     bind('seekforward', (d) => this.seek(this.state.time + (d.seekOffset || 10)));
     bind('stop', () => this.pause());
+    try {
+      (ms as any).setActionHandler('enterpictureinpicture', () => {
+        if (library.getSnapshot().settings.autoMiniPlayer) {
+          window.dispatchEvent(new CustomEvent('vinyl:auto-pip'));
+        }
+      });
+    } catch { /* unsupported here */ }
   }
 
   private updateMediaSession() {
-    if (!('mediaSession' in navigator) || !this.state.current) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !this.state.current) return;
     const t = this.state.current;
     try {
+      if ((navigator as any).audioSession && (navigator as any).audioSession.type !== 'playback') {
+        (navigator as any).audioSession.type = 'playback';
+      }
+      const basePath = typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, '/')}`
+        : './';
+      const inferMime = (src: string): string | undefined => {
+        if (/\.webp(\?|$)/i.test(src)) return 'image/webp';
+        if (/\.jpe?g(\?|$)/i.test(src)) return 'image/jpeg';
+        if (/\.png(\?|$)/i.test(src)) return 'image/png';
+        return undefined;
+      };
+      let artwork: MediaImage[];
+      if (t.thumbnail && !t.thumbnail.endsWith('.svg')) {
+        const mime = inferMime(t.thumbnail);
+        artwork = ['96x96', '192x192', '256x256', '512x512'].map((sizes) =>
+          mime ? { src: t.thumbnail!, sizes, type: mime } : { src: t.thumbnail!, sizes },
+        );
+      } else {
+        artwork = [
+          { src: `${basePath}apple-touch-icon.png`, sizes: '180x180', type: 'image/png' },
+          { src: `${basePath}icon-192.png`, sizes: '192x192', type: 'image/png' },
+          { src: `${basePath}icon-512.png`, sizes: '512x512', type: 'image/png' },
+        ];
+      }
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title,
         artist: t.artist,
         album: t.album || 'Vinyl',
-        artwork: t.thumbnail ? [{ src: t.thumbnail, sizes: '512x512', type: 'image/png' }] : [],
+        artwork,
       });
       navigator.mediaSession.playbackState = this.state.playing ? 'playing' : 'paused';
-      if (this.state.duration > 0) {
-        navigator.mediaSession.setPositionState({ duration: this.state.duration, playbackRate: 1, position: clamp(this.state.time, 0, this.state.duration) });
+      const dur = this.state.duration || t.duration || 0;
+      if (dur > 0 && typeof navigator.mediaSession.setPositionState === 'function') {
+        const s = library.getSnapshot().settings;
+        const rate = Math.max(0.25, Math.min(4, (s.tempo || 1) * (s.pitch || 1)));
+        navigator.mediaSession.setPositionState({
+          duration: dur,
+          playbackRate: rate,
+          position: clamp(this.state.time, 0, dur),
+        });
       }
     } catch { /* ignore */ }
   }
@@ -990,7 +1029,7 @@ class PlayerController {
       if (remaining <= 0) { this.pause(); this.set({ sleepRemaining: 0 }); toast('Sleep timer finished', 'info'); }
       else this.set({ sleepRemaining: remaining });
     }
-    if (Math.floor(time) % 5 === 0) this.updateMediaSession();
+    if (Math.floor(time) % 2 === 0) this.updateMediaSession();
   }
 
   private tailSilenceTicks = 0;

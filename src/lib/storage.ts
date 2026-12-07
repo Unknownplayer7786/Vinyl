@@ -51,8 +51,33 @@ export function removeLS(key: string): void {
   try { localStorage.removeItem(LS_PREFIX + key); } catch { /* ignore */ }
 }
 
+/**
+ * Settings written by an older build can predate newer keys (autoMiniPlayer,
+ * perfMode, mixRefreshMinutes…). Values that are not the same primitive type as
+ * the current default are dropped rather than trusted, so a missing key can
+ * never silently disable a feature (e.g. the auto mini-player).
+ */
+export function sanitizeSettings(saved: Partial<Settings> | null | undefined): Settings {
+  const raw: Record<string, any> = saved && typeof saved === 'object' ? saved : {};
+  const merged: Record<string, any> = { ...DEFAULT_SETTINGS };
+  for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
+    const got = raw[key];
+    if (Array.isArray(def)) {
+      // Arrays of strings/objects are shape-checked and refined further below.
+      if (Array.isArray(got)) merged[key] = got;
+      continue;
+    }
+    if (def !== null && typeof def === 'object') {
+      if (got !== null && typeof got === 'object' && !Array.isArray(got)) merged[key] = got;
+      continue;
+    }
+    if (typeof got === typeof def) merged[key] = got;
+  }
+  return merged as Settings;
+}
+
 export function loadSettings(): Settings {
-  const saved = loadJSON<Partial<Settings>>('settings', {});
+  const saved = sanitizeSettings(loadJSON<Partial<Settings>>('settings', {}));
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
@@ -85,7 +110,11 @@ export function loadSettings(): Settings {
   };
 }
 
-export function saveSettings(s: Settings): void { saveJSON('settings', s); }
+export function saveSettings(s: Settings): void {
+  // Always persist a complete snapshot so a newer key (autoMiniPlayer, perfMode,
+  // mixRefreshMinutes) can never be missing from storage on the next boot.
+  saveJSON('settings', sanitizeSettings(s));
+}
 
 // ---------- IndexedDB blobs with in-memory fallback ----------
 export async function putFile(id: string, blob: Blob): Promise<void> {

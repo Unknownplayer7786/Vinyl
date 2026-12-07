@@ -35,10 +35,13 @@ import { initCloudSync, useAccount } from './state/account';
 import { initHomeFeed } from './lib/feed';
 import { importLocalFiles } from './lib/metadata';
 import { startListenRoom, getListenRoomSnapshot, useListenRoom } from './lib/listenTogether';
-import { toggleMiniPlayer, useMiniPlayer } from './lib/pip';
+import { initAutoMiniPlayer } from './lib/pip';
+import StartupSplash from './components/StartupSplash';
+import GlobalContextMenu from './components/GlobalContextMenu';
+import { initAdaptivePerfMonitor, syncPerfMode } from './lib/perf';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
-import { Menu, ChevronLeft, ChevronRight, Cloud, Users, PictureInPicture2 } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Cloud, Users } from 'lucide-react';
 
 function applyTheme() {
   const s = library.getSnapshot().settings;
@@ -60,7 +63,6 @@ export default function App() {
   const ui = useUI();
   const acc = useAccount();
   const room = useListenRoom();
-  const mini = useMiniPlayer();
   const [dynamicAccent, setDynamicAccent] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   // Hold the recession layer until the close transition has finished, so the
@@ -77,6 +79,9 @@ export default function App() {
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => initCloudSync(), []);
   useEffect(() => initHomeFeed(), []);
+  useEffect(() => initAutoMiniPlayer(), []);
+  useEffect(() => initAdaptivePerfMonitor(settings.perfMode), []);
+  useEffect(() => { syncPerfMode(settings.perfMode); }, [settings.perfMode]);
 
   // Auto-join Listen-Together room when invited via `#/?room=XXXXXX`
   const roomParam = route.query.get('room');
@@ -223,15 +228,6 @@ export default function App() {
               <Users size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
               {room.active ? `Room ${room.code}` : 'Listen Together'}
             </button>
-            <button
-              type="button"
-              className={`chip desktop-only ${mini.open ? 'active' : ''}`}
-              onClick={() => { void toggleMiniPlayer(); }}
-              aria-label="Mini-Player"
-            >
-              <PictureInPicture2 size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
-              {mini.open ? 'Mini On' : 'Mini-Player'}
-            </button>
             <button className="chip desktop-only topbar-extra" onClick={() => navigate('/local')}>Local files</button>
             <button className="chip desktop-only topbar-extra" onClick={() => navigate('/stats')}>Stats</button>
             <button
@@ -244,7 +240,7 @@ export default function App() {
               <Users size={19} />
               {room.active && <span className="cloud-dot" />}
             </button>
-            <button className={`icon-btn cloud-topbar ${acc.token ? 'active' : ''}`} onClick={() => navigate('/account')} aria-label="Cloud account" title={acc.token ? `Synced as ${acc.login}` : 'Cloud account'}>
+            <button className={`icon-btn cloud-topbar ${acc.token ? 'active' : ''}`} onClick={() => navigate('/account')} aria-label="Account" title={acc.token ? `Synced as ${acc.login}` : 'Account'}>
               <Cloud size={19} />
               {acc.token && <span className={`cloud-dot ${acc.status === 'error' ? 'err' : acc.status === 'syncing' ? 'busy' : ''}`} />}
             </button>
@@ -268,6 +264,8 @@ export default function App() {
       <PlaylistImportModal />
       <ListenTogetherModal />
       <FloatingMiniPlayer />
+      <GlobalContextMenu />
+      <StartupSplash />
       {dragOver && <div className="drop-overlay"><div>Drop audio files to import</div></div>}
     </div>
   );

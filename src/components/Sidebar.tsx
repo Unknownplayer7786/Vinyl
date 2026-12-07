@@ -1,21 +1,24 @@
-import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, Cloud, Server, Users, PictureInPicture2 } from 'lucide-react';
+import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, UserCheck, Server, Users } from 'lucide-react';
 import { useLibrary } from '../state/library';
+import { useAccount } from '../state/account';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
 import { useListenRoom } from '../lib/listenTogether';
-import { useMiniPlayer, toggleMiniPlayer } from '../lib/pip';
 
 export default function Sidebar() {
   const lib = useLibrary();
+  const acc = useAccount();
   const route = useRoute();
   const ui = useUI();
   const room = useListenRoom();
-  const mini = useMiniPlayer();
+  const hasExternalSync = Boolean(lib.settings.lastfmUsername?.trim() || lib.settings.listenbrainzUsername?.trim());
+  const accountSynced = Boolean(acc.token || hasExternalSync);
+
   const items = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/search', label: 'Search', icon: Search },
     { path: '/foryou', label: 'For You', icon: Sparkles },
-    { path: '/account', label: 'Cloud account', icon: Cloud },
+    { path: '/account', label: 'Account', icon: UserCheck },
     { path: '/library', label: 'Library', icon: Library },
     { path: '/stats', label: 'Stats', icon: BarChart3 },
     { path: '/settings', label: 'Settings', icon: Settings },
@@ -33,6 +36,7 @@ export default function Sidebar() {
           <button key={it.path} className={`nav-item ${active(it.path) ? 'active' : ''}`} onClick={() => go(it.path)}>
             <it.icon size={19} /> {it.label}
             {it.path === '/foryou' && lib.drops.some((d) => !d.seen) && <span className="nav-badge">{lib.drops.filter((d) => !d.seen).length}</span>}
+            {it.path === '/account' && accountSynced && <span className="nav-badge">Synced</span>}
           </button>
         ))}
         <button
@@ -41,13 +45,6 @@ export default function Sidebar() {
         >
           <Users size={19} /> Listen Together
           {room.active && <span className="nav-badge">{room.code}</span>}
-        </button>
-        <button
-          className={`nav-item ${mini.open ? 'active' : ''}`}
-          onClick={() => { ui.setSidebarOpen(false); void toggleMiniPlayer(); }}
-        >
-          <PictureInPicture2 size={19} /> Mini-Player
-          {mini.open && <span className="nav-badge">On</span>}
         </button>
       </nav>
       <div className="sidebar-section">
@@ -60,7 +57,12 @@ export default function Sidebar() {
           Liked songs <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--faint)' }}>{lib.liked.length}</span>
         </button>
         {lib.playlists.map((p) => (
-          <button key={p.id} className={`sidebar-pl ${route.path === `/playlist/${p.id}` ? 'active' : ''}`} onClick={() => go(`/playlist/${encodeURIComponent(p.id)}`)}>
+          <button
+            key={p.id}
+            data-ctx-playlist-id={p.id}
+            className={`sidebar-pl ${route.path === `/playlist/${p.id}` ? 'active' : ''}`}
+            onClick={() => go(`/playlist/${encodeURIComponent(p.id)}`)}
+          >
             {p.cover || p.trackIds[0] ? <img src={p.cover || lib.tracks[p.trackIds[0]]?.thumbnail || './vinyl.svg'} alt="" /> : <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--surface2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ListMusic size={16} /></span>}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
           </button>

@@ -27,6 +27,7 @@ export default function TrackCard({ track, onPlay }: { track: Track; onPlay?: ()
     <>
       <div
         className="card"
+        data-ctx-handled="true"
         onClick={play}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }); }}
         role="button"

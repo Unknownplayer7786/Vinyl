@@ -1,16 +1,16 @@
 {
-  "name": "Vinyl",
+  "name": "Vinyl — Open Music Player",
   "short_name": "Vinyl",
-  "description": "A beautiful, responsive web music player.",
+  "description": "Free, open-source music streaming & local audio player for the web.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0b0a0f",
+  "background_color": "#000000",
   "theme_color": "#0b0a0f",
-  "orientation": "any",
   "icons": [
-    { "src": "./vinyl.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "./apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./vinyl.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

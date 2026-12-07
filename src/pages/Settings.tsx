@@ -14,11 +14,12 @@ import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
 import { testMediaServer, type ServerStatus } from '../lib/mediaserver';
 import { networkMonitor, useNetworkQuality } from '../lib/network';
+import { getEffectivePerfTier } from '../lib/perf';
 import { AUTOEQ_PROFILES } from '../lib/autoeq';
 import { authenticateLastFm } from '../lib/scrobble';
 import { toast } from '../state/toast';
 import { navigate } from '../state/router';
-import type { MediaServerKind, ThemeMode } from '../lib/types';
+import type { MediaServerKind, PerfMode, ThemeMode } from '../lib/types';
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span className="slider" /></label>;
@@ -143,6 +144,17 @@ export default function Settings() {
         <Row label="Automix" desc="Keep the music going with related tracks"><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
         <Row label="Loudness normalization"><Toggle checked={s.normalize} onChange={(v) => set({ normalize: v })} /></Row>
         <Row label="Prefetch next track"><Toggle checked={s.prefetch} onChange={(v) => set({ prefetch: v })} /></Row>
+        <Row label="Auto mini-player when minimized" desc="Automatically float the in-screen mini-player / Picture-in-Picture when the tab goes to the background (the Mini player button in the player bar always stays)">
+          <Toggle checked={s.autoMiniPlayer} onChange={(v) => set({ autoMiniPlayer: v })} />
+        </Row>
+        <Row label="Device performance" desc={`Adaptive hardware tiering keeps scrolling at 60 fps. Detected: ${getEffectivePerfTier()}`}>
+          <select className="select" value={s.perfMode} onChange={(e) => set({ perfMode: e.target.value as PerfMode })}>
+            <option value="auto">Auto (recommended)</option>
+            <option value="high">High — full effects</option>
+            <option value="balanced">Balanced</option>
+            <option value="lite">Lite — weakest devices</option>
+          </select>
+        </Row>
         <Row label="Default volume"><Range value={Math.round(s.volume * 100)} min={0} max={100} step={1} onChange={(v) => { set({ volume: v / 100 }); player.setVolume(v / 100); }} suffix="%" /></Row>
         <Row label="Tempo"><Range value={s.tempo} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ tempo: v })} suffix="×" /></Row>
         <Row label="Pitch"><Range value={s.pitch} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ pitch: v })} suffix="×" /></Row>
@@ -162,6 +174,11 @@ export default function Settings() {
         <Row label="Taste mapping" desc="Learn artists, genres, energy and listening habits locally — no account, nothing leaves this device"><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
         <Row label="Taste memory" desc="Half-life: how fast old listening fades from your profile"><Range value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
         <Row label="Discovery intensity" desc="How much mixes favor artists you haven't heard"><Range value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
+        <Row label="Mix refresh speed" desc="How quickly Home, Made for you and artist spotlights rebuild after you play, like or sync something new">
+          <select className="select" value={s.mixRefreshMinutes} onChange={(e) => set({ mixRefreshMinutes: Number(e.target.value) })}>
+            {[1, 2, 5, 15, 60].map((m) => <option key={m} value={m}>{m === 1 ? 'Instant (1 min)' : `${m} min`}</option>)}
+          </select>
+        </Row>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
           <button className="btn secondary small" onClick={() => navigate('/foryou')}><Sparkles size={14} /> Open For You</button>
           <button className="btn ghost small" onClick={() => { if (confirm('Reset your taste profile? This clears listening history and play stats. Your library and likes are kept.')) { library.resetTaste(); refreshSuggestions(); toast('Taste profile reset', 'info'); } }}><RotateCcw size={14} /> Reset taste profile</button>
@@ -171,8 +188,10 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Radio size={17} /> Auto-sync & release radar</h3>
         <Row label="Background auto-sync" desc="Periodically check followed artists and mirrored playlists for new tracks"><Toggle checked={s.autoSync} onChange={(v) => set({ autoSync: v })} /></Row>
-        <Row label="Sync interval"><Range value={s.syncIntervalMinutes} min={5} max={360} step={5} onChange={(v) => set({ syncIntervalMinutes: v })} suffix=" min" /></Row>
-        <Row label="Sync on app start"><Toggle checked={s.syncOnStart} onChange={(v) => set({ syncOnStart: v })} /></Row>
+        <Row label="Sync interval"><select className="select" value={s.syncIntervalMinutes} onChange={(e) => set({ syncIntervalMinutes: Number(e.target.value) })}>
+            {[5, 10, 15, 30, 60, 120, 360].map((m) => <option key={m} value={m}>{m} min</option>)}
+          </select></Row>
+        <Row label="Sync on app start" desc="Minimum interval is 5 minutes; mixes refresh far faster than this"><Toggle checked={s.syncOnStart} onChange={(v) => set({ syncOnStart: v })} /></Row>
         <Row label="Followed artists" desc="New uploads from artists you follow (and top taste artists, auto-followed)"><Toggle checked={s.syncArtists} onChange={(v) => set({ syncArtists: v })} /></Row>
         <Row label="Mirrored playlists" desc="New tracks added to remote playlists saved with auto-sync"><Toggle checked={s.syncPlaylists} onChange={(v) => set({ syncPlaylists: v })} /></Row>
         <Row label="Desktop notifications" desc="Notify when new drops arrive (requires browser permission)"><Toggle checked={s.syncNotifications} onChange={async (v) => { if (v) { const ok = await requestSyncNotifications(); set({ syncNotifications: ok }); if (!ok) toast('Notifications blocked by the browser', 'error'); } else set({ syncNotifications: false }); }} /></Row>

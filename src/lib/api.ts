@@ -116,7 +116,7 @@ async function tryInstances<T>(
   const ready = clean.filter((b) => available(keyOf(b)));
   const pool = ready.length ? ready : clean;
   const timeout = opts?.timeout ?? 4500;
-  const hedgeMs = opts?.hedgeMs ?? 550;
+  const hedgeMs = opts?.hedgeMs ?? 420;
 
   if (pool.length === 1) {
     const base = pool[0];
@@ -745,12 +745,119 @@ function withBudget<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  *   2nd fallback: Piped / Invidious direct audio stream
  *   3rd fallback: Returns null -> caller falls back to YT Music / YouTube IFrame
  */
-export async function resolveDirectAudio(
+interface StartupCalibration {
+  calibrated: boolean;
+  losslessFast: boolean;
+  bestSaavnRtt: number;
+  bestLosslessRtt: number;
+}
+
+const startupCalib: StartupCalibration = {
+  calibrated: false,
+  losslessFast: true,
+  bestSaavnRtt: 0,
+  bestLosslessRtt: 0,
+};
+
+const prewarmedStreams = new Map<string, { at: number; promise: Promise<ResolvedStream | null> }>();
+const PREWARM_TTL_MS = 8 * 60_000;
+
+function isMobileClient(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) return true;
+  return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+}
+
+/**
+ * Runs during the pure-black logo boot screen (~850ms max budget) to measure
+ * real RTT against configured JioSaavn, Lossless FLAC, and Piped mirrors,
+ * demote dead/slow mirrors immediately, and calibrate the optimal format budget
+ * before the user searches or taps their first song.
+ */
+export async function calibrateStartupNetwork(maxWaitMs = 950): Promise<StartupCalibration> {
+  if (startupCalib.calibrated) return startupCalib;
+
+  const probeEndpoint = async (url: string, healthKey: string, timeoutMs: number): Promise<number> => {
+    const c = new AbortController();
+    const timer = setTimeout(() => c.abort(), timeoutMs);
+    const t0 = Date.now();
+    try {
+      const res = await fetch(url, { method: 'GET', signal: c.signal, cache: 'no-store' });
+      const rtt = Math.max(1, Date.now() - t0);
+      if (res.ok || res.status === 400 || res.status === 404) {
+        noteSuccess(healthKey);
+        networkMonitor.recordProbeSuccess(rtt);
+        return rtt;
+      }
+      noteFailure(healthKey);
+      return Infinity;
+    } catch {
+      noteFailure(healthKey);
+      return Infinity;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const saavnBases = (ctx.saavnInstances || []).filter(Boolean).slice(0, 2).map((b) => b.replace(/\/$/, ''));
+  const flacBases = (ctx.losslessInstances || []).filter(Boolean).slice(0, 2).map((b) => b.replace(/\/$/, ''));
+  const pipedBases = (ctx.pipedInstances || []).filter(Boolean).slice(0, 2).map((b) => b.replace(/\/$/, ''));
+
+  const runProbes = async () => {
+    const [saavnRtts, flacRtts] = await Promise.all([
+      Promise.all(saavnBases.map((b) => probeEndpoint(`${b}/api/search/songs?query=daft&limit=1`, `saavn:${b}`, maxWaitMs))),
+      Promise.all(flacBases.map((b) => probeEndpoint(`${b}/search?q=daft&limit=1`, `lossless:${b}`, maxWaitMs))),
+      Promise.all(pipedBases.map((b) => probeEndpoint(`${b}/trending?region=${ctx.country || 'US'}`, b, maxWaitMs))),
+    ]);
+    const bestSaavn = Math.min(...(saavnRtts.length ? saavnRtts : [Infinity]));
+    const bestFlac = Math.min(...(flacRtts.length ? flacRtts : [Infinity]));
+    startupCalib.bestSaavnRtt = Number.isFinite(bestSaavn) ? bestSaavn : 0;
+    startupCalib.bestLosslessRtt = Number.isFinite(bestFlac) ? bestFlac : 0;
+    // On mobile/iPhone, only hold playback for FLAC if the lossless mirror answered crisply (<680ms)
+    startupCalib.losslessFast = Number.isFinite(bestFlac) && bestFlac < (isMobileClient() ? 680 : 1250);
+    startupCalib.calibrated = true;
+  };
+
+  await withBudget(runProbes(), maxWaitMs, undefined);
+  startupCalib.calibrated = true;
+  return startupCalib;
+}
+
+/**
+ * Pre-resolves direct stream URLs for top search results in the background so
+ * tapping a song after searching on iPhone or Desktop starts playing in ~0ms.
+ */
+export function prewarmTrackStream(track: Track): Promise<ResolvedStream | null> {
+  if (!track?.id || track.source === 'local') return Promise.resolve(null);
+  const now = Date.now();
+  const existing = prewarmedStreams.get(track.id);
+  if (existing && now - existing.at < PREWARM_TTL_MS) return existing.promise;
+  // Prune stale entries so map stays tiny
+  if (prewarmedStreams.size > 48) {
+    for (const [k, v] of prewarmedStreams) {
+      if (now - v.at >= PREWARM_TTL_MS) prewarmedStreams.delete(k);
+    }
+  }
+  const p = resolveDirectAudioInternal(track).catch(() => null);
+  prewarmedStreams.set(track.id, { at: now, promise: p });
+  return p;
+}
+
+export function prewarmSearchTracks(tracks: Track[], count = 3): void {
+  const slice = tracks.filter((t) => t && t.source !== 'local').slice(0, count);
+  for (const t of slice) {
+    void prewarmTrackStream(t);
+  }
+}
+
+async function resolveDirectAudioInternal(
   track: Track,
   videoIdOverride?: string,
   opts?: { skipLossless?: boolean; skipSaavn?: boolean },
 ): Promise<ResolvedStream | null> {
   const net = networkMonitor.getSnapshot();
+  const mobile = isMobileClient();
   const adaptiveBypassLossless = Boolean(ctx.adaptiveQuality && net.tier !== 'fast');
   const forceCompactSaavn = Boolean(ctx.adaptiveQuality && net.tier === 'slow');
   const wantLossless = !opts?.skipLossless && losslessEnabled() && !adaptiveBypassLossless;
@@ -762,8 +869,11 @@ export async function resolveDirectAudio(
   const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
 
   if (wantLossless) {
-    // Give Lossless FLAC a crisp 2.2s window while JioSaavn + Piped warm in parallel
-    const flac = await withBudget(losslessP, 2200, null);
+    // Tighten FLAC wait on mobile/iPhone or when startup calibration saw a slow lossless endpoint
+    const flacBudgetMs = mobile
+      ? (startupCalib.calibrated && !startupCalib.losslessFast ? 720 : 1050)
+      : (startupCalib.calibrated && !startupCalib.losslessFast ? 1150 : 1750);
+    const flac = await withBudget(losslessP, flacBudgetMs, null);
     if (flac) return flac;
   }
 
@@ -780,6 +890,22 @@ export async function resolveDirectAudio(
   return ytStream ? { ...ytStream, corsSafe: true, tier: 'piped' } : null;
 }
 
+export async function resolveDirectAudio(
+  track: Track,
+  videoIdOverride?: string,
+  opts?: { skipLossless?: boolean; skipSaavn?: boolean },
+): Promise<ResolvedStream | null> {
+  // Join any in-flight or fresh prewarmed stream from Search so post-search tap takes 0ms!
+  if (!videoIdOverride && !opts?.skipLossless && !opts?.skipSaavn && track?.id) {
+    const pre = prewarmedStreams.get(track.id);
+    if (pre && Date.now() - pre.at < PREWARM_TTL_MS) {
+      const hit = await pre.promise;
+      if (hit) return hit;
+    }
+  }
+  return resolveDirectAudioInternal(track, videoIdOverride, opts);
+}
+
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {
   try {
     const data = await tryInstances(ctx.pipedInstances,
@@ -792,4 +918,10 @@ export async function relatedTracks(videoId: string, fallbackQuery: string): Pro
   return res.map((r) => r.track!).filter(Boolean);
 }
 
-export function clearApiCache() { cache.clear(); resetInstanceHealth(); }
+export function clearApiCache() {
+  cache.clear();
+  prewarmedStreams.clear();
+  startupCalib.calibrated = false;
+  startupCalib.losslessFast = true;
+  resetInstanceHealth();
+}

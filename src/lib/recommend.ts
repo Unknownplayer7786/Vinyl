@@ -10,6 +10,7 @@ import { loadJSON, saveJSON } from './storage';
 import { uid, clamp } from './format';
 import {
   buildTasteProfile, rankTracks, tasteMatch, trackGenres, GENRE_BY_ID, SLOT_LABEL, normalizeText,
+  tasteSignature, hasTasteSignal,
   type TasteProfile, type ScoreOpts, type DaySlot,
 } from './taste';
 import { mapLimit } from './syncUtils';
@@ -77,9 +78,36 @@ function set(patch: Partial<SuggestionState>) {
 export function subscribeSuggestions(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }
 export function getSuggestionState(): SuggestionState { return state; }
 
-export function coverFor(hue: number, label: string): string {
-  const initials = label.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="hsl(${hue},72%,52%)"/><stop offset="100%" stop-color="hsl(${(hue + 55) % 360},70%,30%)"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/><circle cx="150" cy="140" r="86" fill="rgba(0,0,0,.32)"/><circle cx="150" cy="140" r="62" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="2"/><circle cx="150" cy="140" r="40" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2"/><circle cx="150" cy="140" r="14" fill="rgba(255,255,255,.85)"/><text x="150" y="268" font-family="sans-serif" font-size="34" font-weight="700" fill="rgba(255,255,255,.92)" text-anchor="middle">${initials}</text></svg>`;
+export function coverFor(hue: number, label: string, subBadge = 'MIX'): string {
+  const safeTitle = label.replace(/[<>&"]/g, '').slice(0, 22);
+  const safeBadge = subBadge.replace(/[<>&"]/g, '').toUpperCase().slice(0, 14);
+  const h2 = (hue + 48) % 360;
+  const h3 = (hue + 310) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="hsl(${hue},78%,46%)"/>
+        <stop offset="55%" stop-color="hsl(${h2},70%,26%)"/>
+        <stop offset="100%" stop-color="#0d0b14"/>
+      </linearGradient>
+      <radialGradient id="orb" cx="78%" cy="24%" r="60%">
+        <stop offset="0%" stop-color="hsl(${h3},88%,64%)" stop-opacity="0.65"/>
+        <stop offset="100%" stop-color="hsl(${h3},88%,64%)" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="320" height="320" fill="url(#bg)"/>
+    <rect width="320" height="320" fill="url(#orb)"/>
+    <circle cx="236" cy="148" r="96" fill="rgba(10,8,16,0.34)" stroke="rgba(255,255,255,0.18)" stroke-width="2"/>
+    <circle cx="236" cy="148" r="66" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.8"/>
+    <circle cx="236" cy="148" r="28" fill="hsl(${hue},85%,62%)"/>
+    <circle cx="236" cy="148" r="7" fill="#0d0b14"/>
+    <rect x="22" y="22" width="${Math.max(66, safeBadge.length * 9 + 22)}" height="24" rx="12" fill="rgba(10,8,16,0.58)"/>
+    <text x="33" y="38" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="11" font-weight="800" letter-spacing="1.4" fill="#ffffff">${safeBadge}</text>
+    <rect x="0" y="228" width="320" height="92" fill="rgba(8,7,13,0.62)"/>
+    <rect x="0" y="224" width="320" height="5" fill="hsl(${hue},86%,62%)"/>
+    <text x="22" y="268" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="24" font-weight="800" fill="#ffffff">${safeTitle}</text>
+    <text x="22" y="294" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="12" font-weight="700" letter-spacing="1.2" fill="hsl(${hue},90%,76%)">MADE FOR YOU · VINYL</text>
+  </svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
@@ -639,11 +667,58 @@ async function enrichRemote(suggestions: Suggestion[], profile: TasteProfile, li
   persistSuggestions();
 }
 
-function persistSuggestions() {
-  saveJSON('suggestions', { version: 2, date: new Date().toDateString(), generatedAt: state.generatedAt, items: state.suggestions });
+let lastTasteSig = '';
+let liveRecomputeTimer: any = null;
+let liveWatcherBound = false;
+
+function persistSuggestions(sig?: string) {
+  const signature = sig ?? tasteSignature(library.getSnapshot());
+  lastTasteSig = signature;
+  saveJSON('suggestions', {
+    version: 3,
+    date: new Date().toDateString(),
+    signature,
+    generatedAt: state.generatedAt,
+    items: state.suggestions,
+  });
+}
+
+function bindLiveTasteWatcher() {
+  if (liveWatcherBound) return;
+  liveWatcherBound = true;
+  let refreshTimer: any = null;
+
+  const schedulePeriodicRefresh = () => {
+    clearTimeout(refreshTimer);
+    const s = library.getSnapshot().settings;
+    if (!s.personalization) return;
+    const ms = Math.max(1, s.mixRefreshMinutes || 1) * 60_000;
+    refreshTimer = setTimeout(() => {
+      if (hasTasteSignal(library.getSnapshot())) {
+        void ensureSuggestions(true);
+      }
+      schedulePeriodicRefresh();
+    }, ms);
+  };
+
+  schedulePeriodicRefresh();
+
+  library.subscribe(() => {
+    const snap = library.getSnapshot();
+    if (!snap.settings.personalization) return;
+    const sig = tasteSignature(snap);
+    if (sig === lastTasteSig) return;
+    clearTimeout(liveRecomputeTimer);
+    liveRecomputeTimer = setTimeout(() => {
+      if (tasteSignature(library.getSnapshot()) !== lastTasteSig) {
+        void ensureSuggestions(true);
+      }
+    }, 1200);
+  });
 }
 
 export async function ensureSuggestions(force = false): Promise<void> {
+  bindLiveTasteWatcher();
   if (ensuring) return ensuring;
   const lib = library.getSnapshot();
   if (!lib.settings.personalization) {
@@ -651,13 +726,21 @@ export async function ensureSuggestions(force = false): Promise<void> {
     return;
   }
   set({ disabled: false });
-  const today = new Date().toDateString();
-  const cached = loadJSON<{ version?: number; date: string; generatedAt: number; items: Suggestion[] }>('suggestions', { date: '', generatedAt: 0, items: [] });
-  if (!force && cached.version === 2 && cached.date === today && cached.items?.length) {
+  const currentSig = tasteSignature(lib);
+  const maxAgeMs = Math.max(1, lib.settings.mixRefreshMinutes || 1) * 60_000;
+  const cached = loadJSON<{ version?: number; date: string; signature?: string; generatedAt: number; items: Suggestion[] }>('suggestions', { date: '', generatedAt: 0, items: [] });
+  if (
+    !force &&
+    cached.version === 3 &&
+    cached.signature === currentSig &&
+    Date.now() - (cached.generatedAt || 0) < maxAgeMs &&
+    cached.items?.length
+  ) {
     const items = cached.items
       .map((s) => ({ ...s, trackIds: s.trackIds.filter((id) => lib.tracks[id]) }))
       .filter((s) => s.trackIds.length >= 3);
     if (items.length) {
+      lastTasteSig = currentSig;
       set({ suggestions: items, generatedAt: cached.generatedAt || Date.now(), loading: false });
       return;
     }
@@ -671,11 +754,12 @@ export async function ensureSuggestions(force = false): Promise<void> {
         if (charts.length) library.addTracks(charts);
       } catch { /* offline: fall through to whatever is local */ }
     }
-    const profile = buildTasteProfile(library.getSnapshot());
-    const local = buildLocalSuggestions(profile, library.getSnapshot());
+    const snapNow = library.getSnapshot();
+    const profile = buildTasteProfile(snapNow);
+    const local = buildLocalSuggestions(profile, snapNow);
     set({ suggestions: local, generatedAt: Date.now(), loading: false });
-    persistSuggestions();
-    await enrichRemote(local, profile, library.getSnapshot());
+    persistSuggestions(tasteSignature(snapNow));
+    await enrichRemote(local, profile, snapNow);
   })();
   try { await ensuring; } finally { ensuring = null; }
 }

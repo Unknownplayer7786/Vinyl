@@ -39,11 +39,21 @@ export default function SuggestionCard({ s, onPlay, onSave, onOpen, busy, neutra
 
   const getTracks = () => library.getTracks(s.trackIds);
   const showCollage = !collageBroken && Array.isArray(s.collage) && s.collage.length === 4;
+  const kindLabel =
+    s.kind === 'daily' ? 'Daily Mix'
+    : s.kind === 'slot' ? 'Daylist'
+    : s.kind === 'discover' ? 'Discover'
+    : s.kind === 'rediscover' ? 'On Repeat'
+    : s.kind === 'genre' ? 'Genre Mix'
+    : 'Made For You';
+  const hueStyle = { ['--mix-hue' as any]: s.hue } as React.CSSProperties;
 
   return (
     <>
       <div
         className="suggestion-card"
+        style={hueStyle}
+        data-ctx-handled="true"
         onClick={onOpen}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }); }}
       >
@@ -56,13 +66,16 @@ export default function SuggestionCard({ s, onPlay, onSave, onOpen, busy, neutra
                   src={url}
                   alt=""
                   loading="lazy"
+                  decoding="async"
                   onError={() => setCollageBroken(true)}
                 />
               ))}
             </div>
           ) : (
-            <img className="suggestion-art" src={s.cover} alt="" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
+            <img className="suggestion-art" src={s.cover} alt="" loading="lazy" decoding="async" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
           )}
+          <span className="mix-kind-pill">{kindLabel}</span>
+          <span className="mix-accent-bar" aria-hidden="true" />
           <span className="match-badge" title={neutral ? 'Vinyl is still learning your taste — this mix is a starting point' : 'How closely this matches your taste'}>
             {neutral ? 'Fresh mix' : `${s.match}% match`}
           </span>

@@ -229,7 +229,9 @@ console.log('\n── 1. 18-Viewport 2D Screen-Size Matrix (Desktop, Short-Lapto
     // Open Floating Mini-Player at 1440x900, drag it near bottom-right (1100, 780), then shrink window to 360x640!
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(100);
-    await page.locator('.full-player.open .fp-pill:has-text("Mini-Player")').click();
+    await page.locator('.full-player.open .fp-header button[aria-label="Close"]').click();
+    await page.waitForTimeout(240);
+    await page.locator('.pb-right button[aria-label="Mini player"]').click();
     await page.waitForSelector('.floating-pip', { timeout: 4000 });
     const box = await page.locator('.floating-pip').boundingBox();
     await page.mouse.move(box.x + 40, box.y + 20);

@@ -8,9 +8,10 @@ import { fetchLyrics, activeLineIndex } from '../lib/lyrics';
 import Artwork from './Artwork';
 
 /**
- * Draggable Floating Picture-in-Picture Mini-Player for mobile browsers,
- * iOS Safari, Android Chrome, and Firefox where OS documentPictureInPicture
- * is unavailable — ensuring Feature 12 works seamlessly on every device.
+ * Dynamic-Island Camera-Notch Capsule & Draggable Floating Mini-Player
+ * for iOS Safari, Android Chrome, Firefox, and minimized tabs.
+ * Docks cleanly at the top camera notch on mobile (with animated live audio
+ * equalizer bars) and can be dragged anywhere inside the viewport.
  */
 export default function FloatingMiniPlayer() {
   const mini = useMiniPlayer();
@@ -54,7 +55,7 @@ export default function FloatingMiniPlayer() {
       setPos((prev) => {
         if (!prev) return null;
         const w = rootRef.current?.offsetWidth || 296;
-        const h = rootRef.current?.offsetHeight || 72;
+        const h = rootRef.current?.offsetHeight || 64;
         const maxX = Math.max(8, window.innerWidth - w - 8);
         const maxY = Math.max(8, window.innerHeight - h - 8);
         const nx = Math.max(8, Math.min(maxX, prev.x));
@@ -94,7 +95,7 @@ export default function FloatingMiniPlayer() {
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
     d.moved = true;
     const w = rootRef.current?.offsetWidth || 296;
-    const h = rootRef.current?.offsetHeight || 72;
+    const h = rootRef.current?.offsetHeight || 64;
     const maxW = Math.max(8, window.innerWidth - w - 8);
     const maxH = Math.max(8, window.innerHeight - h - 8);
     setPos({
@@ -110,13 +111,13 @@ export default function FloatingMiniPlayer() {
   };
 
   const style: React.CSSProperties = pos
-    ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto' }
+    ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto', transform: 'none' }
     : {};
 
   return (
     <div
       ref={rootRef}
-      className="floating-pip"
+      className={`floating-pip ${mini.notchStyle && !pos ? 'notch-island' : ''}`}
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -134,6 +135,9 @@ export default function FloatingMiniPlayer() {
           <div className="fpip-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="fpip-sub">{lyricLine || (t ? t.artist : 'Pick a song to start')}</div>
         </div>
+        <div className={`fpip-wave ${snap.playing && !snap.loading ? 'live' : ''}`} aria-hidden="true">
+          <span /><span /><span /><span />
+        </div>
         <div className="fpip-btns">
           <button
             type="button"
@@ -141,10 +145,10 @@ export default function FloatingMiniPlayer() {
             onClick={() => player.toggle()}
             aria-label={snap.playing ? 'Pause' : 'Play'}
           >
-            {snap.playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+            {snap.playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
           </button>
           <button type="button" className="icon-btn" onClick={() => player.next()} aria-label="Next">
-            <SkipForward size={16} fill="currentColor" />
+            <SkipForward size={15} fill="currentColor" />
           </button>
           <button
             type="button"
@@ -153,7 +157,7 @@ export default function FloatingMiniPlayer() {
             aria-label="Expand player"
             title="Expand fullscreen"
           >
-            <Maximize2 size={14} />
+            <Maximize2 size={13} />
           </button>
           <button
             type="button"
@@ -162,7 +166,7 @@ export default function FloatingMiniPlayer() {
             aria-label="Close mini-player"
             title="Close mini-player"
           >
-            <X size={15} />
+            <X size={14} />
           </button>
         </div>
       </div>

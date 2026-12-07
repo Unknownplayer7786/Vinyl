@@ -20,7 +20,7 @@ export default function PlayerBar() {
   const dur = snap.duration || t?.duration || 0;
   const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
   return (
-    <div className="player-bar glass">
+    <div className="player-bar glass" data-ctx-track-id={t?.id || ''}>
       <div className="pb-mobile-progress" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
       <div className="pb-left" onClick={() => t && ui.setFullPlayerOpen(true)}>
         {t ? <Artwork className="pb-art" track={t} /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
@@ -67,10 +67,10 @@ export default function PlayerBar() {
           <Users size={17} />
         </button>
         <button
-          className={`icon-btn desktop-only ${mini.open ? 'active' : ''}`}
+          className={`icon-btn ${mini.open ? 'active' : ''}`}
           onClick={() => { void toggleMiniPlayer(); }}
           aria-label="Mini player"
-          title="Floating Mini-Player (PiP)"
+          title="Mini-Player (PiP)"
         >
           <PictureInPicture2 size={17} />
         </button>

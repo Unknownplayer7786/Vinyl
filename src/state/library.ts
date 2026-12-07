@@ -325,6 +325,35 @@ class LibraryStore {
     this.set({ sync: { ...this.state.sync, seen } });
   }
 
+  /**
+   * Bulk-apply externally synced taste (Last.fm, ListenBrainz, Spotify export…):
+   * merges play stats + history without touching the user's like/follow lists
+   * and without bumping `tasteClearedAt`, so a "clear taste" stays respected.
+   */
+  applyTasteSync(patch: { stats: Record<string, PlayStat>; history: HistoryEntry[] }) {
+    if (!patch) return;
+    const stale = this.state.tasteClearedAt || 0;
+    const history = (patch.history || []).filter((h) => h && h.at >= stale);
+    const stats: Record<string, PlayStat> = { ...this.state.stats };
+    for (const [id, s] of Object.entries(patch.stats || {})) {
+      if (!s) continue;
+      const prev = stats[id];
+      stats[id] = {
+        trackId: id,
+        count: Math.max(prev?.count || 0, s.count || 0),
+        seconds: Math.max(prev?.seconds || 0, s.seconds || 0),
+        lastPlayed: Math.max(prev?.lastPlayed || 0, s.lastPlayed || 0),
+        skips: prev?.skips || 0,
+      };
+    }
+    const seen = new Set(this.state.history.map((h) => `${h.trackId}@${h.at}`));
+    const merged = [
+      ...history.filter((h) => !seen.has(`${h.trackId}@${h.at}`)),
+      ...this.state.history,
+    ].slice(0, 1000);
+    this.set({ stats, history: merged });
+  }
+
   addSearchHistory(q: string) {
     if (!q.trim()) return;
     const list = [q, ...this.state.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 50);

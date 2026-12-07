@@ -1,5 +1,13 @@
-const CACHE = 'vinyl-shell-v14';
-const SHELL = ['./', './index.html', './vinyl.svg', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'vinyl-shell-v16';
+const SHELL = [
+  './',
+  './index.html',
+  './vinyl.svg',
+  './manifest.webmanifest',
+  './apple-touch-icon.png',
+  './icon-192.png',
+  './icon-512.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -16,7 +16,7 @@ export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: 
   const play = () => { if (onPlay) onPlay(); else player.playTrack(track); };
   return (
     <>
-      <div className={`track-row ${isCurrent ? 'playing' : ''}`} onClick={play} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
+      <div className={`track-row ${isCurrent ? 'playing' : ''}`} data-ctx-handled="true" onClick={play} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }); }}>
         <div className="num">{isCurrent && snap.playing ? <Volume2 size={15} /> : index + 1}</div>
         <Artwork className="track-thumb" track={track} />
         <div className="track-meta">

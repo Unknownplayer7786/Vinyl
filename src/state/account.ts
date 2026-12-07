@@ -24,7 +24,7 @@ export interface AccountState {
 
 const DEFAULT: AccountState = {
   token: '', owner: '', login: '', avatar: '', status: 'signed-out', error: null,
-  lastPullAt: 0, lastPushAt: 0, autoSync: true, intervalMinutes: 5, remoteSha: null, ready: true,
+  lastPullAt: 0, lastPushAt: 0, autoSync: true, intervalMinutes: 1, remoteSha: null, ready: true,
 };
 
 type Listener = () => void;

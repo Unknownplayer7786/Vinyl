@@ -54,6 +54,18 @@ class NetworkMonitor {
 
   getSnapshot = (): NetworkSnapshot => this.snap;
 
+  /**
+   * Record an explicit startup/mirror probe round-trip. Unlike noteLatency this
+   * also treats sub-8ms synthetic probes as signal so calibration stays warm.
+   */
+  recordProbeSuccess(rttMs: number) {
+    if (!isFinite(rttMs) || rttMs <= 0) return;
+    this.ewmaRtt = Math.round(this.ewmaRtt * 0.6 + Math.max(1, rttMs) * 0.4);
+    this.healthySamples += 1;
+    if (this.healthySamples >= 3 && Date.now() >= this.degradedUntil) this.stallTimestamps = [];
+    this.update();
+  }
+
   /** Record real HTTP round-trip latency from successful network calls. */
   noteLatency(ms: number) {
     if (!isFinite(ms) || ms <= 0) return;

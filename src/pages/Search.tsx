@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Search as SearchIcon, Music2, Disc3, User, ListMusic, Video, Clock, Radio, Server, Globe } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { useLibrary, library } from '../state/library';
-import { search } from '../lib/api';
+import { search, prewarmSearchTracks } from '../lib/api';
 import { audiusSearch, audiusTrending, jamendoSearch, jamendoTrending } from '../lib/openmusic';
 import { isMediaServerConfigured, searchMediaServer } from '../lib/mediaserver';
 import type { SearchFilter, SearchResult, Track } from '../lib/types';
@@ -54,7 +54,15 @@ export default function Search() {
       setLoading(true); setError(null);
       library.addSearchHistory(q);
       search(q, filter)
-        .then((r) => { if (!cancelled) { setResults(r); setLoading(false); } })
+        .then((r) => {
+          if (cancelled) return;
+          setResults(r);
+          setLoading(false);
+          if (filter === 'songs' || filter === 'videos') {
+            const topTracks = r.map((x) => x.track).filter((t): t is Track => Boolean(t));
+            if (topTracks.length) prewarmSearchTracks(topTracks, 3);
+          }
+        })
         .catch(() => { if (!cancelled) { setError('Search is unavailable. Check your network or try another instance in Settings → Network.'); setLoading(false); } });
       return () => { cancelled = true; };
     }
@@ -191,6 +199,11 @@ export default function Search() {
           <div className="card-grid">
             {results.map((r) => (
               <div key={r.id} className="card" role="button" tabIndex={0}
+                data-ctx-entity-kind={r.kind}
+                data-ctx-entity-id={r.id}
+                data-ctx-entity-title={r.title}
+                data-ctx-entity-sub={r.subtitle}
+                data-ctx-entity-thumb={r.thumbnail || ''}
                 onClick={() => navigate(`/${r.kind}/${encodeURIComponent(r.id)}${r.kind === 'artist' ? `?name=${encodeURIComponent(r.title)}` : ''}`)}
                 onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/${r.kind}/${encodeURIComponent(r.id)}${r.kind === 'artist' ? `?name=${encodeURIComponent(r.title)}` : ''}`); }}>
                 <div className="card-art-wrap" style={r.kind === 'artist' ? { borderRadius: '50%' } : undefined}>

@@ -3,6 +3,7 @@ export type MediaServerKind = 'subsonic' | 'jellyfin';
 export type EngineKind = 'audio' | 'youtube' | 'none';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type ThemeMode = 'dark' | 'light' | 'system';
+export type PerfMode = 'auto' | 'high' | 'balanced' | 'lite';
 
 export interface MediaServerConfig {
   enabled: boolean;
@@ -151,16 +152,20 @@ export interface Settings {
   romajiEnabled: boolean;
   listenbrainzEnabled: boolean;
   listenbrainzToken: string;
+  listenbrainzUsername: string;
   lastfmEnabled: boolean;
   lastfmApiKey: string;
   lastfmApiSecret: string;
   lastfmSessionKey: string;
   lastfmUsername: string;
+  tasteAutoSyncExternal: boolean;
   scrobbleThreshold: number;
   prefetch: boolean;
   showCodecInfo: boolean;
   swipeToSong: boolean;
   vinylMode: boolean;
+  autoMiniPlayer: boolean;
+  perfMode: PerfMode;
   autoEqProfile: string;
   hidePlayerThumbnail: boolean;
   marquee: boolean;
@@ -168,6 +173,7 @@ export interface Settings {
   personalization: boolean;
   tasteHalfLifeDays: number;
   discoveryIntensity: number; // 0..1 how much to favor new artists
+  mixRefreshMinutes: number;
   // Auto-sync / release radar (local, no account)
   autoSync: boolean;
   syncIntervalMinutes: number;
