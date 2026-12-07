@@ -225,18 +225,24 @@ class PlayerController {
         if (/\.png(\?|$)/i.test(src)) return 'image/png';
         return undefined;
       };
+      // Dynamic Island / Lock Screen / Android media pill artwork. Real track art
+      // is advertised at every size the OS may ask for, and the guaranteed-local
+      // PWA icons are ALWAYS appended so a blocked or 403ing CDN can never leave
+      // the lock screen with a blank tile.
+      const localArtwork: MediaImage[] = [
+        { src: `${basePath}apple-touch-icon.png`, sizes: '180x180', type: 'image/png' },
+        { src: `${basePath}icon-192.png`, sizes: '192x192', type: 'image/png' },
+        { src: `${basePath}icon-512.png`, sizes: '512x512', type: 'image/png' },
+      ];
       let artwork: MediaImage[];
       if (t.thumbnail && !t.thumbnail.endsWith('.svg')) {
         const mime = inferMime(t.thumbnail);
-        artwork = ['96x96', '192x192', '256x256', '512x512'].map((sizes) =>
+        artwork = ['96x96', '192x192', '256x256', '384x384', '512x512'].map((sizes) =>
           mime ? { src: t.thumbnail!, sizes, type: mime } : { src: t.thumbnail!, sizes },
         );
+        artwork.push(...localArtwork);
       } else {
-        artwork = [
-          { src: `${basePath}apple-touch-icon.png`, sizes: '180x180', type: 'image/png' },
-          { src: `${basePath}icon-192.png`, sizes: '192x192', type: 'image/png' },
-          { src: `${basePath}icon-512.png`, sizes: '512x512', type: 'image/png' },
-        ];
+        artwork = localArtwork;
       }
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title,

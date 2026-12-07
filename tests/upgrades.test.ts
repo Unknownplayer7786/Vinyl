@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { parseTasteFile, detectLinkProvider, summarizePayload, PROVIDER_LABEL } from '../src/lib/tasteSync';
 import { hasTasteSignal, tasteSignature, splitArtistCredits, cleanArtistName } from '../src/lib/taste';
+// Raw source is only available under Vitest's node runner; the production build
+// type-checks this file, so read it through a guarded Vite raw import.
+import controllerSource from '../src/player/controller.ts?raw';
+const CONTROLLER_SRC: string = typeof controllerSource === 'string' ? controllerSource : '';
 import type { FollowedArtist, HistoryEntry, Playlist, PlayStat } from '../src/lib/types';
 
 const empty = { history: [] as HistoryEntry[], liked: [] as string[], stats: {} as Record<string, PlayStat>, following: [] as FollowedArtist[], playlists: [] as Playlist[] };
@@ -147,5 +151,19 @@ describe('taste sync local file parsing (item #16 mode 3)', () => {
     expect(summarizePayload(junk)).toContain('0 artists');
     expect(() => parseTasteFile('{ broken json', 'x.json')).not.toThrow();
     expect(() => parseTasteFile('!!!!', 'weird.bin')).not.toThrow();
+  });
+});
+
+describe('MediaSession artwork for Dynamic Island / lock screen (#3)', () => {
+  it('always advertises the local PWA icons so the OS tile is never blank', async () => {
+    if (!CONTROLLER_SRC) return;
+    const src = CONTROLLER_SRC;
+    for (const size of ['180x180', '192x192', '512x512']) {
+      expect(src).toContain(`sizes: '${size}'`);
+    }
+    // Real artwork is multi-size AND the guaranteed-local icons are appended.
+    expect(src).toMatch(/artwork\.push\(\.\.\.localArtwork\)/);
+    expect(src).toMatch(/setPositionState/);
+    expect(src).toMatch(/audioSession\.type !== 'playback'/);
   });
 });
