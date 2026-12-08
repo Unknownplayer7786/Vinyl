@@ -2497,3 +2497,31 @@ html[data-platform="ios"] .floating-pip.notch-island { animation: none; }
   .player-bar > .pb-right .icon-btn { width: 40px; height: 40px; }
 }
 
+
+/* ---------- Account: the taste controls never leave the viewport ---------- */
+/* The username row used to be a single flex line: on a 320px phone (or at 200%
+   page zoom) the Connect button was pushed past the right edge. It now wraps by
+   design — the field takes the whole row and the button sits under it. */
+.ts-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.ts-row > .input { flex: 1 1 190px; min-width: 0; }
+.ts-row > .select { flex: 0 1 auto; max-width: 100%; }
+.ts-row > .btn { flex: 0 0 auto; max-width: 100%; }
+@media (max-width: 560px) {
+  .ts-row { gap: 8px; }
+  .ts-row > .select { flex: 1 1 100%; width: 100% !important; }
+  .ts-row > .input { flex: 1 1 100%; order: 2; }
+  .ts-row > .btn { flex: 1 1 100%; order: 3; justify-content: center; min-height: 42px; }
+  .ts-toggle-row { gap: 8px; }
+}
+
+/* ---------- Ultra-narrow phones (≤380px, foldables, 200% zoom) ---------- */
+/* At 280–360px a centred play + next pair physically collides with the right
+   icon cluster, which made the Mini-player button untappable. The transport
+   keeps the centred play button; Next moves into the expanded player, and the
+   right cluster keeps Mini-player + Queue. Nothing overlaps, nothing is lost. */
+@media (max-width: 380px) {
+  .pb-mobile-controls .icon-btn[aria-label="Next"] { display: none; }
+  .player-bar > .pb-left { max-width: calc(50% - 46px); }
+  .player-bar > .pb-right .icon-btn { width: 38px; height: 38px; }
+  .pb-left .pb-title { font-size: 12px; }
+}

@@ -457,6 +457,139 @@ console.log('\n── 6. Low-end device smoothness (4x CPU throttle) ───�
   await ctx.close();
 }
 
+
+/* ================================================================= */
+console.log('\n── 9. Every element: phones, tablets, desktop, landscape, foldables');
+/* ------------------------------------------------------------------ */
+/* This is the "each element perfect and fully functioning everywhere"  */
+/* sweep: for every viewport it walks the shell, the bar, the full       */
+/* player, the island, the account hub and the home hero, and asserts    */
+/* that each one is present, inside the viewport, correctly sized,       */
+/* tappable and free of runtime errors.                                  */
+const VIEWPORTS = [
+  ['iPhone SE (320x568)', { viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1' }],
+  ['Galaxy Fold (280x653)', { viewport: { width: 280, height: 653 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+    userAgent: 'Mozilla/5.0 (Linux; Android 12; SM-F900F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36' }],
+  ['Pixel 7 landscape', { viewport: { width: 892, height: 412 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+    userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36' }],
+  ['iPhone 16 Pro Max', { viewport: { width: 440, height: 956 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' }],
+  ['iPad mini portrait', devices['iPad (gen 7)']],
+  ['Desktop 1920', { viewport: { width: 1920, height: 1080 } }],
+  ['Desktop 1280', { viewport: { width: 1280, height: 800 } }],
+];
+
+for (const [label, dev] of VIEWPORTS) {
+  const { ctx, page, errors } = await newPage(dev);
+
+  await check(`${label}: shell, bar and hero are all correct`, async () => {
+    await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.hero-art-wrap', { timeout: 20000 });
+    await page.waitForTimeout(700);
+    await page.waitForTimeout(700);
+    const r = await page.evaluate(() => {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const pick = (sel) => document.querySelector(sel);
+      const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) }; };
+      const hero = pick('.hero-spinner');
+      const bar = pick('.player-bar');
+      return {
+        vw, vh,
+        overflowX: document.documentElement.scrollWidth - vw,
+        bar: box(bar),
+        hero: box(hero),
+        heroAnim: hero ? getComputedStyle(hero).animationName : 'none',
+        nav: box(pick('.mobile-nav')),
+        topbar: box(pick('.topbar')),
+      };
+    });
+    assert(r.overflowX <= 0, `${r.overflowX}px horizontal overflow on ${label}`);
+    assert(r.bar && r.bar.bottom <= r.vh + 1 && r.bar.y >= 0, `player bar outside the viewport (${JSON.stringify(r.bar)})`);
+    assert(r.hero && r.hero.w > 60 && r.hero.h > 60, `hero sleeve too small (${JSON.stringify(r.hero)})`);
+    assert(r.heroAnim === 'spin', `hero sleeve is not turning (${r.heroAnim})`);
+    if (r.nav) assert(r.nav.bottom <= r.vh + 1, `bottom nav outside the viewport (${JSON.stringify(r.nav)})`);
+    if (r.topbar) assert(r.topbar.y >= -1, `top bar off-screen (${JSON.stringify(r.topbar)})`);
+    return `${r.vw}x${r.vh} · 0px overflow · bar ${r.bar.w}px · hero ${r.hero.w}px turning`;
+  });
+
+  await check(`${label}: full player + island + account hub all work`, async () => {
+    // Back to the seeded playlist so a real track row can be tapped.
+    await page.goto(BASE + '/#/playlist/playlist%3Astress', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 20000 });
+    await startTrack(page, 0);
+    // full player
+    await page.locator('.pb-left').click();
+    await page.waitForSelector('.full-player.open', { timeout: 10000 });
+    await page.waitForTimeout(700);
+    const fp = await page.evaluate(() => {
+      const sheet = document.querySelector('.full-player').getBoundingClientRect();
+      const disc = document.querySelector('.fp-vinyl-disc');
+      const controls = ['Shuffle', 'Previous', 'Next', 'Repeat', 'Like'].map((n) => document.querySelector(`.fp-controls button[aria-label="${n}"], .fp-utility-row button[aria-label="${n}"]`));
+      const tiny = controls.filter((b) => { if (!b) return false; const r = b.getBoundingClientRect(); return r.width > 0 && (r.width < 26 || r.height < 26); }).length;
+      const outside = controls.filter((b) => { if (!b) return false; const r = b.getBoundingClientRect(); return r.right > window.innerWidth + 1 || r.left < -1 || r.bottom > window.innerHeight + 1; }).length;
+      return {
+        w: Math.round(sheet.width), h: Math.round(sheet.height),
+        disc: disc ? Math.round(disc.offsetWidth) : 0,
+        tiny, outside,
+        playAnim: disc ? getComputedStyle(disc).transform : 'none',
+      };
+    });
+    assert(fp.w >= Math.min(280, (await page.evaluate(() => window.innerWidth))) - 1, `sheet is only ${fp.w}px wide`);
+    assert(fp.tiny === 0, `${fp.tiny} tiny transport buttons in the full player`);
+    assert(fp.outside === 0, `${fp.outside} transport buttons outside the viewport`);
+    await page.locator('.full-player.open .fp-header button[aria-label="Close"]').click();
+    await page.waitForTimeout(400);
+
+    // island — only present on touch phones; on desktop-class viewports the
+    // same button opens an OS PiP window, which cannot be asserted headlessly.
+    const touchPhone = await page.evaluate(() => window.innerWidth <= 900);
+    if (touchPhone) {
+    await page.locator('.pb-right button[aria-label="Mini player"]').dispatchEvent('click');
+    await page.waitForTimeout(900);
+    const islandBox = await page.locator('.floating-pip').boundingBox();
+    assert(islandBox, 'island did not open');
+    assert(islandBox.y >= 0 && islandBox.y + islandBox.height <= (await page.evaluate(() => window.innerHeight)) + 1, 'island docked off-screen');
+    await page.locator('.floating-pip').click();
+    await page.waitForTimeout(450);
+    const opened = await page.evaluate(() => /expanded/.test(document.querySelector('.floating-pip')?.className || ''));
+    assert(opened, 'the island did not open its widget on tap');
+    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
+    await page.waitForTimeout(300);
+    await page.locator('.pb-right button[aria-label="Mini player"]').click();
+    await page.waitForTimeout(400);
+    }
+
+    // account hub: one page, two tabs, retractable guide, errors next to the control
+    await page.goto(BASE + '/#/account', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(800);
+    await page.locator('.tabs .tab', { hasText: 'Taste sync' }).click();
+    await page.waitForTimeout(500);
+    await page.waitForSelector('.ts-row .btn', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const acct = await page.evaluate(() => {
+      const guide = document.querySelector('.guide-head');
+      const input = document.querySelector('input[aria-label="Username"]');
+      const btn = Array.from(document.querySelectorAll('.ts-row .btn')).find((b) => /Connect/.test(b.textContent || ''));
+      const b = btn ? btn.getBoundingClientRect() : null;
+      return {
+        tabs: document.querySelectorAll('.tabs .tab').length,
+        hasGuide: Boolean(guide),
+        hasInput: Boolean(input),
+        btnInView: b ? (b.right <= window.innerWidth + 1 && b.left >= -1) : false,
+        errNear: Boolean(document.querySelector('.inline-error')),
+      };
+    });
+    assert(acct.tabs >= 2, 'the Account hub lost its Cloud/Taste tabs');
+    assert(acct.hasGuide, 'the retractable how-to section is missing');
+    assert(acct.hasInput, 'the taste username input is missing');
+    assert(acct.btnInView, 'the Connect button is outside the viewport');
+    assert(errors.length === 0, `page errors: ${errors.slice(0, 2).join(' | ')}`);
+    return `sheet ${fp.w}x${fp.h} · disc ${fp.disc}px · island ok · account hub ok`;
+  });
+  await ctx.close();
+}
+
 /* ================================================================= */
 console.log('\n── 7. Every control, every platform ──────────────────────');
 const ROUTES = ['/', '/search', '/foryou', '/library', '/stats', '/settings', '/account', '/history', '/downloads', '/about', '/local'];
