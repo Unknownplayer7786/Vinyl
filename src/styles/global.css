@@ -2321,24 +2321,24 @@ html[data-animations="false"] .fpip-disc.spinning .fpip-art { animation: none !i
 /* spinning sleeve — but the three things WebKit/Android GPU drivers     */
 /* cannot sustain are switched off: giant animated blurs, per-tile and   */
 /* per-bar backdrop filters, and stacks of infinite keyframes.           */
-html[data-cap="touch"] [data-blur="true"] .card,
-html[data-cap="touch"] [data-blur="true"] .suggestion-card,
-html[data-cap="touch"] [data-blur="true"] .hero,
-html[data-cap="touch"] [data-blur="true"] .ctx-menu,
-html[data-cap="touch"] [data-blur="true"] .queue-panel,
-html[data-cap="touch"] [data-blur="true"] .toast,
-html[data-cap="touch"] [data-blur="true"] .sidebar,
-html[data-cap="touch"] [data-blur="true"] .glass,
+html[data-cap="touch"][data-blur="true"] .card,
+html[data-cap="touch"][data-blur="true"] .suggestion-card,
+html[data-cap="touch"][data-blur="true"] .hero,
+html[data-cap="touch"][data-blur="true"] .ctx-menu,
+html[data-cap="touch"][data-blur="true"] .queue-panel,
+html[data-cap="touch"][data-blur="true"] .toast,
+html[data-cap="touch"][data-blur="true"] .sidebar,
+html[data-cap="touch"][data-blur="true"] .glass,
 html[data-cap="touch"] .modal-scrim {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 /* A surface that lost its blur must not stay translucent, or page content
    ghosts through it — that is exactly what read as "glitchy". */
-html[data-cap="touch"] [data-blur="true"] .card,
-html[data-cap="touch"] [data-blur="true"] .suggestion-card { background: var(--surface) !important; }
-html[data-cap="touch"] [data-blur="true"] .hero { background: var(--surface) !important; }
-html[data-cap="touch"] [data-blur="true"] .sidebar { background: var(--bg2) !important; }
+html[data-cap="touch"][data-blur="true"] .card,
+html[data-cap="touch"][data-blur="true"] .suggestion-card { background: var(--surface) !important; }
+html[data-cap="touch"][data-blur="true"] .hero { background: var(--surface) !important; }
+html[data-cap="touch"][data-blur="true"] .sidebar { background: var(--bg2) !important; }
 html[data-cap="touch"] .modal-scrim { background: rgba(0, 0, 0, .72) !important; }
 /* One ambient layer, no animation: the ambient tint stays, the per-frame
    compositing of three moving blurs goes. */
@@ -2524,4 +2524,40 @@ html[data-platform="ios"] .floating-pip.notch-island { animation: none; }
   .player-bar > .pb-left { max-width: calc(50% - 46px); }
   .player-bar > .pb-right .icon-btn { width: 38px; height: 38px; }
   .pb-left .pb-title { font-size: 12px; }
+}
+
+/* ================================================================== */
+/* HIGH PERFORMANCE MODE: every never-animated blur is capped, accent   */
+/* gradients are not.                                                  */
+/* ------------------------------------------------------------------ */
+/* A static backdrop-filter still costs a full-surface blur *every time  */
+/* the content behind it changes* — on a phone that means once per frame */
+/* while a record turns or a bar fills. High mode kept ~20 of them on    */
+/* screen, which is what made the whole UI feel like it was glitching.   */
+/* The glass *colour* stays (backdrop-blur is swapped for a slightly     */
+/* more opaque tint of the same value), the gradient accents stay, the   */
+/* sleeve, artwork and transitions stay.                                 */
+html[data-cap="touch"] .match-badge,
+html[data-cap="touch"] .card-duration,
+html[data-cap="touch"] .fp-art-wrap,
+html[data-cap="touch"] .fp-mode-btn,
+html[data-cap="touch"] .modal,
+html[data-cap="touch"] .sheet,
+html[data-cap="touch"] .dropdown,
+html[data-cap="touch"] .popover {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-cap="touch"] .match-badge,
+html[data-cap="touch"] .card-duration { background: rgba(10, 8, 14, .82) !important; }
+@media (max-width: 900px) {
+  /* The top bar and the two bottom bars are opaque on a phone anyway (see the
+     platform block above); dropping the filter removes the last per-frame blur
+     that sat on top of moving content. */
+  html[data-cap="touch"] .topbar,
+  html[data-cap="touch"] .player-bar,
+  html[data-cap="touch"] .mobile-nav {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }

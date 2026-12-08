@@ -4,7 +4,7 @@
    behaviour change has to touch both files. */
 
 /* PHONE-CLASS CAPABILITY TIER */
-html[data-cap="touch"] [data-blur="true"] .card
+html[data-cap="touch"][data-blur="true"] .card
 html[data-cap="touch"] .ambient-bg span { animation: none !important; }
 
 /* HERO: one rotating square, no wrapper box */

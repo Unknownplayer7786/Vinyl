@@ -386,8 +386,10 @@ describe('platform capability + island contracts', () => {
   });
 
   it('drops the expensive blur/animation stack on touch-class devices', () => {
-    expect(css).toContain('html[data-cap="touch"] [data-blur="true"] .card');
+    expect(css).toContain('html[data-cap="touch"][data-blur="true"] .card');
     expect(css).toContain('html[data-cap="touch"] .ambient-bg span { animation: none !important; }');
+    // `data-blur` lives on <html> itself, so a descendant combinator can never match.
+    expect(css).not.toContain('html[data-cap="touch"] [data-blur="true"]');
   });
 
   it('spins the hero sleeve as one square on every platform, with no wrapper box', () => {
