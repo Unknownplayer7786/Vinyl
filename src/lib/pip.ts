@@ -104,6 +104,15 @@ export function closeMiniPlayer() {
   }
 }
 
+const pipArtCache: { src: string; img: HTMLImageElement | null } = { src: '', img: null };
+
+/** Cover art for the canvas PiP label, loaded once per track. */
+function pipArt(): HTMLImageElement | null {
+  const img = pipArtCache.img;
+  if (!img || !img.complete || img.naturalWidth === 0) return null;
+  return img;
+}
+
 function createPipCanvasStream(): { canvas: HTMLCanvasElement; stream: MediaStream; draw: () => void; stop: () => void } | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
@@ -120,19 +129,39 @@ function createPipCanvasStream(): { canvas: HTMLCanvasElement; stream: MediaStre
     if (snap.playing && !snap.loading) angle = (angle + 1.8) % 360;
     ctx.save();
     ctx.translate(240, 175);
+    // Rotate only the label. The disc body carries the artwork, so spinning the
+    // whole platter would spin the photo — the old PiP used a flat orange disc
+    // and hid the cover entirely.
+    ctx.save();
     ctx.rotate((angle * Math.PI) / 180);
     ctx.beginPath();
     ctx.arc(0, 0, 118, 0, Math.PI * 2);
     ctx.fillStyle = '#1b1726';
     ctx.fill();
+    // Label, centred, drawn once per frame (drawImage handles the fallback).
+    const labelSrc = tr?.thumbnail || '';
     ctx.beginPath();
     ctx.arc(0, 0, 74, 0, Math.PI * 2);
     ctx.fillStyle = '#ff7a59';
     ctx.fill();
+    const art = labelSrc && pipArtCache.src === labelSrc ? pipArt() : null;
+    if (art) {
+      ctx.save();
+      ctx.clip();
+      ctx.drawImage(art, -74, -74, 148, 148);
+      ctx.restore();
+    } else if (labelSrc && pipArtCache.src !== labelSrc) {
+      pipArtCache.src = labelSrc;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => { pipArtCache.img = img; };
+      img.src = labelSrc;
+    }
     ctx.beginPath();
     ctx.arc(0, 0, 10, 0, Math.PI * 2);
     ctx.fillStyle = '#07060b';
     ctx.fill();
+    ctx.restore();
     ctx.restore();
 
     ctx.fillStyle = '#f5f2fb';
@@ -185,9 +214,11 @@ async function openDocPipWindow(): Promise<boolean> {
           display: flex; align-items: center; justify-content: center;
           box-shadow: 0 18px 40px -14px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.08);
         }
-        .disc.spin { animation: r 7.5s linear infinite; }
-        @keyframes r { to { transform: rotate(360deg); } }
         .disc img { width: 64%; height: 64%; border-radius: 50%; object-fit: cover; background: ${surface}; box-shadow: 0 0 0 3px #100e17; }
+        /* Only the label turns — the platter and the photo stay put. */
+        .disc.spin img { animation: r 6.4s linear infinite; }
+        @keyframes r { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .disc.spin img { animation: none; } }
         .spindle { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: #e8e4f2; box-shadow: inset 0 1px 2px rgba(0,0,0,.6); }
         .meta { text-align: center; width: 100%; }
         .title { font-weight: 800; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

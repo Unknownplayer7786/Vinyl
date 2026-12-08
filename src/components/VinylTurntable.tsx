@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Disc3, Image as ImageIcon } from 'lucide-react';
 import type { Track } from '../lib/types';
 import { library, useSettings } from '../state/library';
+import { isIOSDevice } from '../lib/perf';
 import { player } from '../player/controller';
 import Artwork from './Artwork';
 
@@ -46,17 +47,32 @@ export default function VinylTurntable({ track, playing, loading, duration, time
     if (!showVinyl) return;
     const reduced =
       !settings.animations ||
-      (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      // iOS only follows the *system* Reduce Motion setting. Treating the
+      // in-app "Animations" switch as a hard stop left the record frozen on
+      // phones where the OS setting is on by default.
+      (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches && !isIOSDevice());
     if (reduced) {
       velRef.current = 0;
       if (discRef.current) discRef.current.style.transform = 'rotate(0deg)';
       return;
     }
 
+    if (!settings.animations) {
+      // Animations off (but not reduced motion): hold at the last angle instead
+      // of spinning, yet keep the scrub gesture working.
+      if (discRef.current) discRef.current.style.transform = `rotate(${angleRef.current.toFixed(2)}deg)`;
+      return;
+    }
+
     let raf = 0;
-    let lastTs = performance.now();
+    let lastTs = 0;
+    let stopped = false;
 
     const step = (ts: number) => {
+      if (stopped) return;
+      // First frame after (re)start: no delta yet, and iOS pauses rAF while the
+      // tab is hidden, so a stale timestamp would jump the platter forward.
+      if (!lastTs) { lastTs = ts; raf = requestAnimationFrame(step); return; }
       const dt = Math.min(0.45, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
 
@@ -73,13 +89,33 @@ export default function VinylTurntable({ track, playing, loading, duration, time
         }
       }
 
+      // Keep ticking whenever the platter still has momentum, a scrub is live,
+      // or the song should be spinning — otherwise park and let it idle.
       if (spinning || velRef.current > 0.08 || scrubRef.current) {
         raf = requestAnimationFrame(step);
+      } else {
+        lastTs = 0;
       }
     };
 
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+
+    // WKWebView suspends rAF while the tab is hidden; resume cleanly instead of
+    // resuming with a huge delta (that is what made the disc "jump").
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      lastTs = 0;
+      if (!stopped) {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(step);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [showVinyl, spinning, settings.animations]);
 
   const angleFromPointer = (clientX: number, clientY: number): number => {
@@ -156,7 +192,7 @@ export default function VinylTurntable({ track, playing, loading, duration, time
           <div className="fp-platter-ring" aria-hidden="true" />
           <div
             ref={discRef}
-            className="fp-vinyl fp-vinyl-disc"
+            className={`fp-vinyl fp-vinyl-disc${loading ? ' is-loading' : ''}`}
             onPointerDown={onDiscPointerDown}
             title={track ? 'Drag vinyl rim to scrub' : undefined}
           >

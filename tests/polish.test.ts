@@ -9,6 +9,8 @@ import trackCardRaw from '../src/components/TrackCard.tsx?raw';
 import settingsRaw from '../src/pages/Settings.tsx?raw';
 import accountRaw from '../src/pages/Account.tsx?raw';
 import tasteSyncRaw from '../src/lib/tasteSync.ts?raw';
+import vinylTurntableRaw from '../src/components/VinylTurntable.tsx?raw';
+import perfRaw from '../src/lib/perf.ts?raw';
 import { buildTasteProfile } from '../src/lib/taste';
 import { buildLocalSuggestions, diversifyMixTracks, canonicalArtist } from '../src/lib/recommend';
 import { DEFAULT_SETTINGS } from '../src/lib/defaults';
@@ -24,6 +26,8 @@ const FILES: Record<string, string> = {
   'src/pages/Settings.tsx': settingsRaw,
   'src/pages/Account.tsx': accountRaw,
   'src/lib/tasteSync.ts': tasteSyncRaw,
+  'src/components/VinylTurntable.tsx': vinylTurntableRaw,
+  'src/lib/perf.ts': perfRaw,
 };
 const src = (p: string) => {
   const body = FILES[p];
@@ -263,5 +267,43 @@ describe('account hub', () => {
     expect(account).toContain("ts.errorFor('file')");
     expect(tasteSync).toContain('errorFor(scope: string)');
     expect(tasteSync).toContain('private setError(');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 8. iOS / High-performance-mode rendering contracts                  */
+/* ------------------------------------------------------------------ */
+describe('iOS rendering path', () => {
+  const perf = src('src/lib/perf.ts');
+  const turntable = src('src/components/VinylTurntable.tsx');
+  const account = src('src/pages/Account.tsx');
+  const pip = src('src/lib/pip.ts');
+
+  it('publishes a platform flag that CSS can target', () => {
+    expect(perf).toContain('export function applyPlatformFlag');
+    expect(perf).toContain("dataset.platform = ios ? 'ios'");
+    expect(perf).toContain('export function isAppleWebKit');
+  });
+
+  // The visual rules themselves are asserted against computed styles in
+  // tests/ios_safari_e2e.mjs (real browser); here we only guard the JS contract
+  // so a CSS refactor can never silently drop the iOS switch.
+
+  it('turntable only honours system reduce-motion on iOS and survives visibility changes', () => {
+    expect(turntable).toContain('isIOSDevice()');
+    expect(turntable).toContain("document.addEventListener('visibilitychange'");
+    expect(turntable).toContain('if (!lastTs) { lastTs = ts;');
+  });
+
+  it('connect rings are bound to the exact provider and can never spin forever', () => {
+    expect(account).toContain('function useStaleBusy');
+    expect(account).toContain('const liveBusy = Boolean(ts.busy?.startsWith(\'live:\'))');
+    expect(account).toContain("aria-busy={liveBusy}");
+    expect(account).toMatch(/useStaleBusy\(liveBusy/);
+  });
+
+  it('mini-player rotation happens on the label only, in every surface', () => {
+    expect(pip).toContain('.disc.spin img { animation: r 6.4s linear infinite; }');
+    expect(pip).toContain('ctx.drawImage(art, -74, -74, 148, 148)');
   });
 });

@@ -212,6 +212,16 @@ function SourceRow({ src, onRemove }: { src: { id: string; label: string; userna
   );
 }
 
+/** The connect ring is keyed to the exact provider being connected, so a busy
+ *  sync elsewhere can never leave this button spinning forever. */
+function useStaleBusy(isBusy: boolean, reset: () => void, ms = 25_000) {
+  useEffect(() => {
+    if (!isBusy) return;
+    const t = setTimeout(reset, ms);
+    return () => clearTimeout(t);
+  }, [isBusy, reset, ms]);
+}
+
 function TastePanel() {
   const lib = useLibrary();
   const ts = useTasteSync();
@@ -224,7 +234,14 @@ function TastePanel() {
 
   const detected = useMemo(() => detectLinkProvider(link.trim()), [link]);
   const busy = Boolean(ts.busy);
+  const liveBusy = Boolean(ts.busy?.startsWith('live:'));
+  const linkBusy = Boolean(ts.busy?.startsWith('link:'));
+  const fileBusyNow = Boolean(ts.busy?.startsWith('file:'));
   const sources = [...ts.live, ...ts.links, ...ts.files];
+
+  // If the provider never answers (iOS Safari keeps the fetch pending when the
+  // tab is backgrounded), drop the busy flag instead of spinning forever.
+  useStaleBusy(liveBusy, () => { setUsername(''); }, 20_000);
 
   const addLive = async () => {
     setError(null);
@@ -289,8 +306,8 @@ function TastePanel() {
             onKeyDown={(e) => { if (e.key === 'Enter' && username.trim()) addLive(); }}
             style={{ flex: '1 1 200px' }}
           />
-          <button className="btn" onClick={addLive} disabled={busy || !username.trim()}>
-            {ts.busy?.startsWith('live:') ? <RefreshCw size={15} className="vinyl-spin" /> : <Radio size={15} />} Connect
+          <button className="btn" onClick={addLive} disabled={busy || !username.trim()} aria-busy={liveBusy}>
+            {liveBusy ? <RefreshCw size={15} className="vinyl-spin" /> : <Radio size={15} />} {liveBusy ? 'Connecting…' : 'Connect'}
           </button>
         </div>
         <InlineError msg={error || ts.errorFor('live')} onDismiss={() => { setError(null); ts.clearError('live'); }} />
@@ -335,7 +352,7 @@ function TastePanel() {
             style={{ flex: '1 1 260px' }}
           />
           <button className="btn" onClick={addLink} disabled={busy || !link.trim()}>
-            {ts.busy?.startsWith('link:') ? <RefreshCw size={15} className="vinyl-spin" /> : <Link2 size={15} />} Seed taste
+            {linkBusy ? <RefreshCw size={15} className="vinyl-spin" /> : <Link2 size={15} />} {linkBusy ? 'Reading…' : 'Seed taste'}
           </button>
         </div>
         <InlineError msg={ts.errorFor('link')} onDismiss={() => ts.clearError('link')} />
@@ -355,7 +372,7 @@ function TastePanel() {
       <div className="settings-section ts-card">
         <h3><FileUp size={17} /> Drop an export file</h3>
         <div
-          className={`ts-drop ${dragOver ? 'over' : ''}`}
+          className={`ts-drop ${dragOver ? 'over' : ''} ${fileBusyNow ? 'busy' : ''}`}
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files); }}

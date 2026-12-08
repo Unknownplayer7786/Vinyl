@@ -229,7 +229,12 @@ export default function FullPlayer() {
           <div className="fp-controls">
             <button className={`icon-btn ${snap.shuffle ? 'active' : ''}`} onClick={() => player.setShuffle(!snap.shuffle)} aria-label="Shuffle"><Shuffle size={20} /></button>
             <button className="icon-btn" onClick={() => player.prev()} aria-label="Previous"><SkipBack size={26} fill="currentColor" /></button>
-            <button className="fp-play" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'}>
+            <button
+              className={`fp-play${snap.loading ? ' is-loading' : ''}`}
+              onClick={() => player.toggle()}
+              aria-label={snap.playing ? 'Pause' : 'Play'}
+              aria-busy={snap.loading}
+            >
               {snap.loading ? <Loader2 size={26} className="vinyl-spin" /> : snap.playing ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" style={{ marginLeft: 3 }} />}
             </button>
             <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={26} fill="currentColor" /></button>

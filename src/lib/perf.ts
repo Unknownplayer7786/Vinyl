@@ -16,6 +16,32 @@ export function isIOSDevice(): boolean {
   return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
 }
 
+/**
+ * Apple GPUs (Safari/WKWebView) drop composited opacity/compositor layers when
+ * too many are on screen, which makes spinners and records stutter or freeze.
+ * Every rotating surface picks its rendering path from this flag.
+ */
+export function isAppleWebKit(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const apple = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+  const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg|OPR|SamsungBrowser/i.test(ua);
+  return apple && webkit;
+}
+
+/**
+ * `data-platform="ios|android|desktop"` drives the rendering fallbacks that iOS
+ * needs (no animated compositor layers on large surfaces, no backdrop filters
+ * behind them). Pure CSS can't detect this, so it is set once at boot.
+ */
+export function applyPlatformFlag() {
+  if (typeof document === 'undefined') return;
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent || '';
+  const ios = isIOSDevice() || isAppleWebKit();
+  const android = /Android/i.test(ua);
+  document.documentElement.dataset.platform = ios ? 'ios' : android ? 'android' : 'desktop';
+}
+
 export function isMobileOrTouchDevice(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   if (isIOSDevice()) return true;
@@ -75,6 +101,7 @@ export function subscribePerfTier(fn: () => void): () => void {
  */
 export function syncPerfMode(mode: PerfMode): EffectivePerfTier {
   currentMode = mode;
+  applyPlatformFlag();
   if (mode === 'high') {
     applyTierToDOM('high');
     return 'high';
