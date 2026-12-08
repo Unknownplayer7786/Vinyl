@@ -31,6 +31,14 @@ export default function PlaylistPage({ id }: { id: string }) {
   }, [id, local]);
 
   const tracks = local ? library.getTracks(local.trackIds) : remote?.tracks || [];
+  // Warm the first few streams as soon as a playlist renders so the first tap
+  // starts instantly instead of buffering.
+  const warmKey = tracks.slice(0, 3).map((t) => t.id).join(',');
+  useEffect(() => {
+    if (!warmKey) return;
+    const timer = setTimeout(() => { player.prewarmQueueEntry(tracks[0]?.id); }, 350);
+    return () => clearTimeout(timer);
+  }, [warmKey]);
   const title = local?.name || remote?.title || 'Playlist';
   const cover = local?.cover || (local?.trackIds[0] ? lib.tracks[local.trackIds[0]]?.thumbnail : remote?.thumbnail);
   const totalSec = tracks.reduce((s, t) => s + (t.duration || 0), 0);

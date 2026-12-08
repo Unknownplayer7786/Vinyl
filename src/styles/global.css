@@ -1653,7 +1653,7 @@ html[data-scrolling="true"] .hero-platter { animation-play-state: paused; }
 html[data-animations="false"] .hero-platter { animation-play-state: paused; }
 [data-perf="lite"] .hero-platter { animation-duration: 14s; }
 .hero-label {
-  position: absolute; inset: 33%; border-radius: 50%;
+  position: absolute; inset: 34%; border-radius: 50%;
   background: linear-gradient(135deg,
     color-mix(in srgb, var(--accent) 92%, #fff),
     color-mix(in srgb, var(--accent) 52%, #ff5e7e));

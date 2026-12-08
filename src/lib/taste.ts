@@ -243,6 +243,7 @@ export function tasteSignature(input: {
   following?: FollowedArtist[];
   playlists?: Playlist[];
   searchHistory?: string[];
+  settings?: { tasteMutes?: string[] };
 }, now = Date.now()): string {
   const slot = slotOf(new Date(now).getHours());
   let totalPlays = 0;
@@ -263,6 +264,8 @@ export function tasteSignature(input: {
     (input.following || []).length,
     (input.playlists || []).length,
     (input.searchHistory || []).slice(0, 4).join(','),
+    // Fading/restoring an artist must rebuild the mixes immediately.
+    (input.settings?.tasteMutes || []).slice().sort().join(','),
   ].join('|');
 }
 
