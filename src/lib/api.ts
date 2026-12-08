@@ -988,7 +988,11 @@ async function resolveDirectAudioInternal(
   // 1st fallback — JioSaavn. Give it a real budget instead of racing it against
   // the YouTube stream (which used to win simply because Piped answered first).
   if (!opts?.skipSaavn) {
-    const saavn = await withBudget(saavnP, mobile ? 1900 : 2400, null);
+    // When adaptive quality already decided to skip FLAC, JioSaavn *is* the
+    // chosen tier: give it a real window instead of quietly falling through to
+    // a worse-sounding Piped stream on a slow-but-working mirror.
+    const saavnBudget = adaptiveBypassLossless ? (mobile ? 4200 : 5200) : (mobile ? 1900 : 2400);
+    const saavn = await withBudget(saavnP, saavnBudget, null);
     if (saavn) {
       const baseLabel = saavn.bitrate ? `JioSaavn ${Math.round(saavn.bitrate / 1000)}kbps` : 'JioSaavn';
       const label = adaptiveBypassLossless && !opts?.skipLossless && losslessEnabled()
