@@ -78,11 +78,19 @@ function set(patch: Partial<SuggestionState>) {
 export function subscribeSuggestions(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }
 export function getSuggestionState(): SuggestionState { return state; }
 
-export function coverFor(hue: number, label: string, subBadge = 'MIX'): string {
-  const safeTitle = label.replace(/[<>&"]/g, '').slice(0, 22);
-  const safeBadge = subBadge.replace(/[<>&"]/g, '').toUpperCase().slice(0, 14);
+/**
+ * Editorial procedural cover (item #13).
+ *
+ * Text is NEVER baked into the artwork: the collage/caption used to fight the
+ * card's own title, the "DAILY MIX" pill and the CSS kind badge, which is what
+ * made the mix grid look cluttered. The badge, title and subtitle are rendered
+ * in HTML on top of this cover instead.
+ */
+export function coverFor(hue: number, label: string, _subBadge = 'MIX'): string {
   const h2 = (hue + 48) % 360;
   const h3 = (hue + 310) % 360;
+  const orbX = 60 + (Math.abs(hue * 7 + label.length * 13) % 26);
+  const orbY = 40 + (Math.abs(hue * 11 + label.length * 5) % 30);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -94,19 +102,24 @@ export function coverFor(hue: number, label: string, subBadge = 'MIX'): string {
         <stop offset="0%" stop-color="hsl(${h3},88%,64%)" stop-opacity="0.65"/>
         <stop offset="100%" stop-color="hsl(${h3},88%,64%)" stop-opacity="0"/>
       </radialGradient>
+      <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#08070d" stop-opacity="0"/>
+        <stop offset="100%" stop-color="#08070d" stop-opacity="0.72"/>
+      </linearGradient>
     </defs>
     <rect width="320" height="320" fill="url(#bg)"/>
     <rect width="320" height="320" fill="url(#orb)"/>
-    <circle cx="236" cy="148" r="96" fill="rgba(10,8,16,0.34)" stroke="rgba(255,255,255,0.18)" stroke-width="2"/>
-    <circle cx="236" cy="148" r="66" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.8"/>
-    <circle cx="236" cy="148" r="28" fill="hsl(${hue},85%,62%)"/>
-    <circle cx="236" cy="148" r="7" fill="#0d0b14"/>
-    <rect x="22" y="22" width="${Math.max(66, safeBadge.length * 9 + 22)}" height="24" rx="12" fill="rgba(10,8,16,0.58)"/>
-    <text x="33" y="38" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="11" font-weight="800" letter-spacing="1.4" fill="#ffffff">${safeBadge}</text>
-    <rect x="0" y="228" width="320" height="92" fill="rgba(8,7,13,0.62)"/>
-    <rect x="0" y="224" width="320" height="5" fill="hsl(${hue},86%,62%)"/>
-    <text x="22" y="268" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="24" font-weight="800" fill="#ffffff">${safeTitle}</text>
-    <text x="22" y="294" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="12" font-weight="700" letter-spacing="1.2" fill="hsl(${hue},90%,76%)">MADE FOR YOU · VINYL</text>
+    <circle cx="${orbX * 3.2}" cy="${orbY * 3.2}" r="118" fill="rgba(10,8,16,0.30)" stroke="rgba(255,255,255,0.20)" stroke-width="2"/>
+    <circle cx="${orbX * 3.2}" cy="${orbY * 3.2}" r="86" fill="none" stroke="rgba(255,255,255,0.13)" stroke-width="1.8"/>
+    <circle cx="${orbX * 3.2}" cy="${orbY * 3.2}" r="58" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="1.4"/>
+    <circle cx="${orbX * 3.2}" cy="${orbY * 3.2}" r="34" fill="hsl(${hue},85%,62%)"/>
+    <circle cx="${orbX * 3.2}" cy="${orbY * 3.2}" r="8" fill="#0d0b14"/>
+    <g opacity="0.55" fill="hsl(${h3},90%,72%)">
+      <rect x="26" y="252" width="${18 + (hue % 9) * 6}" height="8" rx="4"/>
+      <rect x="26" y="268" width="${46 + (hue % 7) * 9}" height="8" rx="4"/>
+      <rect x="26" y="284" width="${24 + (hue % 5) * 12}" height="8" rx="4"/>
+    </g>
+    <rect x="0" y="240" width="320" height="80" fill="url(#fade)"/>
   </svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }

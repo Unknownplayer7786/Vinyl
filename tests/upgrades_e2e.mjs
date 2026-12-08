@@ -256,25 +256,30 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
   });
 
   const hero = await page.evaluate(() => {
-    const el = document.querySelector('.hero-art.vinyl-spin');
+    const disc = document.querySelector('.hero-platter');
     const wrap = document.querySelector('.hero-art-wrap');
-    const cs = getComputedStyle(el);
+    if (!disc || !wrap) return { missing: true };
+    const cs = getComputedStyle(disc);
     const ws = getComputedStyle(wrap);
     return {
-      hasWrap: !!wrap,
+      hasWrap: true,
       anim: cs.animationName,
-      shadowOnDisc: cs.boxShadow,
+      shadowOnDisc: cs.boxShadow.includes('44px') ? 'big-shadow' : 'none',
       shadowOnWrap: ws.boxShadow,
       radius: cs.borderRadius,
+      wrapRadius: ws.borderRadius,
+      ms: cs.willChange,
     };
   });
-  await check('Hero vinyl platter spins on the GPU with the shadow on a static wrapper (#14)', async () => {
-    assert(hero.hasWrap, 'missing .hero-art-wrap static shadow host');
+  await check('Hero keeps the square sleeve with a GPU-spun record inside (#14)', async () => {
+    assert(!hero.missing, 'missing .hero-platter / .hero-art-wrap');
     assert(hero.anim === 'spin', `expected spin animation, got ${hero.anim}`);
-    assert(hero.shadowOnDisc === 'none', `disc must not carry the big shadow (got ${hero.shadowOnDisc})`);
-    assert(hero.shadowOnWrap !== 'none', 'wrapper must carry the shadow');
-    assert(hero.radius.startsWith('50%'), 'platter must be a circle');
-    return 'rotate3d disc · shadow isolated · circular';
+    assert(hero.shadowOnDisc === 'none', `the rotating disc must not carry the drop shadow (${hero.shadowOnDisc})`);
+    assert(hero.shadowOnWrap !== 'none', 'the static sleeve must carry the drop shadow');
+    assert(hero.radius.startsWith('50%'), `the record must be a circle, got ${hero.radius}`);
+    assert(!hero.wrapRadius.startsWith('50%'), 'the sleeve must stay a square (rounded box), not a circle');
+    assert(hero.ms.includes('transform'), `spin must be compositor-only (will-change=${hero.ms})`);
+    return `square sleeve ${hero.wrapRadius} · circular disc ${hero.radius} · transform-only spin`;
   });
 
   await check('Hero platter pauses itself once it scrolls out of view (#14)', async () => {
@@ -285,7 +290,7 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
     });
     await page.waitForTimeout(400);
     const state = await page.evaluate(() => {
-      const el = document.querySelector('.hero-art.vinyl-spin');
+      const el = document.querySelector('.hero-platter');
       const r = el.getBoundingClientRect();
       return {
         paused: el.classList.contains('hero-paused'),
@@ -297,7 +302,7 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
     await page.evaluate(() => { const c = document.querySelector('.content'); if (c) c.scrollTop = 0; });
     await page.waitForTimeout(300);
     const back = await page.evaluate(() => {
-      const el = document.querySelector('.hero-art.vinyl-spin');
+      const el = document.querySelector('.hero-platter');
       return { paused: el.classList.contains('hero-paused'), playState: getComputedStyle(el).animationPlayState };
     });
     assert(back.paused === false, 'platter must resume when it scrolls back into view');

@@ -105,7 +105,6 @@ a { color: var(--accent); text-decoration: none; }
 .card-play { position: absolute; right: 22px; top: calc(100% - 110px); width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #14101a; display: flex; align-items: center; justify-content: center; opacity: 0; transform: translateY(6px); transition: all .18s; box-shadow: var(--shadow); }
 .card:hover .card-play { opacity: 1; transform: translateY(0); }
 .hero { border-radius: 24px; padding: 34px; background: linear-gradient(120deg, var(--accent-soft), var(--surface)); border: 1px solid var(--border); display: flex; gap: 26px; align-items: center; margin-bottom: 30px; position: relative; overflow: hidden; }
-.hero-art { width: 150px; height: 150px; border-radius: 18px; object-fit: cover; box-shadow: var(--shadow); flex-shrink: 0; }
 .hero h1 { font-size: 34px; margin: 0 0 8px; letter-spacing: -1px; }
 .hero p { color: var(--muted); margin: 0 0 18px; max-width: 520px; }
 .vinyl-spin { animation: spin 8s linear infinite; }
@@ -314,7 +313,6 @@ html[data-theme="light"] .badge.lossless { background: rgba(212, 150, 12, 0.14);
   .topbar { padding: 0 14px; gap: 10px; }
   .toasts { bottom: calc(var(--player-h) + var(--nav-h) + 14px); width: 92vw; }
   .hero { flex-direction: column; text-align: center; padding: 24px; }
-  .hero-art { width: 120px; height: 120px; }
   .hero h1 { font-size: 26px; }
   .page-title { font-size: 24px; }
   .card-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
@@ -788,7 +786,6 @@ html[data-sheet-dragging="true"] { transition: none; }
 }
 .hero::after { content: ''; position: absolute; inset: 0; background-image: var(--grain); background-size: 140px; opacity: .03; pointer-events: none; }
 [data-blur="true"] .hero { backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4); }
-.hero-art { width: 148px; height: 148px; border-radius: var(--r-outer); box-shadow: 0 20px 44px -18px rgba(0,0,0,.8); }
 .hero-body { position: relative; z-index: 1; min-width: 0; }
 .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .hero-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
@@ -961,7 +958,6 @@ button.taste-pill:hover { color: var(--text); border-color: var(--glass-border-a
   .card, .suggestion-card { border-radius: 18px; padding: 10px; }
   .card-art-wrap, .suggestion-art-wrap { border-radius: var(--r-small); }
   .hero { border-radius: var(--r-outer); padding: 20px; }
-  .hero-art { width: 116px; height: 116px; }
   .settings-section h3 svg { width: 38px; height: 38px; padding: 10px; }
   .nav-ico { width: 46px; height: 28px; }
   .fp-play { width: 62px; height: 62px; }
@@ -1614,37 +1610,70 @@ html[data-animations="false"] .fp-tonearm { transition: none; }
 
 /* Off-thread decorative work pauses while the viewport is actually moving. */
 html[data-scrolling="true"] .ambient-bg span { animation-play-state: paused; }
-html[data-scrolling="true"] .hero-art.vinyl-spin { animation-play-state: paused; }
+html[data-scrolling="true"] .hero-platter { animation-play-state: paused; }
 
 /* Long grids skip rendering off-screen rows entirely. */
 .card-grid > .card { content-visibility: auto; contain-intrinsic-size: auto 260px; }
 
-/* ---------- Hero platter: GPU-only circular spin ---------- */
+/* ---------- Hero: square sleeve + GPU-only spinning record ---------- */
+/* The square sleeve is back (it is what the vinyl looked like), but the thing
+   that rotates is now a plain circle inside it: no box-shadow, no blurred
+   backdrop, no gradient repaint — one composited layer, `rotate3d`, 60 fps.
+   The shadow and the lighting live on the static wrapper. */
 .hero-art-wrap {
   position: relative; flex-shrink: 0; width: 148px; height: 148px;
-  border-radius: 50%;
-  /* The static shadow lives on the wrapper so the rotating element itself
-     never repaints it — the disc is a pure compositor transform. */
-  box-shadow: 0 20px 44px -18px rgba(0, 0, 0, .8);
+  border-radius: 22px;
+  display: grid; place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background:
+    radial-gradient(125% 120% at 20% 16%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 62%),
+    linear-gradient(152deg, #1a1724 0%, #100e17 58%, #07060a 100%);
+  box-shadow: 0 20px 44px -18px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 255, 255, .10);
   transform: translateZ(0);
+  contain: layout paint style;
 }
-.hero-art-wrap::after {
-  content: ''; position: absolute; inset: 12%; border-radius: 50%;
-  background: radial-gradient(circle, rgba(0,0,0,.42) 0 18%, transparent 19%),
-              radial-gradient(circle, transparent 0 62%, rgba(0,0,0,.35) 63% 64%, transparent 65%);
-  pointer-events: none;
-}
-.hero-art.vinyl-spin {
-  width: 100%; height: 100%; border-radius: 50%; object-fit: cover;
-  box-shadow: none;
+.hero-platter {
+  position: relative; width: 84%; height: 84%; border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle at 50% 50%,
+      rgba(255, 255, 255, .055) 0 1px,
+      rgba(255, 255, 255, 0) 1px 4px),
+    radial-gradient(circle at 50% 50%, #2c2739 0%, #17131f 56%, #0a080f 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09), inset 0 0 18px rgba(0, 0, 0, .65);
   animation: spin 7.5s linear infinite;
   transform: rotate3d(0, 0, 1, 0deg);
   backface-visibility: hidden;
   will-change: transform;
 }
-.hero-art.vinyl-spin.hero-paused,
-html[data-animations="false"] .hero-art.vinyl-spin { animation-play-state: paused; }
-[data-perf="lite"] .hero-art.vinyl-spin { animation-duration: 14s; }
+.hero-platter.hero-paused,
+html[data-animations="false"] .hero-platter { animation-play-state: paused; }
+[data-perf="lite"] .hero-platter { animation-duration: 14s; }
+.hero-label {
+  position: absolute; inset: 33%; border-radius: 50%;
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent) 92%, #fff),
+    color-mix(in srgb, var(--accent) 52%, #ff5e7e));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .30);
+}
+.hero-spindle {
+  position: absolute; left: 50%; top: 50%; width: 12px; height: 12px;
+  margin: -6px 0 0 -6px; border-radius: 50%; background: #08070c;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .16);
+}
+/* Static lighting pass — never animates, so the "glass" stays crisp. */
+.hero-sheen {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background:
+    linear-gradient(118deg, rgba(255, 255, 255, .17) 0 15%, rgba(255, 255, 255, 0) 34% 100%),
+    radial-gradient(120% 90% at 78% 92%, rgba(0, 0, 0, .42), transparent 60%);
+}
+@media (max-width: 720px) {
+  .hero-art-wrap { width: 120px; height: 120px; border-radius: 18px; }
+}
+@media (max-width: 520px) {
+  .hero-art-wrap { width: 108px; height: 108px; border-radius: 16px; }
+}
 
 /* ---------- Startup splash: pure black, logo only ---------- */
 .startup-splash {
@@ -1790,7 +1819,6 @@ html[data-animations="false"] .hero-art.vinyl-spin { animation-play-state: pause
   .spot-avatar { width: 40px; height: 40px; }
   .spot-name { max-width: 52vw; font-size: 14px; }
   .spot-actions { width: 100%; margin-left: 0; }
-  .hero-art-wrap { width: 120px; height: 120px; }
 }
 
 /* ---------- Rich mix covers ---------- */
@@ -1883,3 +1911,20 @@ html[data-animations="false"] .hero-art.vinyl-spin { animation-play-state: pause
 }
 .spotlight-chip-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .spotlight-chip-name { font-size: 13px; font-weight: 700; }
+
+/* ---------- Mix cover text unclipped ---------- */
+/* The procedural cover prints "MADE FOR YOU · VINYL" inside the artwork; the
+   short vinyl disc has to sit high enough that the caption never hits the
+   "Daily Mix" title underneath. The title also gets 2 lines so "Daily Mix 1 ·
+   Radiohead" is no longer truncated. */
+.suggestion-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  min-height: 0;
+  line-height: 1.28;
+}
+@media (max-width: 700px) {
+  .suggestion-title { -webkit-line-clamp: 2; font-size: 13.5px; }
+}

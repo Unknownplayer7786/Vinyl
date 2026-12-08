@@ -245,11 +245,17 @@ export default function Home() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const dailyMix = feed.rows.find((r) => r.id === 'daily') || feed.rows[0];
-  const heroTracks = tasteReady && dailyMix?.tracks?.length ? dailyMix.tracks : feed.trending;
+  // With taste but no catalog-built mix yet, the hero plays the user's own picks
+  // instead of falling back to charts (which would read as "trending" again).
+  const heroTracks = tasteReady
+    ? (dailyMix?.tracks?.length ? dailyMix.tracks : quickPicks.length ? quickPicks : feed.trending)
+    : feed.trending;
   const signedIn = !!acc.token;
   const showMixes = tasteReady && (sug.suggestions.length > 0 || sug.loading);
-  const tasteLine = tasteReady && feed.personalized
-    ? `Tuned to your taste${feed.topArtist ? ` · ${feed.topArtist}` : ''}${feed.topGenre ? ` · ${feed.topGenre}` : ''}`
+  // Taste copy must not depend on a row build succeeding — the profile is local.
+  const leadArtist = feed.topArtist || frequentList[0]?.name || '';
+  const tasteLine = tasteReady
+    ? `Tuned to your taste${leadArtist ? ` · ${leadArtist}` : ''}${feed.topGenre ? ` · ${feed.topGenre}` : ''}`
     : 'Live charts, real artwork, and a player that learns what you love.';
 
   const playHero = () => {
@@ -266,21 +272,22 @@ export default function Home() {
   return (
     <div className="home">
       <div className="hero">
+        {/* Square sleeve (the look the vinyl had before) with the record itself
+            spinning inside it: the platter is a circle with no shadow of its
+            own, so rotation stays a pure compositor transform at 60 fps. */}
         <div className="hero-art-wrap">
-          <img
-            ref={heroRef}
-            className="hero-art vinyl-spin"
-            src="./vinyl.svg"
-            alt="Vinyl"
-            decoding="async"
-          />
+          <div className="hero-platter" ref={heroRef} role="img" aria-label="Vinyl record">
+            <span className="hero-label" />
+            <span className="hero-spindle" />
+          </div>
+          <span className="hero-sheen" aria-hidden="true" />
         </div>
         <div className="hero-body">
           <h1>{greeting}</h1>
           <p>{tasteLine}</p>
           <div className="hero-actions">
             <button className="btn" onClick={playHero} disabled={!heroTracks.length}>
-              <Play size={17} fill="currentColor" /> {tasteReady && dailyMix ? 'Play your mix' : 'Play trending'}
+              <Play size={17} fill="currentColor" /> {tasteReady ? (dailyMix ? 'Play your mix' : 'Play your picks') : 'Play trending'}
             </button>
             <button className="btn secondary" onClick={shuffleHero} disabled={!heroTracks.length}><Shuffle size={16} /> Shuffle</button>
             <button className="btn ghost" onClick={() => navigate('/search')}><SearchIcon size={16} /> Search music</button>
