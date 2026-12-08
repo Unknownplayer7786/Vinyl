@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cloud, Github, ShieldCheck, RefreshCw, Upload, Download, LogOut, ExternalLink, CheckCircle2,
   AlertTriangle, Smartphone, KeyRound, Sparkles, Link2, Radio, FileUp, Trash2, Music4, ListMusic, Heart,
+  ChevronDown, HelpCircle, ExternalLink as ExtLink2,
 } from 'lucide-react';
 import { useAccount, account, cloudRepoUrl } from '../state/account';
 import { useLibrary } from '../state/library';
@@ -22,6 +23,60 @@ function StatusPill({ status }: { status: string }) {
   };
   const m = map[status] || map['signed-out'];
   return <span className={`cloud-pill ${m.cls}`}>{m.label}</span>;
+}
+
+/** Retractable "how do I do this" panel — tiny, quiet, keyboard accessible. */
+function Guide({
+  id,
+  title,
+  summary,
+  steps,
+  footnote,
+}: {
+  id: string;
+  title: string;
+  summary?: string;
+  steps: React.ReactNode[];
+  footnote?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const key = `vinyl:guide:${id}`;
+  useEffect(() => {
+    try { if (localStorage.getItem(key) === '1') setOpen(true); } catch { /* ignore */ }
+  }, [key]);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try { localStorage.setItem(key, next ? '1' : '0'); } catch { /* ignore */ }
+  };
+  return (
+    <div className={`guide ${open ? 'open' : ''}`} data-guide={id}>
+      <button className="guide-head" onClick={toggle} aria-expanded={open} aria-controls={`guide-body-${id}`}>
+        <HelpCircle size={15} />
+        <span className="guide-title">{title}</span>
+        {summary && !open && <span className="guide-summary">{summary}</span>}
+        <ChevronDown size={15} className="guide-chev" />
+      </button>
+      {open && (
+        <div className="guide-body" id={`guide-body-${id}`}>
+          <ol className="guide-steps">
+            {steps.map((st, i) => <li key={i}>{st}</li>)}
+          </ol>
+          {footnote && <div className="guide-foot">{footnote}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InlineError({ msg, onDismiss }: { msg: string | null; onDismiss?: () => void }) {
+  if (!msg) return null;
+  return (
+    <div className="cloud-error inline" role="alert">
+      <AlertTriangle size={15} /> <span>{msg}</span>
+      {onDismiss && <button className="link-btn" onClick={onDismiss}>Dismiss</button>}
+    </div>
+  );
 }
 
 function CloudPanel() {
@@ -51,17 +106,24 @@ function CloudPanel() {
       {!signedIn ? (
         <div className="settings-section">
           <h3><Github size={17} /> Connect your GitHub account</h3>
-          <ol className="cloud-steps">
-            <li>Create a free GitHub token with <b>repo</b> access (one click below). It only ever talks to GitHub.</li>
-            <li>Paste it here. Vinyl creates a private <code>{CLOUD_REPO}</code> repo and uploads your library.</li>
-            <li>On any other device, open Vinyl → <b>Account</b> → paste the same token. Everything loads.</li>
-          </ol>
+          <Guide
+            id="github-token"
+            title="How to create the GitHub token (60 seconds)"
+            summary="No app to install, revoke anytime"
+            steps={[
+              <>Press <b>Create a token on GitHub</b> below — it opens the token page with the <b>repo</b> scope already ticked.</>,
+              <>Scroll down, pick an expiry (90 days is fine), press <b>Generate token</b>.</>,
+              <>Copy the <code>github_pat_…</code> value <b>once</b> — GitHub never shows it again.</>,
+              <>Paste it in the field below and press <b>Connect &amp; sync</b>. Repeat on your other device with the same token.</>,
+            ]}
+            footnote="The token only touches your own private Vinyl repository. Sign out or revoke it in GitHub settings at any time."
+          />
           <a className="btn secondary" href={TOKEN_URL} target="_blank" rel="noreferrer"><KeyRound size={15} /> Create a token on GitHub <ExternalLink size={13} /></a>
           <div className="form-field" style={{ marginTop: 16 }}>
             <label>GitHub token</label>
             <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_… or ghp_…" autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter' && token.trim()) connect(); }} />
           </div>
-          {(localError || acc.error) && <div className="cloud-error"><AlertTriangle size={15} /> {localError || acc.error}</div>}
+          <InlineError msg={localError || acc.error} onDismiss={() => setLocalError(null)} />
           <button className="btn" onClick={connect} disabled={busy || !token.trim()}>{busy ? <RefreshCw size={15} className="vinyl-spin" /> : <Github size={15} />} {busy ? 'Connecting…' : 'Connect & sync'}</button>
           <div className="cloud-note"><ShieldCheck size={14} /> The token is stored only in this browser and is sent only to GitHub. Use a token scoped to <b>repo</b> (or a fine-grained token with Contents read/write). Revoke it anytime in GitHub settings.</div>
         </div>
@@ -107,7 +169,19 @@ function CloudPanel() {
 
           <div className="settings-section">
             <h3><Smartphone size={17} /> Use on another device</h3>
-            <ol className="cloud-steps">
+            <Guide
+            id="github-token"
+            title="How to create the GitHub token (60 seconds)"
+            summary="No app to install, revoke anytime"
+            steps={[
+              <>Press <b>Create a token on GitHub</b> below — it opens the token page with the <b>repo</b> scope already ticked.</>,
+              <>Scroll down, pick an expiry (90 days is fine), press <b>Generate token</b>.</>,
+              <>Copy the <code>github_pat_…</code> value <b>once</b> — GitHub never shows it again.</>,
+              <>Paste it in the field below and press <b>Connect &amp; sync</b>. Repeat on your other device with the same token.</>,
+            ]}
+            footnote="The token only touches your own private Vinyl repository. Sign out or revoke it in GitHub settings at any time."
+          />
+          <ol className="cloud-steps">
               <li>Open <b>Vinyl</b> on the other phone/computer.</li>
               <li>Go to <b>Account</b> and paste the same GitHub token.</li>
               <li>Vinyl downloads your library and keeps it in sync from then on.</li>
@@ -185,7 +259,22 @@ function TastePanel() {
       {/* 1 — Live continuous sync */}
       <div className="settings-section ts-card">
         <h3><Radio size={17} /> Live continuous sync <span className="ts-badge">auto {ts.intervalMinutes}m</span></h3>
-        <div className="setting-desc" style={{ marginBottom: 12 }}>Connect your Last.fm or ListenBrainz username once — Vinyl keeps pulling your scrobbles in the background.</div>
+        <div className="setting-desc" style={{ marginBottom: 12 }}>Connect your Last.fm or ListenBrainz username once — Vinyl keeps pulling your scrobbles in the background. No password, no OAuth, nothing to install.</div>
+        <Guide
+          id="lastfm"
+          title={`How to connect your ${provider === 'lastfm' ? 'Last.fm' : 'ListenBrainz'} account`}
+          summary="3 short steps · no password needed"
+          steps={provider === 'lastfm' ? [
+            <>Open <a href="https://www.last.fm/home" target="_blank" rel="noreferrer">last.fm <ExtLink2 size={11} /></a> and sign in (or make a free account).</>,
+            <>Click your avatar → <b>Settings</b> → your profile page shows your <b>username</b> in the address bar: <code>last.fm/user/yourname</code>.</>,
+            <>Copy that name (or just paste the whole profile link here — Vinyl understands both) and press <b>Connect</b>. Scrobbling must be on: check <b>Settings → Applications</b> shows a connected scrobbler, or use Vinyl itself as the player.</>,
+          ] : [
+            <>Create a free account at <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">listenbrainz.org <ExtLink2 size={11} /></a>.</>,
+            <>Your username is at <b>listenbrainz.org/user/yourname</b> — copy the last part.</>,
+            <>Press <b>Connect</b>. If nothing shows up, play a few songs in Vinyl or connect a scrobbler in <b>Settings → Music services</b> on ListenBrainz first.</>,
+          ]}
+          footnote="Vinyl only reads public listening data through the provider's public API. There is no login, no token and no permission to your account."
+        />
         <div className="ts-row">
           <select className="select" value={provider} onChange={(e) => setProvider(e.target.value as SyncProvider)} style={{ width: 160 }} aria-label="Taste sync provider">
             <option value="lastfm">Last.fm</option>
@@ -195,7 +284,7 @@ function TastePanel() {
             className="input"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder={provider === 'lastfm' ? 'Last.fm username' : 'ListenBrainz username'}
+            placeholder={provider === 'lastfm' ? 'Last.fm username or profile link' : 'ListenBrainz username or profile link'}
             aria-label="Username"
             onKeyDown={(e) => { if (e.key === 'Enter' && username.trim()) addLive(); }}
             style={{ flex: '1 1 200px' }}
@@ -204,6 +293,7 @@ function TastePanel() {
             {ts.busy?.startsWith('live:') ? <RefreshCw size={15} className="vinyl-spin" /> : <Radio size={15} />} Connect
           </button>
         </div>
+        <InlineError msg={error || ts.errorFor('live')} onDismiss={() => { setError(null); ts.clearError('live'); }} />
         <div className="ts-toggle-row">
           <label className="switch"><input type="checkbox" checked={ts.autoSync} onChange={(e) => tasteSync.setAutoSync(e.target.checked)} /><span className="slider" /></label>
           <span className="setting-desc">Keep syncing in the background every</span>
@@ -222,6 +312,18 @@ function TastePanel() {
       <div className="settings-section ts-card">
         <h3><Link2 size={17} /> 1-paste share link</h3>
         <div className="setting-desc" style={{ marginBottom: 12 }}>Share → Copy link from a public Spotify, YouTube Music, Apple Music or Deezer playlist or artist page.</div>
+        <Guide
+          id="share-link"
+          title="Where do I find a share link?"
+          summary="Spotify · YouTube Music · Apple Music · Deezer"
+          steps={[
+            <><b>Spotify</b> — open a playlist or artist → <b>⋯</b> → <b>Share</b> → <b>Copy link</b> (not “Copy link to song”).</>,
+            <><b>YouTube Music</b> — open a playlist → <b>⋮</b> → <b>Share</b> → <b>Copy link</b>. The link must contain <code>?list=</code>.</>,
+            <><b>Apple Music</b> — <b>⋯</b> → <b>Share</b> → <b>Copy link</b>. Links look like <code>music.apple.com/…/playlist/…/pl.xxxx</code>.</>,
+            <><b>Deezer</b> — <b>⋯</b> → <b>Share</b> → <b>Copy link</b>.</>,
+          ]}
+          footnote="The playlist must be public. Private links cannot be read by anyone but you, so Vinyl cannot see them either."
+        />
         <div className="ts-row">
           <input
             className="input"
@@ -236,6 +338,7 @@ function TastePanel() {
             {ts.busy?.startsWith('link:') ? <RefreshCw size={15} className="vinyl-spin" /> : <Link2 size={15} />} Seed taste
           </button>
         </div>
+        <InlineError msg={ts.errorFor('link')} onDismiss={() => ts.clearError('link')} />
         <div className="ts-provider-chips">
           {(['spotify', 'youtube', 'applemusic', 'deezer'] as const).map((p) => (
             <span key={p} className={`ts-chip ${detected === p ? 'active' : ''}`}>{PROVIDER_LABEL[p]}</span>
@@ -275,6 +378,19 @@ function TastePanel() {
             onChange={(e) => { if (e.target.files?.length) addFiles(e.target.files); e.target.value = ''; }}
           />
         </div>
+        <InlineError msg={ts.errorFor('file')} onDismiss={() => ts.clearError('file')} />
+        <Guide
+          id="exports"
+          title="How to export your listening history"
+          summary="Spotify · Apple Music · YouTube Music"
+          steps={[
+            <><b>Spotify</b> — <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noreferrer">spotify.com/account/privacy <ExtLink2 size={11} /></a> → <b>Download your data</b> → request <b>Extended streaming history</b>. Arrives by email in a few days; drop the <code>StreamingHistory_music_*.json</code> files (or <code>YourLibrary.json</code>).</>,
+            <><b>Exportify</b> (fastest) — <a href="https://exportify.net" target="_blank" rel="noreferrer">exportify.net <ExtLink2 size={11} /></a> → Export any playlist as CSV.</>,
+            <><b>Apple Music</b> — macOS Music app → <b>File → Library → Export Library…</b> (XML), or privacy.apple.com → <b>Get a copy of your data</b>.</>,
+            <><b>YouTube Music</b> — <a href="https://takeout.google.com" target="_blank" rel="noreferrer">takeout.google.com <ExtLink2 size={11} /></a> → select only <b>YouTube and YouTube Music</b> → JSON or CSV.</>,
+          ]}
+          footnote="Files are parsed locally in this browser. Nothing is uploaded anywhere."
+        />
         {ts.files.length > 0 && (
           <div className="ts-list">
             {ts.files.map((s) => <SourceRow key={s.id} src={s} onRemove={() => tasteSync.removeSource(s.id)} />)}
@@ -282,7 +398,7 @@ function TastePanel() {
         )}
       </div>
 
-      {(error || ts.lastError) && <div className="cloud-error"><AlertTriangle size={15} /> {error || ts.lastError}</div>}
+      <InlineError msg={ts.errorFor('file')} onDismiss={() => ts.clearError('file')} />
       {ts.progress && (
         <div className="cloud-note"><RefreshCw size={14} className="vinyl-spin" /> {ts.progress.label} ({ts.progress.done}/{ts.progress.total})</div>
       )}

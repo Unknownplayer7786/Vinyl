@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle } from 'lucide-react';
+import { HelpCircle, RefreshCw, Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAccount } from '../state/account';
 import { syncNow, requestSyncNotifications } from '../lib/sync';
 import { refreshSuggestions } from '../lib/recommend';
@@ -13,7 +13,8 @@ import { clearApiCache } from '../lib/api';
 import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
 import { testMediaServer, type ServerStatus } from '../lib/mediaserver';
-import { networkMonitor, useNetworkQuality } from '../lib/network';
+import { networkMonitor, useNetworkQuality, useMirrorHealth } from '../lib/network';
+import { refreshMirrorHealth } from '../lib/api';
 import { getEffectivePerfTier } from '../lib/perf';
 import { AUTOEQ_PROFILES } from '../lib/autoeq';
 import { authenticateLastFm } from '../lib/scrobble';
@@ -24,8 +25,35 @@ import type { MediaServerKind, PerfMode, ThemeMode } from '../lib/types';
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span className="slider" /></label>;
 }
-function Row({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }) {
-  return <div className="setting-row"><div><div className="setting-label">{label}</div>{desc && <div className="setting-desc">{desc}</div>}</div><div className="setting-control">{children}</div></div>;
+function InfoTip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className={`info-tip ${open ? 'open' : ''}`}>
+      <button
+        type="button"
+        className="info-tip-btn"
+        aria-label={open ? 'Hide explanation' : 'What does this do?'}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onBlur={() => setOpen(false)}
+      >
+        <HelpCircle size={13} />
+      </button>
+      {open && <span className="info-tip-body" role="tooltip">{text}</span>}
+    </span>
+  );
+}
+
+function Row({ label, desc, info, children }: { label: string; desc?: string; info?: string; children: React.ReactNode }) {
+  return (
+    <div className="setting-row">
+      <div>
+        <div className="setting-label">{label}{info && <InfoTip text={info} />}</div>
+        {desc && <div className="setting-desc">{desc}</div>}
+      </div>
+      <div className="setting-control">{children}</div>
+    </div>
+  );
 }
 function Range({ value, min, max, step, onChange, suffix }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; suffix?: string }) {
   return <div className="range-with-value"><input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} style={{ width: 140 }} /><span>{value}{suffix}</span></div>;
@@ -36,6 +64,7 @@ export default function Settings() {
   const lib = useLibrary();
   const acc = useAccount();
   const net = useNetworkQuality();
+  const mirrors = useMirrorHealth();
   const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState(0);
   const [srvTesting, setSrvTesting] = useState(false);
@@ -99,19 +128,19 @@ export default function Settings() {
         <h3><Palette size={17} /> Appearance</h3>
         <Row label="Theme"><select className="select" value={s.theme} onChange={(e) => set({ theme: e.target.value as ThemeMode })}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></Row>
         <Row label="Accent color"><input type="color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} /></Row>
-        <Row label="Dynamic theme" desc="Extract accent from the current artwork"><Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} /></Row>
-        <Row label="Pure black" desc="AMOLED-friendly dark mode"><Toggle checked={s.pureBlack} onChange={(v) => set({ pureBlack: v })} /></Row>
+        <Row label="Dynamic theme"><Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} /></Row>
+        <Row label="Pure black"><Toggle checked={s.pureBlack} onChange={(v) => set({ pureBlack: v })} /></Row>
         <Row label="Animations"><Toggle checked={s.animations} onChange={(v) => set({ animations: v })} /></Row>
-        <Row label="Blur / glass effects"><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>
+        <Row label="Blur / glass effects" info="Frosted panels. Costs GPU time on weak devices — Lite tier turns it off automatically."><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>
         <Row label="Compact mode"><Toggle checked={s.compact} onChange={(v) => set({ compact: v })} /></Row>
-        <Row label="Vinyl record player in fullscreen" desc="Default fullscreen mode — interactive spinning turntable & tonearm"><Toggle checked={s.vinylMode} onChange={(v) => set({ vinylMode: v })} /></Row>
-        <Row label="Show source / codec badge"><Toggle checked={s.showCodecInfo} onChange={(v) => set({ showCodecInfo: v })} /></Row>
+        <Row label="Turntable in fullscreen" info="Shows the interactive spinning turntable and tonearm instead of the cover art."><Toggle checked={s.vinylMode} onChange={(v) => set({ vinylMode: v })} /></Row>
+        <Row label="Codec badge" info="Shows the active source (FLAC · JioSaavn · Piped · YT Music) next to the title."><Toggle checked={s.showCodecInfo} onChange={(v) => set({ showCodecInfo: v })} /></Row>
         <Row label="Swipe to change song"><Toggle checked={s.swipeToSong} onChange={(v) => set({ swipeToSong: v })} /></Row>
       </div>
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
-        <Row label="Lossless FLAC (Hi-Res)" desc="Default primary source — streams bit-perfect FLAC before falling back to 1st: JioSaavn → 2nd: Piped/Invidious → 3rd: YT Music">
+        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC.">
           <Toggle
             checked={s.preferLossless && !s.lowDataMode}
             onChange={(v) => {
@@ -120,34 +149,34 @@ export default function Settings() {
             }}
           />
         </Row>
-        <Row label="Adaptive network quality (Auto FLAC ⇄ JioSaavn)" desc={`Automatically drops straight to JioSaavn on weak connectivity or buffer dips, and regains Lossless FLAC when speed recovers. Current: ${net.reason}`}>
+        <Row label="Adaptive network quality" info={`When ON, a weak link or a buffer dip drops the next song to JioSaavn and goes back to FLAC when speed recovers. When OFF, Vinyl only leaves FLAC if that song is not in the lossless catalogue — never because of speed. Now: ${net.reason}`}>
           <Toggle checked={s.adaptiveQuality} onChange={(v) => set({ adaptiveQuality: v })} />
         </Row>
-        <Row label="Lossless FLAC tier" desc="CD Lossless (16-bit/44.1kHz) halves file size & buffering vs 24-bit/192kHz with identical audible transparency">
+        <Row label="FLAC tier" info="CD Lossless (16-bit / 44.1 kHz) starts fastest and is audibly identical. Hi-Res Max (24-bit / up to 192 kHz) is the largest file and buffers the most.">
           <select className="select" value={s.losslessQuality} onChange={(e) => set({ losslessQuality: e.target.value as 'lossless' | 'hires' })}>
             <option value="lossless">CD Lossless (16-bit / 44.1 kHz · Zero-buffer)</option>
             <option value="hires">Hi-Res Max (24-bit / up to 192 kHz)</option>
           </select>
         </Row>
-        <Row label="AutoEQ headphone profile" desc="Harman-target acoustic compensation with automatic clipping-safe headroom">
+        <Row label="AutoEQ headphone profile" info="Harman-target compensation with clipping-safe headroom, applied in the audio graph.">
           <select className="select" value={s.autoEqProfile || 'none'} onChange={(e) => set({ autoEqProfile: e.target.value })}>
             {AUTOEQ_PROFILES.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
         </Row>
-        <Row label="Low data mode (Data Saver)" desc="Switch off Lossless FLAC and prefer compact streams (~96–128kbps) to conserve mobile data">
+        <Row label="Low data mode" info="Skips FLAC and prefers compact streams (~96–128 kbps) to save mobile data.">
           <Toggle checked={s.lowDataMode} onChange={(v) => set({ lowDataMode: v })} />
         </Row>
-        <Row label="Crossfade" desc="Seconds of overlap between tracks"><Range value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
+        <Row label="Crossfade"><Range value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
         <Row label="Gapless playback"><Toggle checked={s.gapless} onChange={(v) => set({ gapless: v })} /></Row>
-        <Row label="Automix" desc="Keep the music going with related tracks"><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
+        <Row label="Automix" info="Keeps the queue going with related tracks when it would otherwise end."><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
         <Row label="Loudness normalization"><Toggle checked={s.normalize} onChange={(v) => set({ normalize: v })} /></Row>
-        <Row label="Prefetch next track"><Toggle checked={s.prefetch} onChange={(v) => set({ prefetch: v })} /></Row>
-        <Row label="Auto mini-player when minimized" desc="Automatically float the in-screen mini-player / Picture-in-Picture when the tab goes to the background (the Mini player button in the player bar always stays)">
+        <Row label="Prefetch next track" info="Resolves and buffers the next song while the current one plays, so gapless switches do not stall."><Toggle checked={s.prefetch} onChange={(v) => set({ prefetch: v })} /></Row>
+        <Row label="Auto mini-player when minimized" info="Floats the mini-player / Picture-in-Picture when the tab goes to the background, and closes it again when you close the OS window.">
           <Toggle checked={s.autoMiniPlayer} onChange={(v) => set({ autoMiniPlayer: v })} />
         </Row>
-        <Row label="Device performance" desc={`Adaptive hardware tiering keeps scrolling at 60 fps. Detected: ${getEffectivePerfTier()}`}>
+        <Row label="Device performance" info={`Auto picks a tier from the hardware. Now: ${getEffectivePerfTier()}.`}>
           <select className="select" value={s.perfMode} onChange={(e) => set({ perfMode: e.target.value as PerfMode })}>
             <option value="auto">Auto (recommended)</option>
             <option value="high">High — full effects</option>
@@ -165,16 +194,16 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Globe size={17} /> Content</h3>
         <Row label="Country / region"><select className="select" value={s.country} onChange={(e) => set({ country: e.target.value })}>{COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></Row>
-        <Row label="Hide explicit content"><Toggle checked={s.hideExplicit} onChange={(v) => set({ hideExplicit: v })} /></Row>
+        <Row label="Hide explicit content" info="Filters explicit tracks out of search and mixes."><Toggle checked={s.hideExplicit} onChange={(v) => set({ hideExplicit: v })} /></Row>
         <Row label="Safe search"><Toggle checked={s.safeSearch} onChange={(v) => set({ safeSearch: v })} /></Row>
       </div>
 
       <div className="settings-section">
         <h3><Sparkles size={17} /> Personalization</h3>
-        <Row label="Taste mapping" desc="Learn artists, genres, energy and listening habits locally — no account, nothing leaves this device"><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
-        <Row label="Taste memory" desc="Half-life: how fast old listening fades from your profile"><Range value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
-        <Row label="Discovery intensity" desc="How much mixes favor artists you haven't heard"><Range value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
-        <Row label="Mix refresh speed" desc="How quickly Home, Made for you and artist spotlights rebuild after you play, like or sync something new">
+        <Row label="Taste mapping" info="Learns artists, genres, energy and listening habits locally. Nothing leaves this device."><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
+        <Row label="Taste memory" info="Half-life: how fast old listening fades. Your profile never resets on its own — it keeps decaying and re-learning every session."><Range value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
+        <Row label="Discovery intensity" info="How much discovery mixes reach for artists you have not played yet. Personal mixes always stay inside your artists."><Range value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
+        <Row label="Mix refresh speed" info="How quickly Home, For You and spotlights rebuild after you play, like or sync something new.">
           <select className="select" value={s.mixRefreshMinutes} onChange={(e) => set({ mixRefreshMinutes: Number(e.target.value) })}>
             {[1, 2, 5, 15, 60].map((m) => <option key={m} value={m}>{m === 1 ? 'Instant (1 min)' : `${m} min`}</option>)}
           </select>
@@ -187,14 +216,14 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><Radio size={17} /> Auto-sync & release radar</h3>
-        <Row label="Background auto-sync" desc="Periodically check followed artists and mirrored playlists for new tracks"><Toggle checked={s.autoSync} onChange={(v) => set({ autoSync: v })} /></Row>
+        <Row label="Background auto-sync" info="Checks followed artists and mirrored playlists for new tracks on a timer."><Toggle checked={s.autoSync} onChange={(v) => set({ autoSync: v })} /></Row>
         <Row label="Sync interval"><select className="select" value={s.syncIntervalMinutes} onChange={(e) => set({ syncIntervalMinutes: Number(e.target.value) })}>
             {[5, 10, 15, 30, 60, 120, 360].map((m) => <option key={m} value={m}>{m} min</option>)}
           </select></Row>
-        <Row label="Sync on app start" desc="Minimum interval is 5 minutes; mixes refresh far faster than this"><Toggle checked={s.syncOnStart} onChange={(v) => set({ syncOnStart: v })} /></Row>
-        <Row label="Followed artists" desc="New uploads from artists you follow (and top taste artists, auto-followed)"><Toggle checked={s.syncArtists} onChange={(v) => set({ syncArtists: v })} /></Row>
-        <Row label="Mirrored playlists" desc="New tracks added to remote playlists saved with auto-sync"><Toggle checked={s.syncPlaylists} onChange={(v) => set({ syncPlaylists: v })} /></Row>
-        <Row label="Desktop notifications" desc="Notify when new drops arrive (requires browser permission)"><Toggle checked={s.syncNotifications} onChange={async (v) => { if (v) { const ok = await requestSyncNotifications(); set({ syncNotifications: ok }); if (!ok) toast('Notifications blocked by the browser', 'error'); } else set({ syncNotifications: false }); }} /></Row>
+        <Row label="Sync on app start" info="Runs one release-radar sync when Vinyl boots. Minimum interval is 5 minutes."><Toggle checked={s.syncOnStart} onChange={(v) => set({ syncOnStart: v })} /></Row>
+        <Row label="Followed artists" info="Watches new uploads from artists you follow, and auto-follows your top taste artists."><Toggle checked={s.syncArtists} onChange={(v) => set({ syncArtists: v })} /></Row>
+        <Row label="Mirrored playlists" info="New tracks added to remote playlists you saved with auto-sync."><Toggle checked={s.syncPlaylists} onChange={(v) => set({ syncPlaylists: v })} /></Row>
+        <Row label="Desktop notifications" info="Notifies when new drops arrive. Needs browser permission."><Toggle checked={s.syncNotifications} onChange={async (v) => { if (v) { const ok = await requestSyncNotifications(); set({ syncNotifications: ok }); if (!ok) toast('Notifications blocked by the browser', 'error'); } else set({ syncNotifications: false }); }} /></Row>
         <div className="setting-desc" style={{ marginTop: 8 }}>
           {lib.sync.running ? 'Syncing now…' : lib.sync.lastAt ? `Last sync ${formatRelative(lib.sync.lastAt)} · ${lib.following.length} artists followed · ${lib.playlists.filter((p) => p.remoteId && p.autoSync).length} playlists mirrored` : 'No sync yet.'}
           {lib.sync.error ? ` · ${lib.sync.error}` : ''}
@@ -209,20 +238,49 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Mic2 size={17} /> Lyrics</h3>
         <Row label="Enable lyrics"><Toggle checked={s.lyricsEnabled} onChange={(v) => set({ lyricsEnabled: v })} /></Row>
-        <Row label="LRCLIB provider" desc="Synced and plain lyrics"><Toggle checked={s.lrclibEnabled} onChange={(v) => set({ lrclibEnabled: v })} /></Row>
+        <Row label="LRCLIB provider" info="Fetches word-timed (synced) lyrics and plain lyrics from lrclib.net."><Toggle checked={s.lrclibEnabled} onChange={(v) => set({ lrclibEnabled: v })} /></Row>
         <Row label="Translate lyrics"><Toggle checked={s.translationEnabled} onChange={(v) => set({ translationEnabled: v })} /></Row>
         <Row label="Translation language"><select className="select" value={s.translationLang} onChange={(e) => set({ translationLang: e.target.value })}>{['en', 'es', 'fr', 'de', 'it', 'pt', 'ja', 'ko', 'zh', 'hi', 'ar', 'ru'].map((l) => <option key={l} value={l}>{l}</option>)}</select></Row>
-        <Row label="Romanization (Japanese)" desc="Show romaji under kana lines"><Toggle checked={s.romajiEnabled} onChange={(v) => set({ romajiEnabled: v })} /></Row>
+        <Row label="Romanization (Japanese)" info="Shows romaji under kana lines."><Toggle checked={s.romajiEnabled} onChange={(v) => set({ romajiEnabled: v })} /></Row>
       </div>
 
       <div className="settings-section">
-        <h3><Network size={17} /> Network & sources</h3>
+        <h3><Network size={17} /> Network &amp; sources</h3>
+        <div className="net-health">
+          <div className="net-health-head">
+            <span className="net-dot" data-online={net.online} />
+            <b>{net.online ? 'Online' : 'Offline'}</b>
+            <span className="net-muted">{net.effectiveType} · {net.ewmaRttMs} ms avg RTT · tier {net.tier}</span>
+            <button
+              className="btn ghost small"
+              onClick={() => { if (mirrors.running) return; void refreshMirrorHealth(); }}
+              disabled={mirrors.running}
+            >
+              <RefreshCw size={13} className={mirrors.running ? 'vinyl-spin' : ''} /> {mirrors.running ? 'Checking…' : 'Check now'}
+            </button>
+          </div>
+          <div className="net-muted" style={{ marginBottom: 8 }}>
+            {mirrors.lastAt ? `Mirrors checked ${formatRelative(mirrors.lastAt)} · re-checked every 90s in the background` : 'Checking mirrors…'}
+          </div>
+          {mirrors.entries.length > 0 && (
+            <div className="net-mirrors">
+              {mirrors.entries.slice(0, 9).map((m) => (
+                <div key={m.key} className={`net-mirror ${m.ok ? 'ok' : 'bad'}`}>
+                  <span className="net-dot" data-online={m.ok} />
+                  <span className="net-mirror-label">{m.label}</span>
+                  <span className="net-mirror-host" title={m.key}>{m.key.replace(/^[a-z-]+:https?:\/\//, '')}</span>
+                  <span className="net-mirror-rtt">{m.ok ? `${m.rttMs} ms` : 'down'}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)</label><textarea className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Piped instances (one per line)</label><textarea className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Invidious instances (one per line)</label><textarea className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>
-        <Row label="SponsorBlock" desc="Skip non-music segments in YouTube videos"><Toggle checked={s.sponsorblockEnabled} onChange={(v) => set({ sponsorblockEnabled: v })} /></Row>
+        <Row label="SponsorBlock" info="Skips non-music segments when a song falls back to the YouTube player."><Toggle checked={s.sponsorblockEnabled} onChange={(v) => set({ sponsorblockEnabled: v })} /></Row>
         {s.sponsorblockEnabled && (
           <>
             <div className="form-field"><label>API URL</label><input className="input" defaultValue={s.sponsorblockApiUrl} onBlur={(e) => set({ sponsorblockApiUrl: e.target.value.trim() })} /></div>
@@ -239,7 +297,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><Server size={17} /> Self-hosted media server (Navidrome / Subsonic / Jellyfin)</h3>
-        <Row label="Enable personal media server" desc="Stream your own music folder straight from a PC, NAS, or home server">
+        <Row label="Enable personal media server" info="Streams your own music folder from a PC, NAS or home server.">
           <Toggle checked={s.mediaServer.enabled} onChange={(v) => setServer({ enabled: v })} />
         </Row>
         <Row label="Server protocol">

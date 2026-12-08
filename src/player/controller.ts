@@ -357,7 +357,7 @@ class PlayerController {
     token: number,
     startAt = 0,
   ): Promise<boolean> {
-    const steps: { skipLossless: boolean; skipSaavn?: boolean }[] = [];
+    const steps: { skipLossless: boolean; skipSaavn?: boolean; skipPiped?: boolean }[] = [];
     if (failedTier === 'lossless') {
       steps.push({ skipLossless: true });
       steps.push({ skipLossless: true, skipSaavn: true });
@@ -406,6 +406,7 @@ class PlayerController {
     this.errorCount = 0;
     this.set({ queue: tracks, index, current: tracks[index], error: null });
     this.saveQueue();
+    this.prewarmQueueEntry(tracks[index + 1]?.id);
     await this.playCurrent(0, 'user');
   }
 
@@ -568,7 +569,7 @@ class PlayerController {
       if (alt) {
         this.altIds.set(track.id, alt);
         this.resolvedCache.delete(track.id);
-        toast(`Trying another upload of “${track.title}”`, 'info');
+        // alt-upload retry stays silent too: the codec badge reflects the switch
         await this.playCurrent(0, origin, true);
         return;
       }
@@ -654,14 +655,25 @@ class PlayerController {
       const cached = this.resolvedCache.get(track.id);
       const resumeAt = Math.max(0, Number(e.time) || this.engineTime());
       if (track.source === 'youtube' && (cached?.tier === 'lossless' || cached?.tier === 'saavn')) {
-        if (cached.tier === 'lossless') networkMonitor.noteFlacStall();
+        if (cached.tier === 'lossless') {
+          networkMonitor.noteFlacStall();
+          // Adaptive OFF: a stall is re-buffered on the same FLAC stream instead
+          // of being demoted. Only a genuinely dead source escalates.
+          const strict = library.getSnapshot().settings.preferLossless
+            && !library.getSnapshot().settings.lowDataMode
+            && !library.getSnapshot().settings.adaptiveQuality;
+          if (strict) {
+            try {
+              this.audio.resume();
+              this.set({ loading: true });
+              return;
+            } catch { /* fall through to normal recovery */ }
+          }
+        }
         const altId = this.altIds.get(track.id);
         void (async () => {
           const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token, resumeAt);
-          if (recovered) {
-            toast('Buffer dip — switched seamlessly to JioSaavn (FLAC will auto-resume)', 'info');
-            return;
-          }
+          if (recovered) return; // source switches are silent — the codec badge already shows what is playing
           if (token !== this.playToken || !this.wantPlaying) {
             if (token === this.playToken && !this.wantPlaying) this.set({ playing: false, loading: false });
             return;
@@ -804,14 +816,37 @@ class PlayerController {
     } catch { /* ignore */ }
   }
 
-  private prefetchNext(warmBytes = false) {
+  /**
+   * Resolve (and byte-warm) an upcoming queue entry. Called for the next track
+   * after every start, and for the top of the queue whenever a list is loaded,
+   * which is what removes the "first play always buffers" stall.
+   */
+  prewarmQueueEntry(trackId?: string) {
+    const s = library.getSnapshot().settings;
+    if (!s.prefetch) return;
+    const track = trackId
+      ? this.state.queue.find((t) => t.id === trackId)
+      : this.state.queue[this.state.index + 1];
+    if (!track || track.id === this.state.current?.id) return;
+    if (track.source === 'local') return;
+    this.resolve(track, this.altIds.get(track.id))
+      .then((r) => {
+        if (r.engine === 'audio' && r.url && !this.prewarmedNextId) {
+          this.prewarmedNextId = track.id;
+          this.audio.prewarm(r.url, r.corsSafe);
+        }
+      })
+      .catch(() => {});
+  }
+
+  private prefetchNext(_warmBytes = false) {
     const s = library.getSnapshot().settings;
     if (!s.prefetch) return;
     const next = this.state.queue[this.state.index + 1];
     if (!next) return;
     this.resolve(next, this.altIds.get(next.id))
       .then((r) => {
-        if (warmBytes && r.engine === 'audio' && r.url && this.prewarmedNextId !== next.id) {
+        if (r.engine === 'audio' && r.url && this.prewarmedNextId !== next.id) {
           this.prewarmedNextId = next.id;
           this.audio.prewarm(r.url, r.corsSafe);
         }

@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hideExplicit: false,
   safeSearch: false,
   preferLossless: true,
+  tasteMutes: [],
   adaptiveQuality: true,
   losslessQuality: 'lossless',
   lowDataMode: false,

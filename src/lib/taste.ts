@@ -170,6 +170,10 @@ export interface TasteProfile {
   slotsNormalized: number[];
   peakHour: number;
   currentSlot: DaySlot;
+  /** Artists with next-to-no affinity (1 play, or more skips than plays).
+   *  They quietly fade out of personalised mixes instead of the profile ever
+   *  being wiped on a timer. */
+  fadedArtists: { key: string; label: string; score: number }[];
   energy: number; // 0..1
   novelty: number; // 0..1
   completion: number; // 0..1
@@ -185,7 +189,8 @@ export interface TasteInput {
   searchHistory: string[];
   following?: FollowedArtist[];
   playlists?: Playlist[];
-  settings: Pick<Settings, 'tasteHalfLifeDays' | 'discoveryIntensity' | 'personalization'>;
+  settings: Pick<Settings, 'tasteHalfLifeDays' | 'discoveryIntensity' | 'personalization'> &
+    Partial<Pick<Settings, 'tasteMutes'>>;
 }
 
 export function slotOf(hour: number): DaySlot {
@@ -443,6 +448,7 @@ export function buildTasteProfile(input: TasteInput, now = Date.now()): TastePro
     }
   });
 
+  const mutedKeys = new Set((input.settings?.tasteMutes || []).map((m) => m.toLowerCase()));
   const normalize = (map: Map<string, ScoredItem>): ScoredItem[] => {
     const arr = Array.from(map.values());
     const max = Math.max(0.0001, ...arr.map((x) => x.raw));
@@ -450,11 +456,13 @@ export function buildTasteProfile(input: TasteInput, now = Date.now()): TastePro
     return arr.sort((a, b) => b.raw - a.raw);
   };
 
-  const artistList = normalize(artists).filter((x) => x.raw > 0).slice(0, 20);
+  const artistList = normalize(artists)
+    .filter((x) => x.raw > 0 && !mutedKeys.has(x.key))
+    .slice(0, 20);
   const genreList = normalize(genres).filter((x) => x.raw > 0).slice(0, 12);
   const trackList = normalize(tracks).filter((x) => x.raw > 0).slice(0, 24);
   const artistIndex: Record<string, ScoredItem> = {};
-  for (const a of artists.values()) artistIndex[a.key] = a;
+  for (const a of artists.values()) if (!mutedKeys.has(a.key)) artistIndex[a.key] = a;
   const genreIndex: Record<string, ScoredItem> = {};
   for (const g of genres.values()) genreIndex[g.key] = g;
 
@@ -480,7 +488,16 @@ export function buildTasteProfile(input: TasteInput, now = Date.now()): TastePro
   if (genreList[0]) tags.push(`${genreList[0].label} head`);
   if (artistList[0] && artistList[0].raw > 0 && (artistList[0].plays >= 2 || artistList[0].likes >= 1)) tags.push(`${artistList[0].label} fan`);
 
+  const faded: { key: string; label: string; score: number }[] = Array.from(artists.values())
+    .filter((a) => !mutedKeys.has(a.key))
+    .map((a) => ({ key: a.key, label: a.label, score: clamp(a.raw / Math.max(0.0001, Math.max(...Array.from(artists.values()).map((x) => x.raw))), 0, 1), plays: a.plays, skips: a.skips }))
+    .filter((a) => a.score > 0 && a.score < 0.18 && (a.plays <= 1 || a.skips > a.plays))
+    .sort((a, b) => a.score - b.score)
+    .slice(0, 8)
+    .map(({ key, label, score }) => ({ key, label, score }));
+
   return {
+    fadedArtists: faded,
     generatedAt: now,
     totalPlays, totalSkips, totalSeconds,
     uniqueArtists: uniqueArtists.size,

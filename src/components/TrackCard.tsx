@@ -3,6 +3,7 @@ import { Play, MoreHorizontal } from 'lucide-react';
 import type { Track } from '../lib/types';
 import { player } from '../player/controller';
 import { formatTime } from '../lib/format';
+import { kickStreamResolution } from '../lib/api';
 import Artwork from './Artwork';
 import TrackMenu from './TrackMenu';
 
@@ -30,6 +31,8 @@ export default function TrackCard({ track, onPlay }: { track: Track; onPlay?: ()
         data-ctx-handled="true"
         onClick={play}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }); }}
+        onMouseEnter={() => kickStreamResolution(track)}
+        onFocus={() => kickStreamResolution(track)}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (onPlay) onPlay(); else player.playTrack(track); } }}

@@ -10,6 +10,7 @@ import { loadJSON, saveJSON } from './storage';
 import { uid, clamp } from './format';
 import {
   buildTasteProfile, rankTracks, tasteMatch, trackGenres, GENRE_BY_ID, SLOT_LABEL, normalizeText,
+  cleanArtistName, scoreTrackForTaste,
   tasteSignature, hasTasteSignal,
   type TasteProfile, type ScoreOpts, type DaySlot,
 } from './taste';
@@ -195,15 +196,43 @@ export function diversifyMixTracks(
     noveltyBias?: number;
     usedAcrossMixes?: Set<string>;
     playlistMembership?: Map<string, string>;
+    /** Re-shuffle ties so a mix is not the same order on every rebuild. */
+    shuffle?: boolean;
+    /** Keep only these artists (personalised mixes must not drift). */
+    onlyArtists?: Set<string>;
   } = {},
 ): Track[] {
   const limit = opts.limit ?? 24;
   const maxPerArtist = opts.maxPerArtist ?? 3;
-  const clean = candidates.filter((t) => !(lib.settings.hideExplicit && t.explicit));
+  const scoped = opts.onlyArtists?.size
+    ? candidates.filter((t) => opts.onlyArtists!.has(canonicalArtist(t)) || opts.onlyArtists!.has(normalizeText(t.artist)))
+    : candidates;
+  const clean = scoped.filter((t) => !(lib.settings.hideExplicit && t.explicit));
   const uniqueById = Array.from(new Map(clean.map((t) => [t.id, t])).values());
   if (uniqueById.length <= 3) return uniqueById;
 
-  const ranked = rankTracks(uniqueById, profile, scoreOpts(lib, { noveltyBias: opts.noveltyBias }));
+  let ranked = rankTracks(uniqueById, profile, scoreOpts(lib, { noveltyBias: opts.noveltyBias }));
+  if (opts.shuffle !== false && ranked.length > 3) {
+    // Banded shuffle: keep taste quality, break the "always the same 20 songs
+    // in the same order" problem. Songs in the same 10% score band interleave.
+    const scored = uniqueById
+      .map((t) => ({ t, s: scoreTrackForTaste(t, profile, scoreOpts(lib, { noveltyBias: opts.noveltyBias })) }))
+      .sort((a, b) => b.s - a.s);
+    const band = Math.max(0.5, Math.abs(scored[0]?.s - scored[scored.length - 1]?.s || 1) / 10);
+    const out: Track[] = [];
+    let i = 0;
+    while (i < scored.length) {
+      const group = [scored[i]];
+      i += 1;
+      while (i < scored.length && Math.abs(scored[i].s - group[0].s) <= band) { group.push(scored[i]); i += 1; }
+      for (let k = group.length - 1; k > 0; k--) {
+        const j = Math.floor(Math.random() * (k + 1));
+        [group[k], group[j]] = [group[j], group[k]];
+      }
+      out.push(...group.map((x) => x.t));
+    }
+    ranked = out;
+  }
 
   // Determine how many distinct artists exist in the pool; only relax cap if pool is tiny
   const distinctArtists = new Set(ranked.map(canonicalArtist)).size;
@@ -336,6 +365,7 @@ function makeSuggestion(
   seeds: Partial<Suggestion> = {},
   usedAcrossMixes?: Set<string>,
   playlistMembership?: Map<string, string>,
+  scope?: { onlyArtists?: Set<string> },
 ): Suggestion | null {
   const maxPerArtist = kind === 'discover' || kind === 'fresh' || kind === 'starter' ? 2 : 3;
   const noveltyBias = kind === 'discover' || kind === 'fresh' ? 1.65 : kind === 'daily' ? 1.15 : 1.0;
@@ -345,6 +375,8 @@ function makeSuggestion(
     noveltyBias,
     usedAcrossMixes,
     playlistMembership,
+    shuffle: true,
+    onlyArtists: scope?.onlyArtists,
   });
   if (diversified.length < 3) return null;
   if (usedAcrossMixes) {
@@ -378,12 +410,83 @@ const SLOT_QUERY: Record<DaySlot, string> = {
   night: 'late night synth ambient lo-fi',
 };
 
+/** Artists the listener genuinely owns: enough signal to be "theirs". */
+function ownedArtists(profile: TasteProfile, lib: LibraryState): Set<string> {
+  const set = new Set<string>();
+  const muted = new Set((lib.settings.tasteMutes || []).map((m) => m.toLowerCase()));
+  for (const a of profile.artists) {
+    if (muted.has(a.key)) continue;
+    const plays = a.plays || 0;
+    const likes = a.likes || 0;
+    const skippedOut = a.skips > plays && a.skips >= 2;
+    if (skippedOut) continue;
+    if (plays >= 2 || likes >= 1 || a.score >= 0.32) set.add(a.key);
+  }
+  for (const f of lib.following || []) {
+    const k = normalizeText(cleanArtistName(f.name)).toLowerCase();
+    if (k && !muted.has(k)) set.add(k);
+  }
+  for (const id of lib.liked) {
+    const t = lib.tracks[id];
+    if (t) set.add(normalizeText(t.artist).toLowerCase());
+  }
+  return set;
+}
+
+/**
+ * The artist universe a personalised mix is allowed to touch: the listener's own
+ * artists plus genuinely kindred artists that share a genre with them. Random
+ * library filler is never pulled in, and faded-out artists are excluded.
+ */
+function personalScope(profile: TasteProfile, lib: LibraryState, pool: Track[]): Set<string> {
+  const owned = ownedArtists(profile, lib);
+  const scope = new Set(owned);
+  const ownedGenres = new Set<string>();
+  for (const t of pool) {
+    if (!owned.has(normalizeText(t.artist).toLowerCase())) continue;
+    for (const g of trackGenres(t)) ownedGenres.add(g.id);
+  }
+  if (ownedGenres.size) {
+    for (const t of pool) {
+      const key = normalizeText(t.artist).toLowerCase();
+      if (scope.has(key)) continue;
+      if (trackGenres(t).some((g) => ownedGenres.has(g.id))) scope.add(key);
+    }
+  }
+  const muted = new Set((lib.settings.tasteMutes || []).map((m) => m.toLowerCase()));
+  for (const m of muted) scope.delete(m);
+  // Thin rotation (new listener, small library): widen with the best-scoring
+  // neighbours so a personal mix still has enough to play — never random filler.
+  if (scope.size < 5 && pool.length) {
+    const ranked = rankTracks(pool, profile, scoreOpts(lib));
+    for (const t of ranked) {
+      if (scope.size >= 6) break;
+      const key = canonicalArtist(t);
+      if (muted.has(key)) continue;
+      scope.add(key);
+    }
+  }
+  return scope;
+}
+
+/** Rotates the top artists by day so the shelf changes instead of freezing. */
+function rotateAnchors<T>(list: T[], count: number): T[] {
+  if (list.length <= count) return list;
+  const day = Math.floor(Date.now() / 86_400_000);
+  const offset = (day + Math.floor(Math.random() * Math.max(1, list.length - count + 1))) % list.length;
+  const rotated = [...list.slice(offset), ...list.slice(0, offset)];
+  return rotated.slice(0, count);
+}
+
 export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState): Suggestion[] {
   const out: Suggestion[] = [];
   const pool = Object.values(lib.tracks).filter((t) => !(lib.settings.hideExplicit && t.explicit));
   const recent = new Set(lib.history.slice(0, 60).map((h) => h.trackId));
   const usedAcrossMixes = new Set<string>();
   const plMembership = buildPlaylistMembership(lib);
+
+  const ownedArtistKeys = ownedArtists(profile, lib);
+  const mixScope = personalScope(profile, lib, pool);
 
   // 1. Time-of-day multi-artist mix
   const slot = profile.currentSlot;
@@ -407,27 +510,38 @@ export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState):
     { seedSlot: slot },
     usedAcrossMixes,
     plMembership,
+    { onlyArtists: mixScope },
   );
   if (slotMix) out.push(slotMix);
 
-  // 2. Spotify-style Daily Mixes: blend anchor artist + peer artists from shared genres + other playlists
-  for (let i = 0; i < Math.min(3, profile.artists.length); i++) {
-    const a = profile.artists[i];
+  // 2. Personalised Daily Mixes — strictly the artists this listener actually
+  //    plays (faded-out artists are dropped), with a rotating anchor so the
+  //    same three names do not own the shelf forever.
+  const anchorOrder = rotateAnchors(profile.artists.filter((a) => ownedArtistKeys.has(a.key)), 3);
+  for (let i = 0; i < Math.min(3, anchorOrder.length); i++) {
+    const a = anchorOrder[i];
     const anchorTracks = pool.filter((t) => canonicalArtist(t) === normalizeText(a.label) || t.artist.toLowerCase() === a.key);
     const anchorGenres = new Set<string>();
     for (const t of anchorTracks) for (const g of trackGenres(t)) anchorGenres.add(g.id);
-    // Pull songs from OTHER artists in similar genres (and general library peers) so even local mixes are multi-artist!
-    const peerTracks = pool.filter((t) => {
-      if (t.artist.toLowerCase() === a.key) return false;
-      if (!anchorGenres.size) return true;
-      return trackGenres(t).some((g) => anchorGenres.has(g.id));
+    // Peers stay inside the listener's own rotation (plus kindred artists that
+    // share a genre with it), with the closest sounds first.
+    const poolPeers = pool.filter((t) => {
+      const ak = canonicalArtist(t);
+      if (ak === normalizeText(a.label) || t.artist.toLowerCase() === a.key) return false;
+      return mixScope.has(ak);
     });
-    const blended = [...anchorTracks, ...peerTracks, ...pool.filter((t) => t.artist.toLowerCase() !== a.key).slice(i * 5, i * 5 + 16)];
+    const peerTracks = anchorGenres.size
+      ? [
+          ...poolPeers.filter((t) => trackGenres(t).some((g) => anchorGenres.has(g.id))),
+          ...poolPeers.filter((t) => !trackGenres(t).some((g) => anchorGenres.has(g.id))),
+        ]
+      : poolPeers;
+    const blended = [...anchorTracks, ...peerTracks];
     const s = makeSuggestion(
       `daily:${a.key}`,
       'daily',
       `Daily Mix ${i + 1} · ${a.label}`,
-      `${a.label} blended with kindred artists & sounds.`,
+      `${a.label} with the rest of your rotation.`,
       blended,
       profile,
       lib,
@@ -435,6 +549,7 @@ export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState):
       { seedArtist: a.label },
       usedAcrossMixes,
       plMembership,
+      { onlyArtists: mixScope },
     );
     if (s) out.push(s);
   }
@@ -474,6 +589,7 @@ export function buildLocalSuggestions(profile: TasteProfile, lib: LibraryState):
     {},
     usedAcrossMixes,
     plMembership,
+    { onlyArtists: mixScope },
   );
   if (redis) out.push(redis);
 

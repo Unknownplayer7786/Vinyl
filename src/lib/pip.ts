@@ -18,6 +18,11 @@ let fallbackTimer: any = null;
 let autoArmedVideo: HTMLVideoElement | null = null;
 let autoArmedTimer: any = null;
 let autoInitDone = false;
+/** Watches the OS-owned window. Chrome/Safari sometimes close a Picture-in-
+ *  Picture surface without firing `pagehide`/`leavepictureinpicture`, which
+ *  used to leave Vinyl convinced the mini-player was still up — and that stale
+ *  flag blocked every later auto-open. This interval is the source of truth. */
+let pipWatchTimer: any = null;
 
 let miniState: MiniPlayerState = { open: false, mode: 'idle', notchStyle: false };
 const miniListeners = new Set<() => void>();
@@ -40,15 +45,45 @@ export function useMiniPlayer(): MiniPlayerState {
   return useSyncExternalStore(subscribeMiniPlayer, getMiniPlayerSnapshot, getMiniPlayerSnapshot);
 }
 
+/** True only when a mini-player surface really exists right now. */
 export function isMiniPlayerOpen(): boolean {
-  return Boolean(
-    miniState.open ||
-      (docPipWin && !docPipWin.closed) ||
-      (typeof document !== 'undefined' && document.pictureInPictureElement),
-  );
+  if (docPipWin && docPipWin.closed) docPipWin = null;
+  if (typeof document !== 'undefined' && document.pictureInPictureElement) return true;
+  if (docPipWin) return true;
+  if (fallbackVideo) return Boolean((fallbackVideo as any).webkitPresentationMode !== undefined ? true : !fallbackVideo.paused || miniState.open);
+  return miniState.open;
+}
+
+/** Drops any stale "open" flag whose OS window already disappeared. */
+function reconcileMiniState(reason = 'reconcile'): boolean {
+  const docGone = Boolean(docPipWin && docPipWin.closed) || (miniState.mode === 'doc-pip' && !docPipWin);
+  const pipGone =
+    miniState.mode === 'video-pip' &&
+    typeof document !== 'undefined' &&
+    !document.pictureInPictureElement;
+  const videoGone = miniState.mode === 'video-pip' && fallbackVideo === null;
+  if (!docGone && !pipGone && !videoGone) return false;
+  closeMiniPlayer();
+  try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-closed', { detail: { reason } })); } catch { /* ignore */ }
+  return true;
+}
+
+function startPipWatch() {
+  if (pipWatchTimer) return;
+  pipWatchTimer = setInterval(() => {
+    if (!miniState.open) return;
+    reconcileMiniState('watch');
+  }, 700);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => reconcileMiniState('visibility'));
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', () => reconcileMiniState('focus'));
+  }
 }
 
 export function closeMiniPlayer() {
+  if (pipWatchTimer) { clearInterval(pipWatchTimer); pipWatchTimer = null; }
   unsubPip?.();
   unsubPip = null;
   clearInterval(fallbackTimer);
@@ -248,12 +283,22 @@ async function openDocPipWindow(): Promise<boolean> {
     unsubPip = () => { u1(); u2(); };
     setMiniState({ open: true, mode: 'doc-pip', notchStyle: false });
 
-    pipWin.addEventListener('pagehide', () => {
+    const teardown = () => {
       unsubPip?.();
       unsubPip = null;
       docPipWin = null;
       setMiniState({ open: false, mode: 'idle', notchStyle: false });
-    });
+    };
+    pipWin.addEventListener('pagehide', teardown);
+    pipWin.addEventListener('unload', teardown);
+    // Some Chromium builds never fire pagehide for doc-PiP — poll `closed`.
+    const closeWatcher = setInterval(() => {
+      if (!pipWin.closed) return;
+      clearInterval(closeWatcher);
+      teardown();
+      try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-closed', { detail: { reason: 'doc-pip-closed' } })); } catch { /* ignore */ }
+    }, 600);
+    startPipWatch();
     return true;
   } catch {
     return false;
@@ -293,9 +338,12 @@ async function openVideoPip(): Promise<boolean> {
     fallbackVideo = video;
     fallbackTimer = setInterval(cs.draw, 85);
     setMiniState({ open: true, mode: 'video-pip', notchStyle: false });
+    startPipWatch();
     video.addEventListener('leavepictureinpicture', () => {
       closeMiniPlayer();
+      try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-closed', { detail: { reason: 'pip-closed' } })); } catch { /* ignore */ }
     });
+    video.addEventListener('ended', () => closeMiniPlayer());
     return true;
   } catch {
     return false;
@@ -303,6 +351,7 @@ async function openVideoPip(): Promise<boolean> {
 }
 
 export async function toggleMiniPlayer(silent = false): Promise<void> {
+  reconcileMiniState('toggle');
   if (isMiniPlayerOpen()) {
     closeMiniPlayer();
     return;
@@ -369,6 +418,7 @@ export function initAutoMiniPlayer(): () => void {
     if (!s.autoMiniPlayer) return;
     const snap = player.getSnapshot();
     if (!snap.current || !snap.playing) return;
+    reconcileMiniState('auto');
     if (isMiniPlayerOpen()) return;
     void toggleMiniPlayer(true);
   };
@@ -376,6 +426,9 @@ export function initAutoMiniPlayer(): () => void {
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') {
       triggerAutoMini();
+    } else {
+      // Returning to the tab: drop flags for any surface the OS already closed.
+      reconcileMiniState('tab-visible');
     }
   };
 
@@ -393,6 +446,7 @@ export function initAutoMiniPlayer(): () => void {
 
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('vinyl:auto-pip', onAutoPipEvent);
+  window.addEventListener('vinyl:mini-player-closed', () => syncAutoArmVideo());
 
   return () => {
     autoInitDone = false;
@@ -400,5 +454,6 @@ export function initAutoMiniPlayer(): () => void {
     uLib();
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('vinyl:auto-pip', onAutoPipEvent);
+    if (pipWatchTimer) { clearInterval(pipWatchTimer); pipWatchTimer = null; }
   };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Track } from './types';
 import { library } from '../state/library';
 import { search } from './api';
@@ -75,13 +75,16 @@ export interface TasteSyncState {
   progress: { done: number; total: number; label: string } | null;
   lastAt: number;
   lastError: string | null;
+  /** Scoped, inline error messages (keyed by section) so a failed connect
+   *  explains itself right next to the input instead of at the bottom. */
+  errors: Record<string, string>;
   autoSync: boolean;
   intervalMinutes: number;
 }
 
 const EMPTY: TasteSyncState = {
   live: [], links: [], files: [],
-  busy: null, progress: null, lastAt: 0, lastError: null,
+  busy: null, progress: null, lastAt: 0, lastError: null, errors: {},
   autoSync: true, intervalMinutes: 15,
 };
 
@@ -107,8 +110,24 @@ class TasteSyncStore {
     this.listeners.forEach((fn) => fn());
   }
 
+  /** Read the inline error for a section ("live", "link", "file", "live:<id>"). */
+  errorFor(scope: string): string | null {
+    return this.state.errors[scope] || null;
+  }
+
+  clearError(scope?: string) {
+    if (!scope) { this.set({ errors: {}, lastError: null }); return; }
+    const next = { ...this.state.errors };
+    delete next[scope];
+    this.set({ errors: next });
+  }
+
+  private setError(scope: string, msg: string) {
+    this.set({ errors: { ...this.state.errors, [scope]: msg }, lastError: msg });
+  }
+
   private persist() {
-    const { busy, progress, lastError, ...rest } = this.state;
+    const { busy, progress, lastError, errors: _errors, ...rest } = this.state;
     saveJSON(KEY, rest);
   }
 
@@ -163,7 +182,7 @@ class TasteSyncStore {
         });
       } catch (e: any) {
         this.upsert('live', { ...src, error: e?.message || 'Sync failed', syncedAt: Date.now() });
-        this.set({ lastError: e?.message || 'Live sync failed' });
+        this.setError(`live:${src.id}`, e?.message || 'Live sync failed');
       }
     }
     this.set({ busy: null, lastAt: Date.now() });
@@ -215,11 +234,14 @@ class TasteSyncStore {
         syncedAt: Date.now(),
       };
       this.upsert('links', item);
-      this.set({ busy: null, progress: null, lastAt: Date.now() });
+      this.set({ busy: null, progress: null, lastError: null });
+      this.clearError('link');
       this.persist();
       return item;
     } catch (e: any) {
-      this.set({ busy: null, progress: null, lastError: e?.message || 'Could not read that link' });
+      const msg = e?.message || 'Could not read that link';
+      this.set({ busy: null, progress: null });
+      this.setError('link', msg);
       throw e;
     }
   }
@@ -243,12 +265,15 @@ class TasteSyncStore {
         syncedAt: Date.now(),
       };
       this.upsert('live', item);
-      this.set({ busy: null, progress: null, lastAt: Date.now() });
+      this.set({ busy: null, progress: null, lastAt: Date.now(), lastError: null });
+      this.clearError('live');
       this.persist();
       if (this.state.autoSync) this.scheduleLive();
       return item;
     } catch (e: any) {
-      this.set({ busy: null, progress: null, lastError: e?.message || `Could not reach ${PROVIDER_LABEL[provider]}` });
+      const msg = e?.message || `Could not reach ${PROVIDER_LABEL[provider]}`;
+      this.set({ busy: null, progress: null });
+      this.setError('live', msg);
       throw e;
     }
   }
@@ -274,17 +299,20 @@ class TasteSyncStore {
         syncedAt: Date.now(),
       };
       this.upsert('files', item);
-      this.set({ busy: null, progress: null, lastAt: Date.now() });
+      this.set({ busy: null, progress: null, lastError: null });
+      this.clearError('file');
       this.persist();
       return item;
     } catch (e: any) {
-      this.set({ busy: null, progress: null, lastError: e?.message || 'Could not read that file' });
+      const msg = e?.message || 'Could not read that file';
+      this.set({ busy: null, progress: null });
+      this.setError('file', msg);
       throw e;
     }
   }
 
   clearAll() {
-    this.set({ live: [], links: [], files: [], lastAt: 0, lastError: null });
+    this.set({ live: [], links: [], files: [], lastAt: 0, lastError: null, errors: {} });
     this.persist();
   }
 
@@ -375,10 +403,24 @@ class TasteSyncStore {
 let liveTimer: any = null;
 export const tasteSync = new TasteSyncStore();
 
-export function useTasteSync(): TasteSyncState {
+export type TasteSyncView = TasteSyncState & {
+  errorFor(scope: string): string | null;
+  clearError(scope?: string): void;
+};
+
+/** Store snapshot + the two inline-error helpers, so components never reach
+ *  into the singleton for reads of ephemeral UI state. */
+export function useTasteSync(): TasteSyncView {
   const s = useSyncExternalStore(tasteSync.subscribe, tasteSync.getSnapshot, tasteSync.getSnapshot);
   useEffect(() => { if (tasteSync.getSnapshot().live.length) void tasteSync.refreshLive(); }, []);
-  return s;
+  return useMemo(
+    () => ({
+      ...s,
+      errorFor: (scope: string) => tasteSync.errorFor(scope),
+      clearError: (scope?: string) => tasteSync.clearError(scope),
+    }),
+    [s],
+  );
 }
 
 /* ------------------------------------------------------------------ */

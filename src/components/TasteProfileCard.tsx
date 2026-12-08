@@ -1,5 +1,7 @@
 import React from 'react';
-import { Sparkles, Clock, Zap, Compass, CheckCircle2 } from 'lucide-react';
+import { Sparkles, Clock, Zap, Compass, CheckCircle2, MinusCircle, Undo2, TrendingDown } from 'lucide-react';
+import { library, useLibrary } from '../state/library';
+import { toast } from '../state/toast';
 import type { TasteProfile } from '../lib/taste';
 import { GENRE_BY_ID } from '../lib/taste';
 import { suggestionConfidenceLabel } from '../lib/recommend';
@@ -18,6 +20,17 @@ function Meter({ label, value, icon, hint }: { label: string; value: number; ico
 export default function TasteProfileCard({ profile }: { profile: TasteProfile }) {
   const topGenres = profile.genres.slice(0, 5);
   const topArtists = profile.artists.slice(0, 5);
+  const lib = useLibrary();
+  const muted = lib.settings.tasteMutes || [];
+  const faded = (profile.fadedArtists || []).filter((a) => !muted.includes(a.key));
+  const fade = (key: string, label: string) => {
+    library.updateSettings({ tasteMutes: [...muted, key] });
+    toast(`“${label}” faded out of your mixes — restore it anytime`, 'info');
+  };
+  const restore = (key: string) => {
+    library.updateSettings({ tasteMutes: muted.filter((m) => m !== key) });
+    toast('Artist restored to your taste profile', 'success');
+  };
   const maxGenre = topGenres[0]?.score || 1;
   return (
     <div className="taste-card">
@@ -39,6 +52,33 @@ export default function TasteProfileCard({ profile }: { profile: TasteProfile })
       <div className="dna-chips">
         {profile.tags.length ? profile.tags.map((t) => <span key={t} className="dna-chip">{t}</span>) : <span className="dna-chip">Play, like and skip to build your profile</span>}
       </div>
+
+      {(faded.length > 0 || muted.length > 0) && (
+        <div className="taste-evolve">
+          <div className="taste-evolve-head"><TrendingDown size={14} /> Evolving with you</div>
+          {faded.length > 0 && (
+            <div className="taste-evolve-row">
+              <span className="taste-evolve-label">Fading out</span>
+              {faded.map((a) => (
+                <button key={a.key} className="taste-chip-btn" title={`Don't mix ${a.label} into personalised mixes`} onClick={() => fade(a.key, a.label)}>
+                  {a.label}<MinusCircle size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+          {muted.length > 0 && (
+            <div className="taste-evolve-row">
+              <span className="taste-evolve-label">Faded out</span>
+              {muted.map((key) => (
+                <button key={key} className="taste-chip-btn muted" title="Restore this artist" onClick={() => restore(key)}>
+                  {key}<Undo2 size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="taste-evolve-note">Nothing is ever wiped on a timer — quiet artists simply fade from your mixes and stay one tap away.</div>
+        </div>
+      )}
 
       <div className="taste-grid">
         <div className="taste-block">

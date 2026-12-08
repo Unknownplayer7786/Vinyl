@@ -133,6 +133,10 @@ export interface Settings {
   hideExplicit: boolean;
   safeSearch: boolean;
   preferLossless: boolean;
+  /** Faded-out artists: kept out of personalised mixes but still searchable.
+   *  The taste profile never resets itself — low-interest artists are quietly
+   *  discarded here instead (and can be restored any time). */
+  tasteMutes: string[];
   adaptiveQuality: boolean;
   losslessQuality: 'lossless' | 'hires';
   lowDataMode: boolean;

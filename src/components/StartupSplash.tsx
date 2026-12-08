@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { calibrateStartupNetwork } from '../lib/api';
+import { calibrateStartupNetwork, refreshMirrorHealth } from '../lib/api';
+import { startHealthLoop } from '../lib/network';
 
 const SESSION_KEY = 'vinyl:boot-calibrated';
 
@@ -25,9 +26,14 @@ export default function StartupSplash() {
     shouldShowBootSplash() ? 'visible' : 'done',
   );
 
+  // Mirror/link health keeps running for the whole session, not just at boot:
+  // parked hosts are re-probed and the FLAC tier is re-armed as soon as it is
+  // healthy again, so a song never opens on YT Music "because of startup".
+  useEffect(() => startHealthLoop(() => refreshMirrorHealth(), 90_000), []);
+
   useEffect(() => {
     if (phase === 'done') {
-      void calibrateStartupNetwork(900);
+      void calibrateStartupNetwork(900).then(() => refreshMirrorHealth()).catch(() => undefined);
       return;
     }
     let cancelled = false;

@@ -241,3 +241,79 @@ if (typeof window !== 'undefined') {
 export function useNetworkQuality(): NetworkSnapshot {
   return useSyncExternalStore(networkMonitor.subscribe, networkMonitor.getSnapshot, networkMonitor.getSnapshot);
 }
+
+/* ------------------------------------------------------------------ */
+/* Continuous mirror & link health (not just at boot)                  */
+/* ------------------------------------------------------------------ */
+
+export interface MirrorHealth {
+  key: string;
+  label: string;
+  rttMs: number;
+  ok: boolean;
+  checkedAt: number;
+}
+
+const mirrorState = new Map<string, MirrorHealth>();
+const mirrorListeners = new Set<() => void>();
+let mirrorSnapshot: { entries: MirrorHealth[]; lastAt: number; running: boolean } = { entries: [], lastAt: 0, running: false };
+let healthTimer: ReturnType<typeof setInterval> | null = null;
+let probeFn: (() => Promise<void>) | null = null;
+
+function publishMirrors() {
+  mirrorSnapshot = {
+    entries: Array.from(mirrorState.values()).sort((a, b) => Number(b.ok) - Number(a.ok) || a.rttMs - b.rttMs),
+    lastAt: mirrorSnapshot.lastAt,
+    running: mirrorSnapshot.running,
+  };
+  mirrorListeners.forEach((fn) => fn());
+}
+
+export function recordMirrorHealth(key: string, label: string, rttMs: number, ok: boolean) {
+  mirrorState.set(key, { key, label, rttMs, ok, checkedAt: Date.now() });
+  publishMirrors();
+}
+
+export function subscribeMirrors(fn: () => void) {
+  mirrorListeners.add(fn);
+  return () => { mirrorListeners.delete(fn); };
+}
+
+export function getMirrorHealth() {
+  return mirrorSnapshot;
+}
+
+/**
+ * Re-probe every configured mirror on a slow timer and re-arm parked hosts.
+ * Runs while the tab is visible (plus once on wake) so a mirror that is alive
+ * again is never skipped for ten minutes — which is what used to make a song
+ * open on YT Music even though FLAC was back.
+ */
+export function startHealthLoop(probe: () => Promise<void>, everyMs = 90_000): () => void {
+  probeFn = probe;
+  if (healthTimer) clearInterval(healthTimer);
+  const tick = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (!probeFn) return;
+    if (mirrorSnapshot.running) return;
+    mirrorSnapshot = { ...mirrorSnapshot, running: true };
+    publishMirrors();
+    void probeFn()
+      .catch(() => undefined)
+      .finally(() => {
+        mirrorSnapshot = { ...mirrorSnapshot, running: false, lastAt: Date.now() };
+        publishMirrors();
+      });
+  };
+  healthTimer = setInterval(tick, everyMs);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - mirrorSnapshot.lastAt > everyMs / 2) tick();
+    });
+  }
+  return () => { if (healthTimer) { clearInterval(healthTimer); healthTimer = null; } };
+}
+
+export function useMirrorHealth() {
+  return useSyncExternalStore(subscribeMirrors, getMirrorHealth, getMirrorHealth);
+}

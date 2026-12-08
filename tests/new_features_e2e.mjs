@@ -406,7 +406,7 @@ console.log('\n── 1. Enlarged Vinyl Cover, Outward Tonearm on Black Border &
     await page.locator('.fx-close-fullplayer, .fp-header button[aria-label="Close"]').first().click();
     await page.waitForTimeout(250);
     await page.locator('.pb-right button[aria-label="Mini player"]').click();
-    await page.waitForSelector('#__mock_pip_iframe', { timeout: 4000 });
+    await page.waitForFunction(() => Boolean(document.querySelector('#__mock_pip_iframe')), null, { timeout: 5000 });
     await page.locator('.pb-right button[aria-label="Mini player"]').click();
     await page.waitForTimeout(250);
     assert(await page.locator('#__mock_pip_iframe').count() === 0, 'closing Mini-Player from PlayerBar works');

@@ -489,6 +489,36 @@ export function losslessEnabled(): boolean {
   return Boolean(ctx.preferLossless && !ctx.lowDataMode && ctx.losslessInstances.length > 0 && canPlayMime('audio/flac'));
 }
 
+const mirroredBase = new Map<string, string>();
+const warmedMirrors = new Map<string, number>();
+
+/** One tiny ranged GET per mirror warms the TLS/TCP path used by the real stream. */
+async function warmMirror(url: string): Promise<void> {
+  if (typeof window === 'undefined' || !url) return;
+  const now = Date.now();
+  const last = warmedMirrors.get(url) || 0;
+  if (now - last < 4 * 60_000) return;
+  warmedMirrors.set(url, now);
+  const c = new AbortController();
+  const timer = setTimeout(() => c.abort(), 2500);
+  try {
+    await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-1023' }, signal: c.signal, cache: 'force-cache' });
+  } catch { /* warming is best-effort */ } finally { clearTimeout(timer); }
+}
+
+async function probeLosslessMirrors(track: Track): Promise<void> {
+  const known = mirroredBase.get(track.id);
+  if (known) { void warmMirror(known); return; }
+  const base = ctx.losslessInstances.filter(Boolean)[0]?.replace(/\/$/, '');
+  if (!base) return;
+  void warmMirror(base);
+}
+
+function rememberMirror(trackId: string, url: string) {
+  const m = /^(https?:\/\/[^/]+)/i.exec(url);
+  if (m && trackId) mirroredBase.set(trackId, m[1]);
+}
+
 export async function resolveLosslessStream(track: Track): Promise<ResolvedStream | null> {
   if (!losslessEnabled()) return null;
   const q = buildLosslessQuery(track);
@@ -586,6 +616,7 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
     groupAbort.abort();
   }
 
+  if (found?.url) { rememberMirror(track.id, found.url); void warmMirror(found.url); }
   cache.set(key, { at: Date.now(), data: found });
   return found;
 }
@@ -825,6 +856,54 @@ export async function calibrateStartupNetwork(maxWaitMs = 950): Promise<StartupC
 }
 
 /**
+ * Re-probes every configured mirror and re-arms the ones that are alive again.
+ * Called from the background health loop so a parked host (10-minute cooldown)
+ * is never skipped while it is actually healthy.
+ */
+export async function refreshMirrorHealth(): Promise<void> {
+  const { recordMirrorHealth } = await import('./network');
+  const probe = async (label: string, key: string, url: string) => {
+    const c = new AbortController();
+    const timer = setTimeout(() => c.abort(), 3000);
+    const t0 = Date.now();
+    try {
+      const res = await fetch(url, { method: 'GET', signal: c.signal, cache: 'no-store' });
+      const rtt = Math.max(1, Date.now() - t0);
+      if (res.ok || res.status === 400 || res.status === 404) {
+        noteSuccess(key);
+        recordMirrorHealth(key, label, rtt, true);
+        return;
+      }
+      noteFailure(key);
+      recordMirrorHealth(key, label, rtt, false);
+    } catch {
+      noteFailure(key);
+      recordMirrorHealth(key, label, 0, false);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const jobs: Promise<void>[] = [];
+  for (const raw of ctx.losslessInstances.slice(0, 3)) {
+    const base = raw.replace(/\/$/, '');
+    jobs.push(probe('FLAC', `lossless:${base}`, `${base}/search?q=daft&limit=1`));
+  }
+  for (const raw of ctx.saavnInstances.slice(0, 3)) {
+    const base = raw.replace(/\/$/, '');
+    jobs.push(probe('JioSaavn', `saavn:${base}`, `${base}/api/search/songs?query=daft&limit=1`));
+  }
+  for (const raw of ctx.pipedInstances.slice(0, 3)) {
+    const base = raw.replace(/\/$/, '');
+    jobs.push(probe('Piped', `stream:${base}`, `${base}/trending?region=${ctx.country || 'US'}`));
+  }
+  for (const raw of ctx.invidiousInstances.slice(0, 2)) {
+    const base = raw.replace(/\/$/, '');
+    jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/trending?region=${ctx.country || 'US'}`));
+  }
+  await Promise.all(jobs);
+}
+
+/**
  * Pre-resolves direct stream URLs for top search results in the background so
  * tapping a song after searching on iPhone or Desktop starts playing in ~0ms.
  */
@@ -844,6 +923,16 @@ export function prewarmTrackStream(track: Track): Promise<ResolvedStream | null>
   return p;
 }
 
+/**
+ * Roll the network dice the moment the user expresses intent (hover, focus,
+ * queue render) instead of waiting for the click. Results are cached for
+ * PREWARM_TTL_MS, so the click itself resolves in ~0 ms.
+ */
+export function kickStreamResolution(track: Track): void {
+  if (!track || track.source === 'local' || track.source === 'subsonic' || track.source === 'jellyfin') return;
+  void prewarmTrackStream(track).catch(() => null);
+}
+
 export function prewarmSearchTracks(tracks: Track[], count = 3): void {
   const slice = tracks.filter((t) => t && t.source !== 'local').slice(0, count);
   for (const t of slice) {
@@ -854,38 +943,62 @@ export function prewarmSearchTracks(tracks: Track[], count = 3): void {
 async function resolveDirectAudioInternal(
   track: Track,
   videoIdOverride?: string,
-  opts?: { skipLossless?: boolean; skipSaavn?: boolean },
+  opts?: { skipLossless?: boolean; skipSaavn?: boolean; skipPiped?: boolean },
 ): Promise<ResolvedStream | null> {
   const net = networkMonitor.getSnapshot();
   const mobile = isMobileClient();
+  // Adaptive quality may DEMOTE to JioSaavn on a weak link, but it must never
+  // skip the FLAC probe on a fast one — that is what made some songs open
+  // straight on YT Music when the Saavn mirror was cold.
   const adaptiveBypassLossless = Boolean(ctx.adaptiveQuality && net.tier !== 'fast');
   const forceCompactSaavn = Boolean(ctx.adaptiveQuality && net.tier === 'slow');
   const wantLossless = !opts?.skipLossless && losslessEnabled() && !adaptiveBypassLossless;
+  // Adaptive OFF = "FLAC only unless the song is missing from the lossless
+  // catalogue". A buffer dip must never be the reason we drop to JioSaavn.
+  const strictLossless = losslessEnabled() && !ctx.adaptiveQuality;
 
   const vid = videoIdOverride || track.videoId || '';
-  // Launch all eligible tiers concurrently at t=0ms!
+  // Launch all eligible tiers concurrently at t=0ms so a cold tier never serializes.
   const losslessP = wantLossless ? resolveLosslessStream(track) : Promise.resolve(null);
+  // Warm FLAC mirror sockets in parallel with the first catalogue hit so the
+  // audio fetch starts on an already-open connection (first-play buffering).
+  if (wantLossless) void probeLosslessMirrors(track);
   const saavnP = opts?.skipSaavn ? Promise.resolve(null) : resolveSaavnStream(track, forceCompactSaavn);
-  const ytStreamP = vid ? resolveStream(vid) : Promise.resolve(null);
+  const ytStreamP = vid && !opts?.skipPiped ? resolveStream(vid) : Promise.resolve(null);
+  // Never leave an unhandled rejection behind when we return from an earlier tier.
+  losslessP.catch(() => null);
+  saavnP.catch(() => null);
+  ytStreamP.catch(() => null);
 
   if (wantLossless) {
-    // Tighten FLAC wait on mobile/iPhone or when startup calibration saw a slow lossless endpoint
+    // Tighten the FLAC wait on mobile/iPhone or when startup calibration saw a slow lossless endpoint
     const flacBudgetMs = mobile
       ? (startupCalib.calibrated && !startupCalib.losslessFast ? 720 : 1050)
       : (startupCalib.calibrated && !startupCalib.losslessFast ? 1150 : 1750);
     const flac = await withBudget(losslessP, flacBudgetMs, null);
     if (flac) return flac;
+    // Strict mode: give the FLAC mirrors their full window before admitting
+    // the song is not in the catalogue.
+    if (strictLossless) {
+      const lateFlac = await withBudget(losslessP, 4200, null);
+      if (lateFlac) return lateFlac;
+    }
   }
 
-  const saavn = await saavnP;
-  if (saavn) {
-    const baseLabel = saavn.bitrate ? `JioSaavn ${Math.round(saavn.bitrate / 1000)}kbps` : 'JioSaavn';
-    const label = adaptiveBypassLossless && !opts?.skipLossless && losslessEnabled()
-      ? `${baseLabel} · Auto Net`
-      : undefined;
-    return { ...saavn, label: saavn.label || label, corsSafe: true, tier: 'saavn' };
+  // 1st fallback — JioSaavn. Give it a real budget instead of racing it against
+  // the YouTube stream (which used to win simply because Piped answered first).
+  if (!opts?.skipSaavn) {
+    const saavn = await withBudget(saavnP, mobile ? 1900 : 2400, null);
+    if (saavn) {
+      const baseLabel = saavn.bitrate ? `JioSaavn ${Math.round(saavn.bitrate / 1000)}kbps` : 'JioSaavn';
+      const label = adaptiveBypassLossless && !opts?.skipLossless && losslessEnabled()
+        ? `${baseLabel} · Auto Net`
+        : undefined;
+      return { ...saavn, label: saavn.label || label, corsSafe: true, tier: 'saavn' };
+    }
   }
 
+  // 2nd fallback — Piped / Invidious direct audio stream
   const ytStream = await ytStreamP;
   return ytStream ? { ...ytStream, corsSafe: true, tier: 'piped' } : null;
 }
