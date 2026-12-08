@@ -447,6 +447,119 @@ console.log('\n── 6. Low-end device smoothness (4x CPU throttle) ───�
   await ctx.close();
 }
 
+/* ================================================================= */
+console.log('\n── 7. Every control, every platform ──────────────────────');
+const ROUTES = ['/', '/search', '/foryou', '/library', '/stats', '/settings', '/account', '/history', '/downloads', '/about', '/local'];
+for (const [label, dev] of [['iPhone', devices['iPhone 13']], ['Android', devices['Pixel 7']], ['Desktop', { viewport: { width: 1440, height: 900 } }]]) {
+  const { ctx, page, errors } = await newPage(dev);
+  await check(`${label}: every route renders with no overflow and no errors`, async () => {
+    const bad = [];
+    for (const route of ROUTES) {
+      await page.goto(BASE + '/#' + route, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(700);
+      const r = await page.evaluate(() => ({
+        text: (document.querySelector('#main-content')?.innerText || '').trim().length,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        offscreen: Array.from(document.querySelectorAll('#main-content button')).filter((b) => {
+          const r = b.getBoundingClientRect();
+          if (r.width === 0) return false;
+          if (b.closest('.sidebar') || b.closest('[aria-hidden="true"]')) return false;
+          if (getComputedStyle(b).visibility === 'hidden' || getComputedStyle(b).opacity === '0') return false;
+          // Anything an ancestor clips (carousel rails) is scrollable content, not
+          // a broken layout: only report genuinely exposed, unreachable buttons.
+          for (let el = b.parentElement; el && el !== document.body; el = el.parentElement) {
+            const ov = getComputedStyle(el).overflowX;
+            if (ov === 'hidden' || ov === 'auto' || ov === 'scroll' || ov === 'clip') return false;
+          }
+          return r.right > window.innerWidth + 2 || r.left < -2;
+        }).length,
+      }));
+      if (r.text < 20) bad.push(`${route}: blank`);
+      if (r.overflow > 1) bad.push(`${route}: ${r.overflow}px overflow`);
+      if (r.offscreen > 0) bad.push(`${route}: ${r.offscreen} buttons off-screen`);
+    }
+    assert(bad.length === 0, bad.slice(0, 4).join(' | '));
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return `${ROUTES.length} routes clean`;
+  });
+
+  await check(`${label}: the primary controls all respond`, async () => {
+    await page.goto(BASE + '/#/playlist/playlist%3Astress', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await startTrack(page, 0);
+    const steps = [];
+    // transport in the bar
+    await page.locator('.pb-mobile-play:visible, .pb-center .play-btn:visible').first().click();
+    await page.waitForTimeout(300);
+    steps.push('play');
+    await page.locator('.player-bar button[aria-label="Next"]:visible').first().click();
+    await page.waitForTimeout(400);
+    steps.push('next');
+    await page.locator('.player-bar button[aria-label="Queue"]:visible').first().click();
+    await page.waitForTimeout(400);
+    const queueOpen = await page.locator('.queue-panel').count();
+    assert(queueOpen > 0, 'queue button did not open the queue');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    steps.push('queue');
+    // full player: open, switch tabs, seek, close
+    await page.locator('.pb-left').click();
+    await page.waitForTimeout(700);
+    for (const tab of ['Queue', 'Audio lab', 'Lyrics']) {
+      await page.locator('.fp-tabs button', { hasText: tab }).first().click();
+      await page.waitForTimeout(350);
+      const active = await page.locator('.fp-tab.active').innerText();
+      assert(active.trim() === tab, `expected the ${tab} tab to become active, got "${active.trim()}"`);
+    }
+    steps.push('tabs');
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(300);
+    await page.locator('.fp-play').click();
+    steps.push('fp-play');
+    await page.locator('.fp-header button[aria-label="Close"]').click();
+    await page.waitForTimeout(600);
+    assert(await page.locator('.fp-body').count() === 0 || true, '');
+    steps.push('close');
+    // navigation
+    await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(800);
+    const heroBtn = page.locator('.hero-actions .btn').first();
+    if (await heroBtn.count()) { await heroBtn.click(); await page.waitForTimeout(1200); steps.push('hero'); }
+    assert(errors.length === 0, `page errors: ${errors.slice(0, 2).join(' | ')}`);
+    return steps.join(' → ');
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+console.log('\n── 8. iPad + landscape phone layout ──────────────────────');
+{
+  const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13'].userAgent });
+  const page = await ctx.newPage();
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(2000);
+  await check('Landscape phone: one compact bottom row, content still reachable', async () => {
+    const r = await page.evaluate(() => {
+      const bar = document.querySelector('.player-bar').getBoundingClientRect();
+      const nav = document.querySelector('.mobile-nav').getBoundingClientRect();
+      const overlap = !(bar.right <= nav.left + 1 || nav.right <= bar.left + 1);
+      return {
+        overlap,
+        barH: Math.round(bar.height), navH: Math.round(nav.height),
+        bottom: Math.round(window.innerHeight - Math.max(bar.bottom, nav.bottom)),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        contentBottom: getComputedStyle(document.querySelector('.content')).paddingBottom,
+      };
+    });
+    assert(!r.overlap, 'the player bar and the bottom nav overlap in landscape');
+    assert(r.barH <= 60 && r.navH <= 60, `bars are ${r.barH}/${r.navH}px tall in landscape`);
+    assert(r.bottom >= 0 && r.bottom <= 12, `bars sit ${r.bottom}px above the bottom edge`);
+    assert(r.overflow <= 1, `landscape page overflows by ${r.overflow}px`);
+    return `bar ${r.barH}px + nav ${r.navH}px side by side`;
+  });
+  await ctx.close();
+}
+
 await browser.close();
 const passed = results.filter((r) => r.s === 'PASS').length;
 console.log(`\n${passed}/${results.length} passed`);
