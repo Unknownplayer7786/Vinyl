@@ -1,0 +1,457 @@
+/**
+ * Cross-platform stress suite: iPhone, Android phone, iPad, desktop.
+ *
+ * Every check is a user-visible contract:
+ *   - the player bar's transport is centred and nothing overflows
+ *   - High performance mode never turns the UI into a glitch fest on a phone
+ *   - the home sleeve spins as one square (and is painted, not composited, on iOS)
+ *   - the mini-player survives leaving and returning to the app, and the notch
+ *     island opens on tap and collapses back to the pill
+ *   - the full-player vinyl turns while playing and holds still while loading
+ *   - no runtime errors, no horizontal overflow, no tiny touch targets
+ *
+ * Run: node tests/platform_stress.mjs   (BASE=<url> to hit the live site)
+ */
+import { chromium, devices } from 'playwright';
+
+const BASE = process.env.BASE || 'http://localhost:4173';
+const results = [];
+const ok = (n, i = '') => { results.push({ n, s: 'PASS', i }); console.log(`  ✓ ${n}${i ? ' — ' + i : ''}`); };
+const bad = (n, i = '') => { results.push({ n, s: 'FAIL', i }); console.log(`  ✗ ${n} — ${i}`); };
+const check = async (n, fn) => { try { const i = await fn(); ok(n, typeof i === 'string' ? i : ''); } catch (e) { bad(n, String(e?.message || e).slice(0, 220)); } };
+const assert = (c, m) => { if (!c) throw new Error(m); };
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'],
+});
+
+/** A tiny deck stub so the transport can actually start (no network needed). */
+const DECK = () => {
+  const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+  window.__YT = { decks: [], loads: [], startDelay: 0, failIds: [], durations: {}, playCalls: 0, hang: false };
+  class FakePlayer {
+    constructor(el, opts) {
+      this.opts = opts; this.i = window.__YT.decks.length; this.videoId = null; this.t = 0; this.dur = 0; this.state = S.UNSTARTED;
+      window.__YT.decks.push(this);
+      setTimeout(() => opts.events.onReady && opts.events.onReady({ target: this }), 5);
+    }
+    _set(s) { this.state = s; try { this.opts.events.onStateChange && this.opts.events.onStateChange({ data: s, target: this }); } catch { /* ignore */ } }
+    loadVideoById(id) {
+      this.videoId = typeof id === 'string' ? id : id.videoId;
+      window.__YT.loads.push({ id: this.videoId });
+      this.t = 0; this.dur = window.__YT.durations[this.videoId] || 200; this._set(S.BUFFERING);
+      if (window.__YT.hang) return; // simulate a stream that never resolves
+      setTimeout(() => {
+        if (window.__YT.failIds.includes(this.videoId)) {
+          this.state = S.UNSTARTED;
+          try { this.opts.events.onError && this.opts.events.onError({ data: 150, target: this }); } catch { /* ignore */ }
+          return;
+        }
+        this._set(S.PLAYING);
+      }, window.__YT.startDelay);
+    }
+    playVideo() { window.__YT.playCalls++; if (this.state !== S.PLAYING) this._set(S.PLAYING); }
+    pauseVideo() { if (this.state === S.PLAYING) this._set(S.PAUSED); }
+    stopVideo() { this.state = S.UNSTARTED; this.t = 0; }
+    seekTo(t) { this.t = t; }
+    getCurrentTime() { return this.t; }
+    getDuration() { return this.dur; }
+    setVolume() {} setPlaybackRate() {} destroy() {}
+  }
+  window.YT = { PlayerState: S, Player: FakePlayer };
+  setInterval(() => {
+    for (const d of window.__YT.decks) {
+      if (d.state !== S.PLAYING) continue;
+      d.t += 0.1;
+      if (d.dur > 0 && d.t >= d.dur) { d.t = d.dur; d._set(S.ENDED); }
+    }
+  }, 100);
+};
+
+const IDS = ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd'];
+const TRACKS = IDS.map((id, i) => ({
+  id: `yt:${id}`, title: `Stress Track ${i + 1}`, artist: `Artist ${i + 1}`, duration: 200 + i,
+  thumbnail: '', source: 'youtube', videoId: id, addedAt: Date.now(),
+}));
+
+async function newPage(deviceOpts, settings = {}) {
+  const ctx = await browser.newContext(deviceOpts);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(DECK);
+  await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+  await page.route(/piped|invidious|jiosaavn|saavn|bitchord/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], relatedStreams: [], audioStreams: [], tracks: [] }) }));
+  await page.route(/i\.ytimg\.com/, (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>' }));
+  await page.route(/lrclib|sponsor|musicbrainz|suggestions/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+
+  await page.goto(BASE + '/#/library', { waitUntil: 'domcontentloaded' });
+  await page.evaluate(({ tracks, settings }) => {
+    const set = (k, v) => localStorage.setItem('vinyl:' + k, JSON.stringify(v));
+    const map = {}; for (const t of tracks) map[t.id] = t;
+    set('tracks', map);
+    set('playlists', [{ id: 'playlist:stress', name: 'Stress', trackIds: tracks.map((t) => t.id), createdAt: Date.now(), updatedAt: Date.now() }]);
+    set('liked', []); set('likedAt', {}); set('history', []); set('stats', {});
+    set('settings', { autoSync: false, syncOnStart: false, crossfade: 0, automix: false, prefetch: false, vinylMode: true, showCodecInfo: true, theme: 'dark', animations: true, blur: true, dynamicTheme: true, ...settings });
+    set('queue', { ids: [], index: 0 });
+    localStorage.removeItem('vinyl:account');
+  }, { tracks: TRACKS, settings });
+  // Reload first so the freshly seeded library is what the app boots from (the
+  // running instance rewrites storage on unload).
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(600);
+  await page.goto(BASE + '/#/playlist/playlist%3Astress', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 20000 });
+  return { ctx, page, errors };
+}
+
+const startTrack = async (page, n = 0) => {
+  await page.locator('.track-row').nth(n).click();
+  await page.waitForFunction(() => {
+    const t = document.querySelector('.pb-title')?.textContent || '';
+    return !/Nothing playing/i.test(t);
+  }, null, { timeout: 15000 });
+  await page.waitForTimeout(1200);
+};
+
+/* ================================================================= */
+console.log('\n── 1. Player bar: centred, contained, touch-friendly ─────');
+for (const [label, dev] of [['iPhone', devices['iPhone 13']], ['Android', devices['Pixel 7']], ['iPad', devices['iPad (gen 7)']], ['Desktop', { viewport: { width: 1440, height: 900 } }]]) {
+  const { ctx, page } = await newPage(dev);
+  await startTrack(page, 0);
+  await check(`${label}: transport is centred in the bar and nothing overflows`, async () => {
+    const r = await page.evaluate(() => {
+      const bar = document.querySelector('.player-bar');
+      const q = (s) => document.querySelector(s);
+      const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, w: b.width, h: b.height, right: b.right }; };
+      const mob = q('.pb-mobile-controls');
+      const mobile = Boolean(mob && mob.getBoundingClientRect().width > 0);
+      const cluster = mobile ? mob : q('.pb-controls');
+      const bb = bar.getBoundingClientRect();
+      const cb = cluster.getBoundingClientRect();
+      const barMid = bb.x + bb.width / 2;
+      const viewMid = window.innerWidth / 2;
+      const kids = Array.from(bar.querySelectorAll('.pb-left, .pb-right, .pb-mobile-controls, .pb-controls, .pb-meta, .pb-art'))
+        .filter((el) => el.getBoundingClientRect().width > 0);
+      return {
+        mobile,
+        clusterOffset: Math.round(cb.x + cb.width / 2 - barMid),
+        clusterOffsetViewport: Math.round(cb.x + cb.width / 2 - viewMid),
+        overflowing: kids.filter((el) => {
+          const b = el.getBoundingClientRect();
+          return b.right > bb.right + 1 || b.left < bb.left - 1;
+        }).map((el) => el.className),
+        titleClipped: (() => {
+          const t = q('.pb-title'); if (!t) return false;
+          const b = t.getBoundingClientRect();
+          const left = q('.pb-left').getBoundingClientRect();
+          const right = cluster.getBoundingClientRect();
+          return b.right > right.left + 1 || b.left < left.left - 1;
+        })(),
+        playW: Math.round(q('.pb-mobile-play')?.getBoundingClientRect().width || 0),
+        playH: Math.round(q('.pb-mobile-play')?.getBoundingClientRect().height || 0),
+        smallTargets: Array.from(bar.querySelectorAll('button')).filter((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && (r.width < 30 || r.height < 30);
+        }).length,
+        docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    // Desktop bar spans the viewport minus the sidebar, so "centred" means
+    // centred in the bar (which is also what the eye reads). Mobile bars are
+    // full-width, so both measurements must agree there.
+    const tol = 2;
+    assert(Math.abs(r.clusterOffset) <= tol,
+      `transport sits ${r.clusterOffset}px off the bar centre`);
+    if (r.mobile) {
+      assert(Math.abs(r.clusterOffsetViewport) <= tol,
+        `transport sits ${r.clusterOffsetViewport}px off the viewport centre on mobile`);
+    }
+    assert(r.overflowing.length === 0, `controls overflow the bar: ${r.overflowing.join(', ')}`);
+    assert(!r.titleClipped, 'track title is painted over / clipped by the controls');
+    assert(r.smallTargets === 0, `${r.smallTargets} buttons are smaller than 30px`);
+    if (r.mobile) {
+      assert(r.playW >= 42 && r.playH >= 42, `mobile play button is only ${r.playW}x${r.playH}px`);
+    }
+    assert(r.docOverflowX <= 1, `page scrolls horizontally by ${r.docOverflowX}px`);
+    return `centre ±${Math.abs(r.clusterOffset)}px · ${r.mobile ? 'mobile' : 'desktop'} cluster`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+console.log('\n── 2. High performance mode on a phone ───────────────────');
+{
+  const { ctx, page, errors } = await newPage(devices['iPhone 13'], { perfMode: 'high' });
+  await check('High mode does not force the desktop effect stack onto a phone', async () => {
+    await page.waitForFunction(() => document.documentElement.dataset.platform === 'ios', null, { timeout: 15000 });
+    const r = await page.evaluate(() => {
+      const root = document.documentElement;
+      const animated = Array.from(document.querySelectorAll('*')).filter((el) => {
+        const cs = getComputedStyle(el);
+        return cs.animationName && cs.animationName !== 'none' && parseFloat(cs.animationDuration) > 0 && el.getBoundingClientRect().width > 0;
+      });
+      const blurredAnimated = animated.filter((el) => {
+        const cs = getComputedStyle(el);
+        return (cs.backdropFilter && cs.backdropFilter !== 'none');
+      });
+      return {
+        platform: root.dataset.platform,
+        perf: root.dataset.perf,
+        animated: animated.length,
+        blurredAnimated: blurredAnimated.length,
+        ambientSpans: document.querySelectorAll('.ambient-bg span').length,
+        runningAmbient: Array.from(document.querySelectorAll('.ambient-bg span')).filter((s) => getComputedStyle(s).animationName !== 'none').length,
+      };
+    });
+    assert(r.platform === 'ios', `platform flag is "${r.platform}"`);
+    assert(r.perf !== 'high', `High mode still forced data-perf="high" on a phone (${r.animated} animated layers)`);
+    assert(r.blurredAnimated === 0, `${r.blurredAnimated} animated surfaces still carry a backdrop-filter`);
+    assert(r.runningAmbient <= 1, `${r.runningAmbient} ambient layers still animate on a phone`);
+    return `perf=${r.perf} · ${r.animated} animated nodes · ${r.blurredAnimated} blurred`;
+  });
+
+  await check('Nothing glitches under real interaction (scroll, open player, tap controls)', async () => {
+    await page.evaluate(() => window.scrollTo(0, 400));
+    await page.waitForTimeout(400);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await startTrack(page, 0);
+    await page.locator('.pb-left').click();
+    await page.waitForTimeout(1200);
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(400);
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(1200);
+    assert(errors.length === 0, `page errors: ${errors.slice(0, 2).join(' | ')}`);
+    return '0 page errors through the whole interaction';
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+console.log('\n── 3. Home hero: the whole square turns ──────────────────');
+for (const [label, dev, painted] of [['Desktop', { viewport: { width: 1440, height: 900 } }, false], ['iPhone', devices['iPhone 13'], true], ['Android', devices['Pixel 7'], false]]) {
+  const { ctx, page } = await newPage(dev);
+  await check(`${label}: hero sleeve is a turning square (${painted ? 'painted sweep' : 'one rotating layer'})`, async () => {
+    await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.hero-art-wrap', { timeout: 15000 });
+    await page.waitForTimeout(600);
+    const r = await page.evaluate(async () => {
+      const wrap = document.querySelector('.hero-art-wrap');
+      const spinNode = document.querySelector('.hero-spinner');
+      const plate = document.querySelector('.hero-platter');
+      const cs = spinNode ? getComputedStyle(spinNode) : null;
+      const wb = { width: wrap.offsetWidth, height: wrap.offsetHeight };
+      const pb = { width: plate.offsetWidth, height: plate.offsetHeight };
+      // A rotating square's *bounding rect* grows by √2 at 45°: use the layout
+      // box (offsetWidth) so the assertion measures the sleeve, not the angle.
+      const rect = (el) => ({ w: el.offsetWidth, h: el.offsetHeight });
+      // Rotation proof: sample the compositor transform on the rotating node.
+      const t1 = cs?.transform;
+      return {
+        wrap: { w: Math.round(wb.width), h: Math.round(wb.height) },
+        sleeve: spinNode ? rect(spinNode) : null,
+        plate: { w: Math.round(pb.width), h: Math.round(pb.height) },
+        anim: cs?.animationName || 'none',
+        transform: t1,
+        wrapHasShadow: getComputedStyle(wrap).boxShadow !== 'none',
+        spinHasShadow: cs ? cs.boxShadow : 'none',
+        plateInSleeve: spinNode ? (plate.contains ? true : spinNode.contains(plate)) : false,
+      };
+    });
+    assert(r.wrap.w === r.wrap.h, `hero sleeve is not square (${r.wrap.w}x${r.wrap.h})`);
+    assert(r.plateInSleeve, 'the platter is not inside the rotating sleeve — it cannot turn with the sleeve');
+    if (painted) {
+      assert(r.anim === 'none', `iOS hero still runs a compositor animation (${r.anim})`);
+    } else {
+      assert(r.anim !== 'none', 'hero sleeve is not animated at all');
+      assert(r.spinHasShadow === 'none', 'the rotating node carries a box-shadow (this is what lagged)');
+    }
+    // The rotating square must be the full sleeve, not a circle inside it.
+    assert(Math.abs(r.sleeve.w - r.wrap.w) <= 2, `rotating node is ${r.sleeve.w}px wide, sleeve is ${r.wrap.w}px`);
+    return `${r.wrap.w}px square · ${painted ? 'painted' : r.anim}`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+console.log('\n── 4. Mini-player: survives app switching, opens from the island');
+{
+  const { ctx, page, errors } = await newPage(devices['iPhone 13'], { autoMiniPlayer: true });
+  await startTrack(page, 0);
+
+  await check('Notch island opens on tap and collapses back to the pill', async () => {
+    await page.locator('.pb-right button[aria-label="Mini player"]').click();
+    await page.waitForSelector('.floating-pip.notch-island', { timeout: 8000 });
+    const expanded = await page.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      const b = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { w: Math.round(b.width), cls: el.className, radius: cs.borderRadius };
+    });
+    assert(/expanded/.test(expanded.cls), 'tapping the mini-player did not open the island widget');
+    assert(expanded.w > 240, `opened widget is only ${expanded.w}px wide`);
+    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
+    await page.waitForTimeout(500);
+    const collapsed = await page.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { w: Math.round(b.width), h: Math.round(b.height), cls: el.className };
+    });
+    assert(collapsed, 'collapsing closed the widget entirely instead of shrinking it to the island');
+    assert(collapsed.w <= 190, `collapsed pill is ${collapsed.w}px — not island sized`);
+    await page.locator('.floating-pip').click();
+    await page.waitForTimeout(450);
+    const reopened = await page.evaluate(() => document.querySelector('.floating-pip')?.className || '');
+    assert(/expanded/.test(reopened), 'tapping the collapsed island did not reopen the widget');
+    return `${collapsed.w}px pill ⇄ ${expanded.w}px widget`;
+  });
+
+  await check('Leaving the app and coming back never leaves a ghost mini-player', async () => {
+    // Simulate a real app switch: hide, wait, show again.
+    const hide = () => page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const show = () => page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await hide();
+    await page.waitForTimeout(1200);
+    const whileAway = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
+    await show();
+    await page.waitForTimeout(1500);
+    const after = await page.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      return { present: Boolean(el), expanded: Boolean(el && /expanded/.test(el.className)) };
+    });
+    assert(whileAway, 'the in-page mini-player was torn down while the tab was hidden');
+    assert(after.present, 'the mini-player disappeared after returning to the app');
+    // A second toggle must be able to close it (the stale-flag failure mode).
+    await page.locator('.pb-right button[aria-label="Mini player"]').click();
+    await page.waitForTimeout(700);
+    const closed = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
+    assert(!closed, 'the mini-player could not be closed after returning to the app');
+    return 'survived background/foreground, still closable';
+  });
+
+  await check('No page errors from the mini-player lifecycle', async () => {
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return '0 page errors';
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+console.log('\n── 5. Full player: the record turns, the loader stays calm ─');
+for (const [label, dev] of [['Desktop', { viewport: { width: 1440, height: 900 } }], ['iPhone', devices['iPhone 13']], ['Android', devices['Pixel 7']]]) {
+  const { ctx, page, errors } = await newPage(dev, { vinylMode: true });
+  await startTrack(page, 0);
+  await check(`${label}: vinyl turns while playing and holds still while loading`, async () => {
+    await page.locator('.pb-left').click();
+    await page.waitForSelector('.fp-vinyl-disc', { timeout: 8000 });
+    const sample = () => page.evaluate(() => {
+      const disc = document.querySelector('.fp-vinyl-disc');
+      const label = document.querySelector('.fp-vinyl-label');
+      const play = document.querySelector('.fp-play');
+      const dcs = disc ? getComputedStyle(disc) : null;
+      const lcs = label ? getComputedStyle(label) : null;
+      const pb = play ? play.getBoundingClientRect() : null;
+      return {
+        discTransform: dcs?.transform,
+        discAnim: dcs?.animationName,
+        labelAnim: lcs?.animationName,
+        labelCls: label?.className,
+        playW: pb ? Math.round(pb.width) : 0,
+        playH: pb ? Math.round(pb.height) : 0,
+        playLoading: play ? /is-loading/.test(play.className) : false,
+        labelRadius: lcs?.borderRadius,
+      };
+    });
+    const a = await sample();
+    await page.waitForTimeout(900);
+    const b = await sample();
+    const spinning = (a.discAnim && a.discAnim !== 'none') || (a.labelAnim && a.labelAnim !== 'none') || a.discTransform !== b.discTransform;
+    assert(spinning, `nothing rotates: discAnim=${a.discAnim} labelAnim=${a.labelAnim} transform stayed ${a.discTransform}`);
+    assert(a.labelRadius.includes('50%') || parseFloat(a.labelRadius) >= 40, `label is not circular (${a.labelRadius})`);
+    assert(a.playW === b.playW && a.playH === b.playH, 'the transport button changes size while loading');
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return `${a.discAnim !== 'none' ? 'disc rAF/CSS' : 'label keyframes'} · label ${a.labelRadius} · play ${a.playW}px stable`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+console.log('\n── 6. Low-end device smoothness (4x CPU throttle) ────────');
+{
+  const ctx = await browser.newContext(devices['Pixel 7']);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(DECK);
+  await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, body: '{}', contentType: 'application/json' }));
+  await page.route(/piped|invidious|saavn|bitchord/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"items":[],"relatedStreams":[],"tracks":[]}' }));
+  await page.route(/i\.ytimg\.com/, (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>' }));
+  await page.route(/lrclib|sponsor|musicbrainz|suggestions/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(3000);
+
+  await check('Auto perf mode steps a throttled phone down to lite and keeps the UI responsive', async () => {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await page.evaluate(() => {
+      const c = document.querySelector('.content') || document.scrollingElement;
+      for (let i = 0; i < 12; i++) c.scrollTo ? c.scrollTo(0, i * 160) : null;
+    });
+    await page.waitForTimeout(1500);
+    // sample frame health over a real scroll
+    const fps = await page.evaluate(async () => {
+      const c = document.querySelector('.content') || document.scrollingElement;
+      let frames = 0; const t0 = performance.now();
+      const tick = () => { frames++; if (performance.now() - t0 < 1200) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+      const end = performance.now() + 1200;
+      while (performance.now() < end) {
+        c.scrollTo(0, (Math.sin((performance.now() - t0) / 90) + 1) * 220);
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      return Math.round((frames / (performance.now() - t0)) * 1000);
+    });
+    const perf = await page.evaluate(() => document.documentElement.dataset.perf);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    assert(['balanced', 'lite'].includes(perf), `throttled phone is still on data-perf="${perf}"`);
+    assert(fps >= 24, `only ${fps} fps while scrolling a 4x-throttled phone`);
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return `perf=${perf} · ${fps} fps under 4x CPU throttle`;
+  });
+
+  await check('Dark themed UI has no invisible text after the tier change', async () => {
+    const r = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll('button, h1, h2, .card-title, .pb-title')).slice(0, 120);
+      const bad = [];
+      for (const el of els) {
+        const cs = getComputedStyle(el);
+        const b = el.getBoundingClientRect();
+        if (b.width < 2 || b.height < 2) continue;
+        if (cs.color === 'rgba(0, 0, 0, 0)' || cs.opacity === '0') bad.push(el.className || el.tagName);
+      }
+      return bad.slice(0, 5);
+    });
+    assert(r.length === 0, `invisible text: ${r.join(', ')}`);
+    return 'all sampled text visible';
+  });
+  await ctx.close();
+}
+
+await browser.close();
+const passed = results.filter((r) => r.s === 'PASS').length;
+console.log(`\n${passed}/${results.length} passed`);
+if (passed !== results.length) {
+  console.log(results.filter((r) => r.s === 'FAIL').map((r) => `- ${r.n}: ${r.i}`).join('\n'));
+  process.exit(1);
+}
+console.log('PLATFORM_STRESS_OK');

@@ -80,8 +80,15 @@ export default function PlayerBar() {
           <button className="icon-btn" onClick={() => player.toggleMute()} aria-label="Mute">{snap.muted || snap.volume === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
           <input className="volume-range" style={{ ['--pct' as any]: (snap.muted ? 0 : snap.volume) * 100 }} type="range" min={0} max={1} step={0.01} value={snap.muted ? 0 : snap.volume} onChange={(e) => player.setVolume(Number(e.target.value))} aria-label="Volume" />
         </div>
-        <button className="icon-btn mobile-only" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'}>{snap.playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}</button>
-        <button className="icon-btn mobile-only" onClick={() => player.next()} aria-label="Next"><SkipForward size={22} fill="currentColor" /></button>
+      </div>
+      {/* Mobile: the centre cluster (shuffle / prev / play / next / repeat) is
+          hidden, so the essential transport lives here — Play, Next and the
+          opened queue — and the bar keeps exactly one control group. */}
+      <div className="pb-mobile-controls">
+        <button className="play-btn pb-mobile-play" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'} aria-busy={snap.loading}>
+          {snap.loading ? <Loader2 size={20} className="vinyl-spin" /> : snap.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
+        </button>
+        <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={20} fill="currentColor" /></button>
       </div>
     </div>
   );

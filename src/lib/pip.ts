@@ -50,12 +50,25 @@ export function isMiniPlayerOpen(): boolean {
   if (docPipWin && docPipWin.closed) docPipWin = null;
   if (typeof document !== 'undefined' && document.pictureInPictureElement) return true;
   if (docPipWin) return true;
-  if (fallbackVideo) return Boolean((fallbackVideo as any).webkitPresentationMode !== undefined ? true : !fallbackVideo.paused || miniState.open);
+  if (fallbackVideo) {
+    // iOS Safari exposes `webkitPresentationMode` instead of
+    // `document.pictureInPictureElement`; an unknown mode means "gone".
+    const mode = (fallbackVideo as any).webkitPresentationMode as string | undefined;
+    if (typeof mode === 'string') return mode !== 'inline';
+    return !fallbackVideo.paused;
+  }
+  if (miniState.mode === 'video-pip' || miniState.mode === 'doc-pip') return false;
   return miniState.open;
 }
 
 /** Drops any stale "open" flag whose OS window already disappeared. */
 function reconcileMiniState(reason = 'reconcile'): boolean {
+  if (miniState.mode === 'floating') {
+    // The in-page island lives inside this document: whether the tab was hidden
+    // for an hour or the phone locked the screen, it is still exactly where the
+    // user left it. Nothing to reconcile — and critically, no state to lose.
+    return false;
+  }
   const docGone = Boolean(docPipWin && docPipWin.closed) || (miniState.mode === 'doc-pip' && !docPipWin);
   const pipGone =
     miniState.mode === 'video-pip' &&
@@ -403,11 +416,12 @@ export async function toggleMiniPlayer(silent = false): Promise<void> {
     return;
   }
 
+  const isTouchPhone = typeof window !== 'undefined' && window.innerWidth <= 900;
+
   // Tier 1: Always-on-top OS Document Picture-in-Picture (Desktop Chrome / Edge / Brave / Opera)
-  if (await openDocPipWindow()) return;
+  if (!isTouchPhone && (await openDocPipWindow())) return;
 
   // Tier 2: Canvas-streamed HTMLVideoElement Picture-in-Picture (Desktop Safari)
-  const isTouchPhone = typeof window !== 'undefined' && window.innerWidth <= 900;
   if (!isTouchPhone && (await openVideoPip())) return;
 
   // Tier 3: Universal In-Screen Dynamic-Island Notch / Draggable Floating Mini-Player
@@ -474,7 +488,10 @@ export function initAutoMiniPlayer(): () => void {
       triggerAutoMini();
     } else {
       // Returning to the tab: drop flags for any surface the OS already closed.
+      // The in-page island is app-owned and must survive the round trip, so it
+      // is explicitly re-adopted here instead of being reconciled away.
       reconcileMiniState('tab-visible');
+      try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-resumed')); } catch { /* ignore */ }
     }
   };
 

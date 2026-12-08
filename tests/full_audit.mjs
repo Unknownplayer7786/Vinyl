@@ -417,10 +417,20 @@ await check('Import a local audio file', async () => {
 await check('Local file plays through audio engine', async () => {
   const row = page.locator('.track-row').first();
   if (!(await row.count())) return 'no local row to play';
-  await row.click(); await page.waitForTimeout(3000);
-  const st = await page.evaluate(() => Array.from(document.querySelectorAll('audio')).map((a) => ({ paused: a.paused, t: a.currentTime })));
-  assert(st.length > 0 && st.some((a) => !a.paused), `audio state ${JSON.stringify(st)}`);
-  return 'audio element playing';
+  await row.click();
+  // The bundled test clip is ~1s long, so a single sample can catch the element
+  // after it legitimately ended. "Played" therefore means: something is
+  // currently playing, or an element demonstrably advanced its clock.
+  const readState = () => page.evaluate(() => Array.from(document.querySelectorAll('audio')).map((a) => ({ paused: a.paused, t: Number(a.currentTime.toFixed(2)) })));
+  let st = [];
+  let played = false;
+  for (let i = 0; i < 12 && !played; i++) {
+    await page.waitForTimeout(600);
+    st = await readState();
+    played = st.some((a) => !a.paused || a.t > 0.2);
+  }
+  assert(played, `audio state ${JSON.stringify(st)}`);
+  return 'audio element played';
 });
 for (const [route, name] of [['/downloads', 'Downloads'], ['/history', 'History'], ['/stats', 'Stats'], ['/about', 'About'], ['/account', 'Account']]) {
   await check(`${name} page renders`, async () => {

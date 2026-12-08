@@ -99,12 +99,22 @@ export function subscribePerfTier(fn: () => void): () => void {
  * - Also marks `data-scrolling="true"` during active scroll so CSS pauses
  *   off-thread decorative ambient animations while the viewport is moving.
  */
+/**
+ * High performance mode means "never throttle the visuals deliberately" — not
+ * "ignore the hardware". On a phone that ships three ambient blur layers, a
+ * backdrop-filtered glass bar and five infinite compositor animations, forcing
+ * the full desktop effect stack is what makes the whole UI glitch. High mode
+ * therefore keeps everything that is *free* (glass colour, gradients, artwork
+ * zoom, smooth transitions) and only caps the handful of surfaces modern iOS and
+ * Android phones genuinely cannot composite at 60 fps.
+ */
 export function syncPerfMode(mode: PerfMode): EffectivePerfTier {
   currentMode = mode;
   applyPlatformFlag();
   if (mode === 'high') {
-    applyTierToDOM('high');
-    return 'high';
+    const capped = isMobileOrTouchDevice() ? 'balanced' : 'high';
+    applyTierToDOM(capped);
+    return capped;
   }
   if (mode === 'lite') {
     applyTierToDOM('lite');

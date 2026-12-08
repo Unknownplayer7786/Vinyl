@@ -971,16 +971,20 @@ async function resolveDirectAudioInternal(
   ytStreamP.catch(() => null);
 
   if (wantLossless) {
-    // Tighten the FLAC wait on mobile/iPhone or when startup calibration saw a slow lossless endpoint
-    const flacBudgetMs = mobile
+    // One deadline for the whole FLAC attempt. The old code waited the short
+    // budget and then *another* 4.2s in strict mode, so a cold mirror meant up
+    // to ~6s of spinner before the song started — the "FLAC mode is slow"
+    // complaint. The deadline is measured from the moment the probe started.
+    const t0 = Date.now();
+    const shortBudgetMs = mobile
       ? (startupCalib.calibrated && !startupCalib.losslessFast ? 720 : 1050)
       : (startupCalib.calibrated && !startupCalib.losslessFast ? 1150 : 1750);
-    const flac = await withBudget(losslessP, flacBudgetMs, null);
+    const totalBudgetMs = strictLossless ? (mobile ? 3000 : 3600) : shortBudgetMs;
+    const flac = await withBudget(losslessP, shortBudgetMs, null);
     if (flac) return flac;
-    // Strict mode: give the FLAC mirrors their full window before admitting
-    // the song is not in the catalogue.
     if (strictLossless) {
-      const lateFlac = await withBudget(losslessP, 4200, null);
+      const remaining = Math.max(0, totalBudgetMs - (Date.now() - t0));
+      const lateFlac = await withBudget(losslessP, remaining, null);
       if (lateFlac) return lateFlac;
     }
   }

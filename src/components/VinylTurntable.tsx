@@ -42,6 +42,7 @@ export default function VinylTurntable({ track, playing, loading, duration, time
   } | null>(null);
 
   const spinning = showVinyl && playing && !loading && Boolean(track);
+  const onIOS = isIOSDevice();
 
   useEffect(() => {
     if (!showVinyl) return;
@@ -198,7 +199,7 @@ export default function VinylTurntable({ track, playing, loading, duration, time
           >
             <div className="fp-vinyl-sheen" aria-hidden="true" />
             <div className="fp-vinyl-grooves" aria-hidden="true" />
-            <div className="fp-vinyl-label">
+            <div className={`fp-vinyl-label${onIOS && !loading ? ' spinning' : ''}`}>
               <Artwork className="fp-art" track={track} large />
               <div className="fp-vinyl-spindle" aria-hidden="true" />
             </div>

@@ -177,7 +177,7 @@ export default function Home() {
   const acc = useAccount();
   const sug = useSuggestions();
   const feed = useHomeFeed();
-  const heroRef = useRef<HTMLImageElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
 
   // Cold-start gate (items #6 & #8): nothing personalized can render until the
   // app has sensed genuine taste — trending charts, moods and search stay live.
@@ -275,12 +275,19 @@ export default function Home() {
         {/* Square sleeve (the look the vinyl had before) with the record itself
             spinning inside it: the platter is a circle with no shadow of its
             own, so rotation stays a pure compositor transform at 60 fps. */}
+        {/* The whole square sleeve turns, exactly like the first design: the
+            sleeve, the grooves, the label and the sheen all live INSIDE one
+            rotating node so nothing can de-sync, and the node carries no
+            shadow/blur/filter of its own (that is what used to make it lag). */}
         <div className="hero-art-wrap">
-          <div className="hero-platter" ref={heroRef} role="img" aria-label="Vinyl record">
-            <span className="hero-label" />
-            <span className="hero-spindle" />
+          <div className="hero-spinner" ref={heroRef} role="img" aria-label="Spinning vinyl sleeve">
+            <div className="hero-platter">
+              <span className="hero-grooves" aria-hidden="true" />
+              <span className="hero-label" />
+              <span className="hero-spindle" />
+            </div>
+            <span className="hero-sheen" aria-hidden="true" />
           </div>
-          <span className="hero-sheen" aria-hidden="true" />
         </div>
         <div className="hero-body">
           <h1>{greeting}</h1>

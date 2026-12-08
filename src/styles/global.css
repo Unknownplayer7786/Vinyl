@@ -304,8 +304,7 @@ html[data-theme="light"] .badge.lossless { background: rgba(212, 150, 12, 0.14);
   .desktop-only { display: none !important; }
   .mobile-only { display: initial; }
   .mobile-nav { display: flex; }
-  .player-bar { left: 0; bottom: var(--nav-h); grid-template-columns: 1fr auto; padding: 0 12px; height: var(--player-h); }
-  .pb-center { display: none; }
+  .player-bar { left: 0; bottom: var(--nav-h); padding: 0 12px; height: var(--player-h); }
   .pb-right { gap: 2px; }
   .pb-right .volume-wrap, .pb-right .desktop-only { display: none; }
   .pb-art { width: 46px; height: 46px; }
@@ -482,7 +481,7 @@ html, body { overflow-x: hidden; }
   .player-bar { padding: 0 10px; gap: 8px; }
   .pb-left { gap: 10px; }
   .pb-right { gap: 0; }
-  .pb-right .icon-btn { width: 46px; height: 46px; }
+  .pb-right .icon-btn { width: 44px; height: 44px; }
 
   /* Full player fits small screens */
   .fp-header { padding: 12px 14px; }
@@ -1637,45 +1636,59 @@ html[data-scrolling="true"] .hero-platter { animation-play-state: paused; }
 /* Long grids skip rendering off-screen rows entirely. */
 .card-grid > .card { content-visibility: auto; contain-intrinsic-size: auto 260px; }
 
-/* ---------- Hero: square sleeve + GPU-only spinning record ---------- */
-/* The square sleeve is back (it is what the vinyl looked like), but the thing
-   that rotates is now a plain circle inside it: no box-shadow, no blurred
-   backdrop, no gradient repaint — one composited layer, `rotate3d`, 60 fps.
-   The shadow and the lighting live on the static wrapper. */
+/* ---------- Hero: the whole square sleeve spins ---------- */
+/* The first design was one square that rotated as a unit — that is what the
+   user wants back. The old version rotated a circle inside a static square AND
+   animated a box-shadow + a mix-blend sheen on the same node, which is what
+   made it lag. Now exactly ONE node rotates: a plain, shadow-free, filter-free
+   square whose children are static paint (sleeve, grooves, label, sheen). No
+   blur behind it, no repaint per frame, one compositor layer at 60 fps. */
 .hero-art-wrap {
   position: relative; flex-shrink: 0; width: 148px; height: 148px;
   border-radius: 22px;
   display: grid; place-items: center;
-  overflow: hidden;
+  /* Kein overflow:hidden here — the spinning square is what you see. */
   border: 1px solid rgba(255, 255, 255, .10);
   background:
     radial-gradient(125% 120% at 20% 16%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 62%),
     linear-gradient(152deg, #1a1724 0%, #100e17 58%, #07060a 100%);
   box-shadow: 0 20px 44px -18px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 255, 255, .10);
-  transform: translateZ(0);
   contain: layout paint style;
+  overflow: hidden;
 }
-.hero-platter {
-  position: relative; width: 84%; height: 84%; border-radius: 50%;
+.hero-spinner {
+  position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 22px;
   background:
-    repeating-radial-gradient(circle at 50% 50%,
-      rgba(255, 255, 255, .055) 0 1px,
-      rgba(255, 255, 255, 0) 1px 4px),
-    radial-gradient(circle at 50% 50%, #2c2739 0%, #17131f 56%, #0a080f 100%);
-  /* No box-shadow on the rotating node on purpose: a shadow forces a repaint
-     with the transform every frame, which is exactly what used to lag. The
-     sleeve parent carries all depth; the groove rings are drawn without it. */
-  box-shadow: none;
+    radial-gradient(125% 120% at 20% 16%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 62%),
+    linear-gradient(152deg, #241f31 0%, #14111d 58%, #08070c 100%);
+  /* Only transform: the sleeve rotates as one square. */
   animation: spin 7.5s linear infinite;
-  transform: rotate3d(0, 0, 1, 0deg);
+  transform: rotate(0deg);
   backface-visibility: hidden;
   will-change: transform;
 }
-.hero-platter.hero-paused,
-html[data-animations="false"] .hero-platter { animation-play-state: paused; }
-[data-perf="lite"] .hero-platter { animation-duration: 14s; }
+.hero-platter {
+  position: absolute; inset: 0; border-radius: 22px;
+  display: grid; place-items: center;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+  transform: none;
+}
+.hero-grooves {
+  position: absolute; inset: 9%; border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle at 50% 50%,
+      rgba(255, 255, 255, .05) 0 1px,
+      rgba(255, 255, 255, 0) 1px 4px),
+    radial-gradient(circle at 50% 50%, #2c2739 0%, #17131f 56%, #0a080f 100%);
+}
+.hero-spinner.hero-paused,
+.hero-spinner.hero-paused .hero-platter,
+html[data-animations="false"] .hero-spinner { animation-play-state: paused; }
+[data-perf="lite"] .hero-spinner { animation-duration: 14s; }
 .hero-label {
-  position: absolute; inset: 34%; border-radius: 50%;
+  position: relative; width: 34%; height: 34%; border-radius: 50%;
   background: linear-gradient(135deg,
     color-mix(in srgb, var(--accent) 92%, #fff),
     color-mix(in srgb, var(--accent) 52%, #ff5e7e));
@@ -1695,9 +1708,13 @@ html[data-animations="false"] .hero-platter { animation-play-state: paused; }
 }
 @media (max-width: 720px) {
   .hero-art-wrap { width: 120px; height: 120px; border-radius: 18px; }
+  .hero-spinner { border-radius: 18px; }
+  .hero-platter { border-radius: 18px; }
 }
 @media (max-width: 520px) {
   .hero-art-wrap { width: 108px; height: 108px; border-radius: 16px; }
+  .hero-spinner { border-radius: 16px; }
+  .hero-platter { border-radius: 16px; }
 }
 
 /* ---------- Startup splash: pure black, logo only ---------- */
@@ -1737,29 +1754,77 @@ html[data-animations="false"] .hero-platter { animation-play-state: paused; }
 @media (max-height: 520px) { .fp-top-drag-zone { touch-action: pan-x; } }
 
 /* ---------- iOS Dynamic Island / Android live media pill ---------- */
+/* Docked just under the app's own top bar so it behaves like the phone's
+   Dynamic Island / live-media pill without ever covering the toolbar.
+   Collapsed it is a notch-sized capsule; tapping it expands the mini-player,
+   and the chevron collapses it back (it never becomes unreachable). */
 .floating-pip.notch-island {
-  /* Docked just under the app's own top bar so it behaves like the phone's
-     Dynamic Island/live-media pill without ever covering the toolbar. */
   top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h, 56px) + 8px);
   left: 50%; right: auto; bottom: auto;
   transform: translate3d(-50%, 0, 0);
-  width: min(268px, calc(100vw - 28px));
-  border-radius: 22px;
+  width: var(--island-w, 136px) !important;
+  max-width: calc(100vw - 24px);
+  min-height: var(--island-h, 34px);
+  border-radius: 18px;
   padding: 0;
-  background: rgba(10, 9, 14, .92);
+  background: rgba(10, 9, 14, .96);
   border: 1px solid rgba(255, 255, 255, .14);
   box-shadow: 0 14px 36px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .1);
   animation: notch-drop .34s var(--ease-out);
+  overflow: hidden;
+  display: flex; flex-direction: column; align-items: stretch;
+  transition: width .26s var(--ease-out), min-height .26s var(--ease-out), border-radius .26s var(--ease-out);
 }
 @keyframes notch-drop {
   from { opacity: 0; transform: translate3d(-50%, -18px, 0) scale(.94); }
   to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
 }
-.floating-pip.notch-island .fpip-top { padding: 7px 9px 7px 8px; gap: 9px; }
-.floating-pip.notch-island .fpip-disc { width: 34px; height: 34px; }
-.floating-pip.notch-island .fpip-wave { height: 16px; }
-.floating-pip.notch-island .fpip-title { font-size: 12.5px; }
-.floating-pip.notch-island .fpip-artist { font-size: 11px; }
+.floating-pip.notch-island .fpip-top {
+  padding: 5px 10px 5px 6px; gap: 8px;
+  min-height: var(--island-h, 34px);
+  display: grid; grid-template-columns: auto 1fr auto auto; align-items: center;
+}
+.floating-pip.notch-island .fpip-disc { width: 24px; height: 24px; padding: 3px; }
+.floating-pip.notch-island .fpip-meta,
+.floating-pip.notch-island .fpip-btns,
+.floating-pip.notch-island .fpip-wave,
+.floating-pip.notch-island .fpip-bar { display: none; }
+.floating-pip.notch-island .fpip-live-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  justify-self: end;
+}
+/* Expanded: full mini-player, still pinned under the top bar. */
+.floating-pip.notch-island.is-expanded {
+  width: min(360px, calc(100vw - 16px)) !important;
+  min-height: 0; border-radius: 20px;
+}
+.floating-pip.notch-island.is-expanded .fpip-top {
+  /* flex (not the collapsed pill's grid): the title needs the whole slack and
+     the buttons must never squeeze it into "Not…". */
+  display: flex; align-items: center;
+  padding: 8px 10px; min-height: 0; gap: 9px;
+}
+.floating-pip.notch-island.is-expanded .fpip-meta { flex: 1 1 auto; min-width: 0; }
+.floating-pip.notch-island.is-expanded .fpip-title,
+.floating-pip.notch-island.is-expanded .fpip-sub {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.floating-pip.notch-island.is-expanded .fpip-btns { flex: 0 0 auto; gap: 0; }
+.floating-pip.notch-island.is-expanded .fpip-btns .icon-btn {
+  width: 34px; height: 34px; min-width: 34px; padding: 0;
+}
+.floating-pip.notch-island.is-expanded .fpip-meta { min-width: 92px; }
+.floating-pip.notch-island.is-expanded .fpip-wave { display: none; }
+.floating-pip.notch-island.is-expanded .fpip-meta,
+.floating-pip.notch-island.is-expanded .fpip-btns { display: flex; }
+.floating-pip.notch-island.is-expanded .fpip-wave { display: inline-flex; }
+.floating-pip.notch-island.is-expanded .fpip-bar { display: block; }
+.floating-pip.notch-island.is-expanded .fpip-disc { width: 38px; height: 38px; padding: 5px; }
+.floating-pip.notch-island.is-expanded .fpip-live-dot { display: none; }
+.floating-pip.notch-island.is-expanded .fpip-title { font-size: 13px; }
+/* WebKit drops the drop-in animation layer; the pill still appears instantly. */
+html[data-platform="ios"] .floating-pip.notch-island { animation: none; }
 
 .fpip-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; }
 .fpip-wave i {
@@ -2032,14 +2097,50 @@ html[data-animations="false"] .hero-platter { animation-play-state: paused; }
 [data-platform="ios"] .mini-notch,
 [data-platform="ios"] .player-bar,
 [data-platform="ios"] .mobile-nav,
-[data-platform="ios"] .topbar {
+[data-platform="ios"] .topbar,
+html[data-perf="lite"] .player-bar,
+html[data-perf="lite"] .mobile-nav,
+html[data-perf="lite"] .topbar,
+html[data-perf="lite"] .floating-pip {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-[data-platform="ios"][data-perf="high"] .ambient-bg span:nth-child(n + 2) { animation: none !important; }
+/* A surface with no blur must not stay see-through: the page content behind it
+   was legible through the player bar and the bottom nav (that ghosting is a big
+   part of what "felt glitchy" on iOS). Without a backdrop filter these become
+   opaque, which is visually identical to blurred glass in dark mode. */
+[data-platform="ios"] .player-bar, html[data-perf="lite"] .player-bar { background: var(--bg2) !important; }
+[data-platform="ios"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: var(--bg2) !important; }
+[data-platform="ios"] .topbar, html[data-perf="lite"] .topbar { background: var(--bg) !important; }
+[data-platform="ios"] .floating-pip, html[data-perf="lite"] .floating-pip { background: var(--bg2) !important; }
+[data-platform="android"] .player-bar { backdrop-filter: none !important; background: var(--bg2) !important; }
+[data-platform="ios"] .ambient-bg span:nth-child(n + 2),
+[data-platform="android"] .ambient-bg span:nth-child(n + 2),
+html[data-perf="balanced"] .ambient-bg span:nth-child(n + 2) { animation: none !important; }
+[data-platform="ios"] .ambient-bg span,
+[data-platform="android"] .ambient-bg span { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 [data-platform="ios"] .fp-platter-ring,
 [data-platform="ios"] .fp-vinyl-label,
 [data-platform="ios"] .fp-vinyl-grooves { will-change: auto; }
+
+/* 2b. Full-player vinyl: the disc must actually turn on WebKit. Rotating the
+   disc node itself (with its shadow + inset ring) is the one thing WebKit will
+   not composite reliably, so on Apple devices the *label* — one small, plain,
+   circular element — carries the rotation while the disc body, grooves and
+   sheen stay perfectly still. Visually identical, and it never stalls. */
+html[data-platform="ios"] .fp-turntable { --fp-spin-dur: 5.4s; }
+html[data-platform="ios"] .fp-vinyl-disc { will-change: auto; }
+html[data-platform="ios"] .fp-vinyl-disc.spinning .fp-vinyl-label,
+html[data-platform="ios"] .fp-vinyl-label.spinning {
+  animation: vinyl-ring-rotate var(--fp-spin-dur, 5.4s) linear infinite;
+  will-change: transform;
+}
+html[data-platform="ios"][data-animations="false"] .fp-vinyl-label.spinning { animation: none !important; }
+/* Loading must never resize or scale the transport — only dim the label. */
+.fp-play { transition: transform .16s var(--ease-out); }
+.fp-play.is-loading { transform: none !important; }
+.fp-vinyl-disc.is-loading .fp-vinyl-label { animation-play-state: paused; }
+html[data-platform="ios"] .fp-vinyl-disc.is-loading .fp-tonearm { opacity: .78; }
 
 /* 2. Loaders: identical look, rendered without a compositor animation. */
 @keyframes vinyl-ring-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -2053,16 +2154,27 @@ html[data-platform="ios"] .spin {
 .vinyl-spin.is-idle,
 html[data-platform="ios"] .vinyl-spin.is-idle { animation: none !important; }
 
-/* 3. The hero record: paint it instead of compositing it on Apple GPUs. */
-html[data-platform="ios"] .hero-platter {
+/* 3. The hero sleeve: WebKit drops large animated layers, so on Apple phones
+   the square is painted with an angled light sweep — it reads as a turning
+   sleeve without asking the compositor for anything per frame. */
+html[data-platform="ios"] .hero-spinner {
   animation: none !important;
-  background:
-    conic-gradient(from 0deg, rgba(255,255,255,.10) 0 8%, transparent 8% 30%,
-      rgba(255,255,255,.07) 30% 38%, transparent 38% 62%,
-      rgba(255,255,255,.10) 62% 70%, transparent 70% 100%),
-    repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,.055) 0 1px, rgba(255,255,255,0) 1px 4px),
-    radial-gradient(circle at 50% 50%, #2c2739 0%, #17131f 56%, #0a080f 100%);
   will-change: auto;
+  background:
+    linear-gradient(118deg,
+      color-mix(in srgb, var(--accent) 30%, #1d1929) 0%,
+      #16121f 46%,
+      #0b0910 100%),
+    radial-gradient(125% 120% at 20% 16%, color-mix(in srgb, var(--accent) 40%, transparent), transparent 62%);
+}
+html[data-platform="ios"] .hero-spinner .hero-grooves {
+  background:
+    conic-gradient(from 0deg,
+      rgba(255,255,255,.10) 0 9%, transparent 9% 31%,
+      rgba(255,255,255,.07) 31% 40%, transparent 40% 63%,
+      rgba(255,255,255,.10) 63% 72%, transparent 72% 100%),
+    repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,.05) 0 1px, rgba(255,255,255,0) 1px 4px),
+    radial-gradient(circle at 50% 50%, #2c2739 0%, #17131f 56%, #0a080f 100%);
 }
 .ts-drop.busy { opacity: .7; pointer-events: none; }
 
@@ -2081,3 +2193,64 @@ html[data-platform="ios"] .fpip-disc.spinning .fpip-art {
   will-change: auto;
 }
 html[data-animations="false"] .fpip-disc.spinning .fpip-art { animation: none !important; }
+
+/* ================================================================== */
+/* Player bar layout: one centred cluster, zero overflow               */
+/* ------------------------------------------------------------------ */
+/* The bar was a 1fr-auto-1fr grid over the full viewport minus a 264px */
+/* sidebar, so the transport sat 132px right of the screen centre and the */
+/* mobile bar painted its 46px controls on top of the track title. Both  */
+/* are fixed here: the centre column is centred inside the bar itself and */
+/* the left/right columns are forced to the same width so they cannot     */
+/* outgrow their share.                                                  */
+/* Desktop/mobile: the transport is the middle track, so its centre is the bar's
+   centre. The two side tracks are equal and may shrink to zero, which is what
+   stops the right-hand icon row from pushing the cluster off centre. */
+.player-bar {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.player-bar > .pb-left { min-width: 0; overflow: hidden; align-self: center; }
+.player-bar > .pb-center { justify-self: center; width: auto; max-width: 560px; }
+.player-bar > .pb-right { min-width: 0; flex-wrap: nowrap; align-self: center; }
+.pb-left .pb-meta { min-width: 0; overflow: hidden; }
+.pb-left .pb-title, .pb-left .pb-artist {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.pb-mobile-controls { display: none; }
+.pb-center { width: clamp(240px, 34vw, 560px); }
+
+@media (max-width: 720px) {
+  /* Mobile: the play/next pair is pinned to the true centre of the bar and the
+     track title takes whatever is left. A grid cannot centre a group whose
+     neighbours have different widths — this is why the buttons looked "off".
+     Everything here is paint-only (no animation), so it is free on iOS. */
+  .player-bar { display: block; }
+  .player-bar > .pb-left {
+    position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+    max-width: calc(50% - 78px); gap: 6px; overflow: hidden;
+  }
+  .player-bar > .pb-center { display: none; }
+  .player-bar > .pb-right {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    gap: 0;
+  }
+  .player-bar > .pb-mobile-controls,
+  .pb-mobile-controls {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    display: flex; align-items: center; gap: 2px;
+  }
+  .pb-left .pb-art { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 9px; }
+  .pb-left .pb-meta { flex: 1 1 auto; min-width: 0; }
+  .pb-left .pb-title { font-size: 13.5px; }
+  .pb-left .pb-artist { font-size: 11.5px; }
+  .pb-mobile-progress { z-index: 2; }
+  /* !important is required: `.desktop-only` is re-declared later in the sheet
+     as `display: initial`, which turned these buttons back on in the bar. */
+  .player-bar .pb-right .desktop-only,
+  .player-bar .pb-right .volume-wrap { display: none !important; }
+}
+@media (max-width: 400px) {
+  .pb-mobile-controls .pb-mobile-play,
+  .pb-mobile-controls .icon-btn { width: 42px; height: 42px; min-width: 42px; min-height: 42px; flex-basis: 42px; }
+  .pb-mobile-controls { gap: 0; }
+}

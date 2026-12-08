@@ -56,9 +56,11 @@ describe('stream tier order', () => {
     expect(api).not.toMatch(/const ytStream = await ytStreamP;\s*if \(ytStream\)/);
   });
 
-  it('strict (adaptive OFF) mode holds FLAC until the song is proven missing', () => {
+  it('strict (adaptive OFF) mode holds FLAC until the song is proven missing — inside one deadline', () => {
     expect(api).toContain("const strictLossless = losslessEnabled() && !ctx.adaptiveQuality");
-    expect(api).toContain('withBudget(losslessP, 4200, null)');
+    // One total deadline instead of short budget + an extra 4.2s wait.
+    expect(api).toContain('const totalBudgetMs = strictLossless');
+    expect(api).toContain('const remaining = Math.max(0, totalBudgetMs - (Date.now() - t0))');
   });
 
   it('never leaves an unhandled rejection when an earlier tier wins', () => {

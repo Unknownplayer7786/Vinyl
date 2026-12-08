@@ -3,7 +3,7 @@
  *  - Account hub: retractable how-to guides, inline (not bottom) errors
  *  - Settings: terse rows, info bubbles, live mirror health
  *  - Mini-player: stale Picture-in-Picture state must reconcile
- *  - Home hero: square sleeve + compositor-only record spin
+ *  - Home hero: square sleeve that spins as one compositor-only layer
  *
  * Run: BASE=http://localhost:4173 node tests/ui_stress_e2e.mjs
  */
@@ -231,20 +231,35 @@ await check('Auto mini-player opens on minimize even after an OS-side close', as
 
 /* ---------------- Hero ---------------- */
 console.log('\n── 4. Home hero ──');
-await check('Square sleeve contains a compositor-only spinning record', async () => {
+await check('The square sleeve itself spins as one compositor-only layer', async () => {
   const data = await page.evaluate(() => {
     const wrap = document.querySelector('.hero-art-wrap');
-    const disc = document.querySelector('.hero-platter');
-    const cs = getComputedStyle(disc);
+    const sleeve = document.querySelector('.hero-spinner');
+    const plate = document.querySelector('.hero-platter');
+    const cs = getComputedStyle(sleeve);
     const ws = getComputedStyle(wrap);
-    return { anim: cs.animationName, radius: cs.borderRadius, wrapRadius: ws.borderRadius, shadow: cs.boxShadow, willChange: cs.willChange };
+    const ps = plate ? getComputedStyle(plate) : null;
+    return {
+      anim: cs.animationName,
+      wrapRadius: ws.borderRadius,
+      radius: cs.borderRadius,
+      shadow: cs.boxShadow,
+      willChange: cs.willChange,
+      plateAnim: ps ? ps.animationName : 'none',
+      sleeveFills: Math.abs(sleeve.offsetWidth - wrap.offsetWidth) <= 2,
+      square: wrap.offsetWidth === wrap.offsetHeight,
+      containsPlatter: sleeve.contains(plate),
+    };
   });
-  assert(data.anim === 'spin', `record not spinning (${data.anim})`);
-  assert(data.radius.startsWith('50%'), 'record is not circular');
+  assert(data.anim === 'spin', `sleeve not spinning (${data.anim})`);
+  assert(data.square, 'hero sleeve is not square');
+  assert(data.containsPlatter, 'the platter is outside the rotating sleeve');
+  assert(data.sleeveFills, 'the rotating node does not fill the sleeve');
   assert(!data.wrapRadius.startsWith('50%'), 'sleeve lost its square shape');
   assert(data.shadow === 'none', 'rotating element still carries a shadow');
   assert(data.willChange.includes('transform'), 'no compositor hint');
-  return `.hero-art-wrap ${data.wrapRadius} · .hero-platter ${data.animationName || data.anim} transform-only`;
+  assert(data.plateAnim === 'none', 'the inner platter still animates (two spinning layers)');
+  return `.hero-art-wrap ${data.wrapRadius} · .hero-spinner ${data.anim} transform-only`;
 });
 
 await check('No uncaught runtime errors across the run', () => {

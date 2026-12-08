@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipForward, Maximize2, X } from 'lucide-react';
+import { Play, Pause, SkipForward, Maximize2, X, ChevronUp } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useSettings } from '../state/library';
 import { useUI } from '../state/ui';
@@ -25,6 +25,16 @@ export default function FloatingMiniPlayer() {
   const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
 
   const active = mini.open && mini.mode === 'floating';
+  // The notch/island surface opens on tap and collapses back to the pill.
+  const [expanded, setExpanded] = useState(true);
+  const isIsland = Boolean(mini.notchStyle);
+  useEffect(() => {
+    if (isIsland && !pos) setExpanded(true);
+  }, [isIsland, pos]);
+  const collapseOrClose = () => {
+    if (isIsland && !pos && expanded) { setExpanded(false); return; }
+    closeMiniPlayer();
+  };
   const t = snap.current;
 
   useEffect(() => {
@@ -117,7 +127,7 @@ export default function FloatingMiniPlayer() {
   return (
     <div
       ref={rootRef}
-      className={`floating-pip ${mini.notchStyle && !pos ? 'notch-island' : ''}`}
+      className={`floating-pip ${isIsland && !pos ? 'notch-island' : ''} ${isIsland && !pos && expanded ? 'is-expanded' : ''}`}
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -125,6 +135,7 @@ export default function FloatingMiniPlayer() {
       onPointerCancel={onPointerUp}
       role="region"
       aria-label="Floating Mini-Player"
+      onClick={() => { if (isIsland && !pos && !expanded) setExpanded(true); }}
     >
       <div className="fpip-top">
         <div className={`fpip-disc ${snap.playing && !snap.loading ? 'spinning' : ''}`}>
@@ -135,6 +146,7 @@ export default function FloatingMiniPlayer() {
           <div className="fpip-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="fpip-sub">{lyricLine || (t ? t.artist : 'Pick a song to start')}</div>
         </div>
+        <span className="fpip-live-dot" aria-hidden="true" />
         <div className={`fpip-wave ${snap.playing && !snap.loading ? 'live' : ''}`} aria-hidden="true">
           <span /><span /><span /><span />
         </div>
@@ -162,11 +174,11 @@ export default function FloatingMiniPlayer() {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => closeMiniPlayer()}
-            aria-label="Close mini-player"
-            title="Close mini-player"
+            onClick={(e) => { e.stopPropagation(); collapseOrClose(); }}
+            aria-label={isIsland && !pos && expanded ? 'Collapse mini-player' : 'Close mini-player'}
+            title={isIsland && !pos && expanded ? 'Collapse to island' : 'Close mini-player'}
           >
-            <X size={14} />
+            {isIsland && !pos && expanded ? <ChevronUp size={14} /> : <X size={14} />}
           </button>
         </div>
       </div>
