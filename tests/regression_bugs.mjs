@@ -1553,12 +1553,20 @@ console.log('\n── K. Adaptive Network Quality, Fast Speculative Fallback & A
       const b = document.querySelector('.pb-right .badge')?.textContent || '';
       return /JioSaavn/i.test(b);
     }, null, { timeout: 6000 });
-    await page.waitForTimeout(350);
+    // The handover seeks on `loadedmetadata`, so poll for the resumed position
+    // instead of sampling once (a slow runner can sample mid-seek).
+    const seeked = await page
+      .waitForFunction(() => {
+        const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.src);
+        return Boolean(active && active.currentTime >= 2.5);
+      }, null, { timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
     const pos = await page.evaluate(() => {
       const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.src);
       return active ? active.currentTime : 0;
     });
-    assert(pos >= 2.5, `expected seamless mid-song handover near ~3.2s, got ${pos.toFixed(2)}s`);
+    assert(seeked, `expected seamless mid-song handover near ~3.2s, got ${pos.toFixed(2)}s`);
     assert(errs.length === 0, `page errors: ${errs.join('; ')}`);
     return `FLAC dropped @ 3.2s → JioSaavn resumed seamlessly @ ${pos.toFixed(2)}s`;
   });

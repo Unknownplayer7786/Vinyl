@@ -336,8 +336,23 @@ async function openVideoPip(): Promise<boolean> {
       return false;
     }
     fallbackVideo = video;
-    fallbackTimer = setInterval(cs.draw, 85);
+    // The canvas only needs ~10 fps; at 85 ms the draw loop plus compositing is
+    // one of the heavier things Vinyl does on a weak laptop.
+    fallbackTimer = setInterval(cs.draw, 100);
     setMiniState({ open: true, mode: 'video-pip', notchStyle: false });
+    // Pause the ambient canvas loop while the tab is hidden AND PiP is embedded.
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!fallbackVideo) return;
+        if (document.visibilityState === 'hidden' && document.pictureInPictureElement) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = setInterval(cs.draw, 400);
+        } else if (document.visibilityState === 'visible') {
+          clearInterval(fallbackTimer);
+          fallbackTimer = setInterval(cs.draw, 100);
+        }
+      });
+    }
     startPipWatch();
     video.addEventListener('leavepictureinpicture', () => {
       closeMiniPlayer();
