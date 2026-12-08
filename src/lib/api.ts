@@ -491,6 +491,8 @@ export function losslessEnabled(): boolean {
 
 const mirroredBase = new Map<string, string>();
 const warmedMirrors = new Map<string, number>();
+/** The lossless instance that answered most recently — tried first next time. */
+let bestLosslessBase: string | null = null;
 
 /** One tiny ranged GET per mirror warms the TLS/TCP path used by the real stream. */
 async function warmMirror(url: string): Promise<void> {
@@ -509,9 +511,14 @@ async function warmMirror(url: string): Promise<void> {
 async function probeLosslessMirrors(track: Track): Promise<void> {
   const known = mirroredBase.get(track.id);
   if (known) { void warmMirror(known); return; }
-  const base = ctx.losslessInstances.filter(Boolean)[0]?.replace(/\/$/, '');
-  if (!base) return;
-  void warmMirror(base);
+  // Warm every mirror, not just the first: monochrome.st serves audio from a
+  // different origin than its API, so warming only the first instance left the
+  // FLAC byte-stream cold and the first play stalled for ~1s.
+  for (const raw of ctx.losslessInstances.filter(Boolean)) {
+    const base = raw.replace(/\/$/, '');
+    void warmMirror(base);
+    if (/monochrome\.st$/i.test(base)) void warmMirror(`${base}/`);
+  }
 }
 
 function rememberMirror(trackId: string, url: string) {
@@ -532,6 +539,12 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   if (!bases.length) return null;
   const ready = bases.filter((b) => available(`lossless:${b}`));
   const pool = ready.length ? ready : bases;
+  // Best mirror first: whichever answered most recently keeps its warm TLS
+  // session and catalogue cache, so repeat plays resolve in one round trip.
+  const best = bestLosslessBase;
+  if (best && pool.includes(best)) {
+    pool.sort((a, b) => (a === best ? -1 : b === best ? 1 : 0));
+  }
   const groupAbort = new AbortController();
   const timers: ReturnType<typeof setTimeout>[] = [];
   let found: ResolvedStream | null = null;
@@ -539,7 +552,7 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   try {
     found = await Promise.any(
       pool.map(
-        (base, idx) =>
+        (base) =>
           new Promise<ResolvedStream>((resolve, reject) => {
             const run = async () => {
               if (groupAbort.signal.aborted) { reject(new Error('Aborted')); return; }
@@ -604,8 +617,10 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
                 reject(e);
               }
             };
-            if (idx === 0) void run();
-            else timers.push(setTimeout(run, idx * 450));
+            // Race the mirrors instead of staggering them: a staggered 450ms
+            // ladder is why a cold first mirror meant a 2-3s FLAC start.
+            // groupAbort stops the losers the moment one answers.
+            void run();
           }),
       ),
     );
@@ -616,7 +631,12 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
     groupAbort.abort();
   }
 
-  if (found?.url) { rememberMirror(track.id, found.url); void warmMirror(found.url); }
+  if (found?.url) {
+    rememberMirror(track.id, found.url);
+    void warmMirror(found.url);
+    const host = /^(https?:\/\/[^/]+)/i.exec(found.url)?.[1];
+    if (host) bestLosslessBase = /monochrome\.st$/i.test(host) ? host : (mirroredBase.get(track.id) || host);
+  }
   cache.set(key, { at: Date.now(), data: found });
   return found;
 }
@@ -656,7 +676,7 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
   try {
     found = await Promise.any(
       pool.map(
-        (base, idx) =>
+        (base) =>
           new Promise<ResolvedStream>((resolve, reject) => {
             const run = async () => {
               if (groupAbort.signal.aborted) { reject(new Error('Aborted')); return; }
@@ -675,8 +695,9 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
                 reject(e);
               }
             };
-            if (idx === 0) void run();
-            else timers.push(setTimeout(run, idx * 350));
+            // Race JioSaavn mirrors as well: the stagger added a full 350ms to
+            // every fallback on a cold first instance.
+            void run();
           }),
       ),
     );
@@ -947,10 +968,13 @@ async function resolveDirectAudioInternal(
 ): Promise<ResolvedStream | null> {
   const net = networkMonitor.getSnapshot();
   const mobile = isMobileClient();
-  // Adaptive quality may DEMOTE to JioSaavn on a weak link, but it must never
-  // skip the FLAC probe on a fast one — that is what made some songs open
-  // straight on YT Music when the Saavn mirror was cold.
-  const adaptiveBypassLossless = Boolean(ctx.adaptiveQuality && net.tier !== 'fast');
+  // "Quality first": on a healthy link we always try FLAC first and we would
+  // rather spend a couple of hundred extra milliseconds there than silently
+  // hand a FLAC-available song to JioSaavn. Only a genuinely degraded link
+  // (slow tier, or repeated FLAC stalls recorded by the network monitor) skips
+  // the lossless probe.
+  const flacStalling = net.tier === 'slow' || (net.flacStalls || 0) >= 2;
+  const adaptiveBypassLossless = Boolean(ctx.adaptiveQuality && flacStalling);
   const forceCompactSaavn = Boolean(ctx.adaptiveQuality && net.tier === 'slow');
   const wantLossless = !opts?.skipLossless && losslessEnabled() && !adaptiveBypassLossless;
   // Adaptive OFF = "FLAC only unless the song is missing from the lossless
@@ -976,11 +1000,23 @@ async function resolveDirectAudioInternal(
     // to ~6s of spinner before the song started — the "FLAC mode is slow"
     // complaint. The deadline is measured from the moment the probe started.
     const t0 = Date.now();
-    const shortBudgetMs = mobile
+    let shortBudgetMs = mobile
       ? (startupCalib.calibrated && !startupCalib.losslessFast ? 720 : 1050)
       : (startupCalib.calibrated && !startupCalib.losslessFast ? 1150 : 1750);
+    // A merely "moderate" link still gets the chance to play the real FLAC —
+    // it just gets a tighter window before JioSaavn takes over. This is the
+    // difference between "keep the good stream" and "always demote".
+    if (ctx.adaptiveQuality && net.tier === 'moderate') {
+      shortBudgetMs = Math.min(shortBudgetMs, mobile ? 900 : 1100);
+    }
     const totalBudgetMs = strictLossless ? (mobile ? 3000 : 3600) : shortBudgetMs;
-    const flac = await withBudget(losslessP, shortBudgetMs, null);
+    let flac = await withBudget(losslessP, shortBudgetMs, null);
+    if (!flac && strictLossless && Date.now() - t0 < totalBudgetMs - 500) {
+      // The first probe may have raced a cold TLS handshake on every mirror.
+      // One immediate retry costs nothing when the catalogue is warm and is the
+      // difference between "FLAC started in 900ms" and "fell back to 96kbps".
+      flac = await withBudget(resolveLosslessStream(track), Math.min(1200, totalBudgetMs - (Date.now() - t0)), null);
+    }
     if (flac) return flac;
     if (strictLossless) {
       const remaining = Math.max(0, totalBudgetMs - (Date.now() - t0));
@@ -1037,6 +1073,27 @@ export async function relatedTracks(videoId: string, fallbackQuery: string): Pro
   } catch { /* ignore */ }
   const res = await search(fallbackQuery, 'songs');
   return res.map((r) => r.track!).filter(Boolean);
+}
+
+/**
+ * Boot-time warm-up. A cold first play used to pay for DNS + TLS + the mirror's
+ * own catalogue lookup on every instance at once; one tiny request per mirror
+ * while the splash is still on screen removes that from the critical path.
+ */
+export function warmStreamHosts(): void {
+  if (typeof window === 'undefined') return;
+  // A `no-cors` GET is enough to warm DNS + TLS + the HTTP/2 connection, and it
+  // cannot log a CORS error the way a normal cross-origin fetch would when a
+  // mirror omits the header on that endpoint.
+  const ping = (url: string) => {
+    try { void fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch { /* ignore */ }
+  };
+  for (const raw of ctx.losslessInstances.filter(Boolean)) ping(raw.replace(/\/$/, ''));
+  if (ctx.saavnInstances[0]) {
+    const base = ctx.saavnInstances[0].replace(/\/$/, '');
+    ping(`${base}/api/search/songs?query=test&limit=1`);
+  }
+  if (ctx.pipedInstances[0]) ping(`${ctx.pipedInstances[0].replace(/\/$/, '')}/config`);
 }
 
 export function clearApiCache() {

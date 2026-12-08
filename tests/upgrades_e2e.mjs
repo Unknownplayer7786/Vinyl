@@ -280,8 +280,12 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
     assert(!hero.missing, 'missing .hero-spinner / .hero-art-wrap');
     assert(hero.anim === 'spin', `expected spin animation, got ${hero.anim}`);
     assert(hero.plateAnim === 'none', 'the inner platter must not animate as well (two spinning layers)');
-    assert(hero.shadowOnDisc === 'none', `the rotating sleeve must not carry the drop shadow (${hero.shadowOnDisc})`);
-    assert(hero.shadowOnWrap !== 'none', 'the static frame must carry the drop shadow');
+    // The sleeve is now the only painted thing (the wrapper is a bare stage), so
+    // the drop shadow belongs to the rotating square itself. A *static* shadow is
+    // painted once and costs nothing; what must never come back is a blur/filter
+    // on the animated node.
+    assert(!/blur|filter|drop-shadow/.test(hero.shadowOnDisc), `the rotating sleeve carries a blur-like shadow (${hero.shadowOnDisc})`);
+    assert(hero.shadowOnWrap === 'none', 'the wrapper must stay a bare stage (no second box around the sleeve)');
     assert(hero.square, 'the hero must stay a square sleeve');
     assert(!hero.wrapRadius.startsWith('50%'), 'the sleeve must stay a square (rounded box), not a circle');
     assert(hero.fills, 'the rotating node must fill the sleeve');

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { Disc3, Image as ImageIcon } from 'lucide-react';
+import { isIOSDevice } from '../lib/perf';
 import type { Track } from '../lib/types';
 import { library, useSettings } from '../state/library';
-import { isIOSDevice } from '../lib/perf';
 import { player } from '../player/controller';
 import Artwork from './Artwork';
 
@@ -42,7 +42,6 @@ export default function VinylTurntable({ track, playing, loading, duration, time
   } | null>(null);
 
   const spinning = showVinyl && playing && !loading && Boolean(track);
-  const onIOS = isIOSDevice();
 
   useEffect(() => {
     if (!showVinyl) return;
@@ -69,8 +68,16 @@ export default function VinylTurntable({ track, playing, loading, duration, time
     let lastTs = 0;
     let stopped = false;
 
+    // `data-perf=lite/balanced` devices only need ~30 updates per second for a
+    // 45°/s platter; skipping every other frame removes half the work without
+    // any visible difference.
+    const lightDevice = typeof document !== 'undefined'
+      && (document.documentElement.dataset.perf === 'lite' || document.documentElement.dataset.perf === 'balanced');
+    let frameSkip = 0;
     const step = (ts: number) => {
       if (stopped) return;
+      if (document.visibilityState === 'hidden') { lastTs = 0; raf = requestAnimationFrame(step); return; }
+      if (lightDevice && (frameSkip = (frameSkip + 1) % 2) === 1) { raf = requestAnimationFrame(step); return; }
       // First frame after (re)start: no delta yet, and iOS pauses rAF while the
       // tab is hidden, so a stale timestamp would jump the platter forward.
       if (!lastTs) { lastTs = ts; raf = requestAnimationFrame(step); return; }
@@ -199,7 +206,9 @@ export default function VinylTurntable({ track, playing, loading, duration, time
           >
             <div className="fp-vinyl-sheen" aria-hidden="true" />
             <div className="fp-vinyl-grooves" aria-hidden="true" />
-            <div className={`fp-vinyl-label${onIOS && !loading ? ' spinning' : ''}`}>
+            {/* The disc itself carries the rotation on every platform, so the
+                label is never spun separately (that is what looked "stuck"). */}
+            <div className="fp-vinyl-label">
               <Artwork className="fp-art" track={track} large />
               <div className="fp-vinyl-spindle" aria-hidden="true" />
             </div>

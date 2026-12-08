@@ -29,7 +29,11 @@ export default function Visualizer({ playing }: { playing: boolean }) {
 
     const data = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
     let raf = 0;
+    // A hidden tab or a closed sheet must not keep a canvas loop alive: on a
+    // phone that loop was running next to the rotating disc for no reason.
+    const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
     const draw = (ts: number) => {
+      if (!visible() || !canvas.isConnected || canvas.offsetParent === null) { raf = 0; return; }
       raf = requestAnimationFrame(draw);
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = accent;
@@ -57,7 +61,9 @@ export default function Visualizer({ playing }: { playing: boolean }) {
       }
     };
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    const onVis = () => { if (visible() && !raf) raf = requestAnimationFrame(draw); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { document.removeEventListener('visibilitychange', onVis); cancelAnimationFrame(raf); };
   }, [playing, settings.animations, settings.accent]);
   return <canvas ref={ref} width={280} height={34} style={{ width: '100%', maxWidth: 280, height: 34 }} aria-hidden="true" />;
 }

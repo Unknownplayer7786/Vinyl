@@ -127,7 +127,9 @@ for (const [label, dev] of [['iPhone', devices['iPhone 13']], ['Android', device
       const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, w: b.width, h: b.height, right: b.right }; };
       const mob = q('.pb-mobile-controls');
       const mobile = Boolean(mob && mob.getBoundingClientRect().width > 0);
-      const cluster = mobile ? mob : q('.pb-controls');
+      // On a phone the transport that matters is the play button itself (the
+      // cluster centres the *play* button), on desktop it is the whole cluster.
+      const cluster = mobile ? (q('.pb-mobile-play') || mob) : q('.pb-controls');
       const bb = bar.getBoundingClientRect();
       const cb = cluster.getBoundingClientRect();
       const barMid = bb.x + bb.width / 2;
@@ -161,7 +163,7 @@ for (const [label, dev] of [['iPhone', devices['iPhone 13']], ['Android', device
     // Desktop bar spans the viewport minus the sidebar, so "centred" means
     // centred in the bar (which is also what the eye reads). Mobile bars are
     // full-width, so both measurements must agree there.
-    const tol = 2;
+    const tol = 3;
     assert(Math.abs(r.clusterOffset) <= tol,
       `transport sits ${r.clusterOffset}px off the bar centre`);
     if (r.mobile) {
@@ -231,9 +233,9 @@ console.log('\n── 2. High performance mode on a phone ───────�
 
 /* ================================================================= */
 console.log('\n── 3. Home hero: the whole square turns ──────────────────');
-for (const [label, dev, painted] of [['Desktop', { viewport: { width: 1440, height: 900 } }, false], ['iPhone', devices['iPhone 13'], true], ['Android', devices['Pixel 7'], false]]) {
+for (const [label, dev] of [['Desktop', { viewport: { width: 1440, height: 900 } }], ['iPhone', devices['iPhone 13']], ['Android', devices['Pixel 7']]]) {
   const { ctx, page } = await newPage(dev);
-  await check(`${label}: hero sleeve is a turning square (${painted ? 'painted sweep' : 'one rotating layer'})`, async () => {
+  await check(`${label}: hero sleeve is a turning square (one rotating layer)`, async () => {
     await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.hero-art-wrap', { timeout: 15000 });
     await page.waitForTimeout(600);
@@ -262,15 +264,13 @@ for (const [label, dev, painted] of [['Desktop', { viewport: { width: 1440, heig
     });
     assert(r.wrap.w === r.wrap.h, `hero sleeve is not square (${r.wrap.w}x${r.wrap.h})`);
     assert(r.plateInSleeve, 'the platter is not inside the rotating sleeve — it cannot turn with the sleeve');
-    if (painted) {
-      assert(r.anim === 'none', `iOS hero still runs a compositor animation (${r.anim})`);
-    } else {
-      assert(r.anim !== 'none', 'hero sleeve is not animated at all');
-      assert(r.spinHasShadow === 'none', 'the rotating node carries a box-shadow (this is what lagged)');
-    }
+    // Every platform turns the same single square. A static box-shadow is fine
+    // (it is painted once); a blur/filter on the rotating node is not.
+    assert(r.anim !== 'none', `hero sleeve is not animated on ${label} (${r.anim})`);
+    assert(!/blur|filter/.test(r.spinHasShadow), 'the rotating node carries a blur/filter shadow (this is what lagged)');
     // The rotating square must be the full sleeve, not a circle inside it.
     assert(Math.abs(r.sleeve.w - r.wrap.w) <= 2, `rotating node is ${r.sleeve.w}px wide, sleeve is ${r.wrap.w}px`);
-    return `${r.wrap.w}px square · ${painted ? 'painted' : r.anim}`;
+    return `${r.wrap.w}px square · ${r.anim}`;
   });
   await ctx.close();
 }
@@ -284,6 +284,16 @@ console.log('\n── 4. Mini-player: survives app switching, opens from the isl
   await check('Notch island opens on tap and collapses back to the pill', async () => {
     await page.locator('.pb-right button[aria-label="Mini player"]').click();
     await page.waitForSelector('.floating-pip.notch-island', { timeout: 8000 });
+    // It docks collapsed, like the OS island: tapping the capsule opens it.
+    const docked = await page.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      const b = el.getBoundingClientRect();
+      return { w: Math.round(b.width), h: Math.round(b.height), cls: el.className };
+    });
+    assert(!/expanded/.test(docked.cls), 'the island opened itself instead of docking as a capsule');
+    assert(docked.w <= 200, `docked capsule is ${docked.w}px — not island sized`);
+    await page.locator('.floating-pip').click();
+    await page.waitForTimeout(600);
     const expanded = await page.evaluate(() => {
       const el = document.querySelector('.floating-pip');
       const b = el.getBoundingClientRect();

@@ -38,7 +38,8 @@ import { startListenRoom, getListenRoomSnapshot, useListenRoom } from './lib/lis
 import { initAutoMiniPlayer } from './lib/pip';
 import StartupSplash from './components/StartupSplash';
 import GlobalContextMenu from './components/GlobalContextMenu';
-import { initAdaptivePerfMonitor, syncPerfMode } from './lib/perf';
+import { initAdaptivePerfMonitor, syncPerfMode, deviceClass } from './lib/perf';
+import { warmStreamHosts } from './lib/api';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
 import { Menu, ChevronLeft, ChevronRight, Cloud, Users } from 'lucide-react';
@@ -53,6 +54,9 @@ function applyTheme() {
   root.dataset.animations = s.animations ? 'true' : 'false';
   root.dataset.blur = s.blur ? 'true' : 'false';
   root.dataset.compact = s.compact ? 'true' : 'false';
+  // Capability class for the CSS budget: phones/tablets never pay for the
+  // desktop effect stack, whatever the Performance setting says.
+  root.dataset.cap = deviceClass() === 'desktop' ? 'full' : 'touch';
   root.style.setProperty('--accent', s.accent);
 }
 
@@ -79,6 +83,12 @@ export default function App() {
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => initCloudSync(), []);
   useEffect(() => initHomeFeed(), []);
+  // Warm the lossless / JioSaavn / Piped hosts once, off the critical path, so
+  // the first FLAC play does not pay for DNS + TLS on every mirror at once.
+  useEffect(() => {
+    const id = setTimeout(() => warmStreamHosts(), 1200);
+    return () => clearTimeout(id);
+  }, []);
   useEffect(() => initAutoMiniPlayer(), []);
   useEffect(() => initAdaptivePerfMonitor(settings.perfMode), []);
   useEffect(() => { syncPerfMode(settings.perfMode); }, [settings.perfMode]);

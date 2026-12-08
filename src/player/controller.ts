@@ -57,6 +57,7 @@ class PlayerController {
   private shuffleSeed: number[] = [];
   private state: PlayerSnapshot;
   private resolvedCache = new Map<string, ResolvedEntry>();
+  private inflightResolve = new Map<string, Promise<Awaited<ReturnType<typeof resolveDirectAudio>>>>();
   private sourceConfigKey = '';
   private lastNetTier: NetworkTier = networkMonitor.getSnapshot().tier;
   private prewarmedNextId = '';
@@ -325,7 +326,19 @@ class PlayerController {
       return r;
     }
     if (directStreamsEnabled()) {
-      const stream = await resolveDirectAudio(track, videoId, opts);
+      // Every resolution (selection AND prefetch) goes through one in-flight
+      // map. Prefetching track N+1 used to fire a second, independent HQ resolve
+      // while the current song was still streaming, doubling the bytes pulled
+      // from the lossless mirrors — the "FLAC mode lags" symptom on slow links.
+      const inKey = `${track.id}|${videoId || ''}`;
+      let pending = this.inflightResolve.get(inKey);
+      if (!pending) {
+        pending = resolveDirectAudio(track, videoId, opts).finally(() => {
+          this.inflightResolve.delete(inKey);
+        });
+        this.inflightResolve.set(inKey, pending);
+      }
+      const stream = await pending;
       if (stream) {
         const codec = stream.label || `${stream.source} ${stream.bitrate ? Math.round(stream.bitrate / 1000) + 'kbps' : ''}`.trim();
         const r: ResolvedEntry = {
@@ -858,6 +871,12 @@ class PlayerController {
     if (!s.prefetch) return;
     const next = this.state.queue[this.state.index + 1];
     if (!next) return;
+    // Never start a second network pull for the same track that is already
+    // being resolved by the active play path.
+    if (this.inflightResolve.has(`${next.id}|`)) return;
+    // ...and never prefetch while the current track is still buffering: on a
+    // slow link that is exactly when the extra request steals the bandwidth.
+    if (this.state.loading) return;
     this.resolve(next, this.altIds.get(next.id))
       .then((r) => {
         if (r.engine === 'audio' && r.url && this.prewarmedNextId !== next.id) {

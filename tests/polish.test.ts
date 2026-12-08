@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import appRaw from '../src/App.tsx?raw';
+
 import apiRaw from '../src/lib/api.ts?raw';
 import controllerRaw from '../src/player/controller.ts?raw';
 import pipRaw from '../src/lib/pip.ts?raw';
@@ -8,13 +10,19 @@ import trackRowRaw from '../src/components/TrackRow.tsx?raw';
 import trackCardRaw from '../src/components/TrackCard.tsx?raw';
 import settingsRaw from '../src/pages/Settings.tsx?raw';
 import accountRaw from '../src/pages/Account.tsx?raw';
-import tasteSyncRaw from '../src/lib/tasteSync.ts?raw';
 import vinylTurntableRaw from '../src/components/VinylTurntable.tsx?raw';
 import perfRaw from '../src/lib/perf.ts?raw';
+import saavnRaw from '../src/lib/saavn.ts?raw';
+import tasteSyncRaw from '../src/lib/tasteSync.ts?raw';
+import islandRaw from '../src/components/FloatingMiniPlayer.tsx?raw';
+import playerBarRaw from '../src/components/PlayerBar.tsx?raw';
+import audioRaw from '../src/player/audio.ts?raw';
+import visualizerRaw from '../src/components/Visualizer.tsx?raw';
 import { buildTasteProfile } from '../src/lib/taste';
 import { buildLocalSuggestions, diversifyMixTracks, canonicalArtist } from '../src/lib/recommend';
 import { DEFAULT_SETTINGS } from '../src/lib/defaults';
 
+import cssContract from './contracts/global-css.txt?raw';
 const FILES: Record<string, string> = {
   'src/lib/api.ts': apiRaw,
   'src/player/controller.ts': controllerRaw,
@@ -28,6 +36,13 @@ const FILES: Record<string, string> = {
   'src/lib/tasteSync.ts': tasteSyncRaw,
   'src/components/VinylTurntable.tsx': vinylTurntableRaw,
   'src/lib/perf.ts': perfRaw,
+  'src/lib/saavn.ts': saavnRaw,
+  'src/styles/global.css': cssContract,
+  'src/App.tsx': appRaw,
+  'src/components/FloatingMiniPlayer.tsx': islandRaw,
+  'src/components/PlayerBar.tsx': playerBarRaw,
+  'src/player/audio.ts': audioRaw,
+  'src/components/Visualizer.tsx': visualizerRaw,
 };
 const src = (p: string) => {
   const body = FILES[p];
@@ -307,5 +322,137 @@ describe('iOS rendering path', () => {
   it('mini-player rotation happens on the label only, in every surface', () => {
     expect(pip).toContain('.disc.spin img { animation: r 6.4s linear infinite; }');
     expect(pip).toContain('ctx.drawImage(art, -74, -74, 148, 148)');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 9. Quality first: never demote a song that exists in FLAC           */
+/* ------------------------------------------------------------------ */
+describe('quality-first streaming', () => {
+  const api = src('src/lib/api.ts');
+  const controller = src('src/player/controller.ts');
+  const saavn = src('src/lib/saavn.ts');
+
+  it('only skips the FLAC probe on a genuinely degraded link', () => {
+    expect(api).toContain("const flacStalling = net.tier === 'slow' || (net.flacStalls || 0) >= 2");
+    expect(api).toContain('const adaptiveBypassLossless = Boolean(ctx.adaptiveQuality && flacStalling)');
+    // The old rule demoted on every non-fast tier, i.e. on any average network.
+    expect(api).not.toContain("net.tier !== 'fast'");
+  });
+
+  it('gives a moderate link a tightened FLAC window instead of no window', () => {
+    expect(api).toContain("if (ctx.adaptiveQuality && net.tier === 'moderate')");
+    expect(api).toContain('shortBudgetMs = Math.min(shortBudgetMs');
+  });
+
+  it('races the lossless mirrors instead of staggering them behind each other', () => {
+    expect(api).not.toMatch(/setTimeout\(run, idx \* 450\)/);
+    expect(api).toContain('const best = bestLosslessBase;');
+    expect(api).toContain('let bestLosslessBase: string | null = null;');
+  });
+
+  it('races the JioSaavn mirrors too', () => {
+    expect(api).not.toMatch(/setTimeout\(run, idx \* 350\)/);
+  });
+
+  it('never runs two resolutions of the same track at once (prefetch cannot steal bandwidth)', () => {
+    expect(controller).toContain('private inflightResolve = new Map');
+    expect(controller).toContain('this.inflightResolve.get(inKey)');
+    expect(controller).toContain('if (this.inflightResolve.has(`${next.id}|`)) return;');
+    expect(controller).toContain('if (this.state.loading) return;');
+  });
+
+  it('prefers the highest JioSaavn quality on real devices and only goes compact when it must', () => {
+    expect(saavn).toContain('candidates.sort((a, b) => b.kbps - a.kbps);');
+    // (the preferCompact decision lives in api.ts; saavn.ts only ranks entries)
+    expect(api).toContain('const preferCompact = ctx.lowDataMode || forceCompact || !nativeAac;');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 10. Platform-capability, island and mini-player lifecycle contracts */
+/* ------------------------------------------------------------------ */
+describe('platform capability + island contracts', () => {
+  const css = src('src/styles/global.css');
+  const perf = src('src/lib/perf.ts');
+  const pip = src('src/lib/pip.ts');
+  const island = src('src/components/FloatingMiniPlayer.tsx');
+  const bar = src('src/components/PlayerBar.tsx');
+
+  it('never lets High mode force the desktop effect stack onto a phone', () => {
+    expect(perf).toContain("export function deviceClass()");
+    expect(perf).toContain("if (cls === 'phone') capped = 'balanced';");
+    expect(src('src/App.tsx')).toContain("root.dataset.cap = deviceClass() === 'desktop' ? 'full' : 'touch';");
+  });
+
+  it('drops the expensive blur/animation stack on touch-class devices', () => {
+    expect(css).toContain('html[data-cap="touch"] [data-blur="true"] .card');
+    expect(css).toContain('html[data-cap="touch"] .ambient-bg span { animation: none !important; }');
+  });
+
+  it('spins the hero sleeve as one square on every platform, with no wrapper box', () => {
+    expect(css).toContain('html[data-platform="ios"] .hero-spinner {');
+    expect(css).toMatch(/html\[data-platform="ios"\] \.hero-spinner \{\s*animation: spin/);
+    expect(css).toContain('.hero-art-wrap {\n  border: 0;\n  background: none;');
+    expect(css).toContain('.hero-label { animation: none !important; }');
+  });
+
+  it('rotates the whole full-player disc instead of only its label', () => {
+    expect(css).toMatch(/html\[data-platform="ios"\] \.fp-vinyl-label\.spinning,\s*html\[data-platform="ios"\] \.fp-vinyl-label \{ animation: none !important; \}/);
+    expect(css).toContain('.fp-vinyl-disc { will-change: transform; transform: translateZ(0);');
+  });
+
+  it('centres the play button on the bar centre line', () => {
+    expect(css).toContain('margin-left: calc(var(--pb-play-w, 44px) / -2);');
+    expect(bar).toContain('pb-mobile-play');
+  });
+
+  it('docks the island collapsed and opens it on tap', () => {
+    expect(island).toContain("const [expanded, setExpanded] = useState(false);");
+    expect(island).toContain("if (!d.moved && docked && !expanded) setExpanded(true);");
+    expect(css).toContain('.floating-pip.notch-island .fpip-capsule-title');
+  });
+
+  it('closes an auto-opened island when the app comes back', () => {
+    expect(pip).toContain('let autoOpenedFloating = false;');
+    expect(pip).toContain('if (!manualMiniBeforeHide && miniState.open && autoOpenedFloating) closeMiniPlayer();');
+    expect(pip).toContain("new CustomEvent('vinyl:mini-player-reinit')");
+  });
+
+  it('gives the Last.fm connect attempt a hard budget and a cancel path', () => {
+    const ts = src('src/lib/tasteSync.ts');
+    expect(ts).toContain('const CONNECT_BUDGET_MS = 12_000;');
+    expect(ts).toContain('cancelConnect()');
+    expect(ts).toContain('Promise.any(attempts)');
+    expect(ts).toContain('function withDeadline<T>');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 11. Bit-perfect FLAC playback keeps the AudioContext out of the way */
+/* ------------------------------------------------------------------ */
+describe('FLAC smoothness contracts', () => {
+  const audio = src('src/player/audio.ts');
+  const api = src('src/lib/api.ts');
+
+  it('never builds an AudioContext for a bit-perfect deck', () => {
+    expect(audio).toContain('const wantsDsp = this.eqEnabled || this.normalize;');
+    expect(audio).toContain('const useWebAudio = corsSafe && (!isIOSDevice() || wantsDsp);');
+    expect(audio).toContain('private suspendIdleCtx()');
+  });
+
+  it('parks the visualiser when the sheet is closed or the tab hidden', () => {
+    const viz = src('src/components/Visualizer.tsx');
+    expect(viz).toContain('document.visibilityState === \'visible\'');
+    expect(viz).toContain('canvas.offsetParent === null');
+  });
+
+  it('drops the turntable to ~30 updates per second on weak devices', () => {
+    expect(src('src/components/VinylTurntable.tsx')).toContain("document.documentElement.dataset.perf === 'lite'");
+  });
+
+  it('warms every lossless mirror (including monochrome) and retries a cold probe once', () => {
+    expect(api).toContain('export function warmStreamHosts()');
+    expect(api).toContain('flac = await withBudget(resolveLosslessStream(track)');
   });
 });

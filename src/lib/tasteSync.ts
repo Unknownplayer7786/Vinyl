@@ -80,19 +80,29 @@ export interface TasteSyncState {
   errors: Record<string, string>;
   autoSync: boolean;
   intervalMinutes: number;
+  /** Which connect attempt owns the spinner; a timed-out attempt releases it. */
+  attempt: number;
 }
 
 const EMPTY: TasteSyncState = {
   live: [], links: [], files: [],
   busy: null, progress: null, lastAt: 0, lastError: null, errors: {},
-  autoSync: true, intervalMinutes: 15,
+  autoSync: true, intervalMinutes: 15, attempt: 0,
 };
 
 const KEY = 'tasteSync';
 
+/** Hard ceiling for one connect attempt. Public CORS mirrors can hang — and an
+ *  iOS tab that gets backgrounded leaves the fetch pending forever, which is
+ *  what made the Last.fm connect ring spin uncontrollably. When the budget runs
+ *  out the attempt is aborted, the spinner is released and the reason is shown
+ *  inline next to the input. */
+const CONNECT_BUDGET_MS = 12_000;
+
 class TasteSyncStore {
   private state: TasteSyncState = EMPTY;
   private listeners = new Set<() => void>();
+  private abort: AbortController | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -126,8 +136,30 @@ class TasteSyncStore {
     this.set({ errors: { ...this.state.errors, [scope]: msg }, lastError: msg });
   }
 
+  /** Releases the spinner and aborts whatever still runs behind it. */
+  cancelConnect() {
+    try { this.abort?.abort(); } catch { /* ignore */ }
+    this.abort = null;
+    if (this.state.busy || this.state.progress) this.set({ busy: null, progress: null });
+  }
+
+  private beginAttempt(): { signal: AbortSignal; token: number } {
+    this.cancelConnect();
+    const ctl = new AbortController();
+    this.abort = ctl;
+    const token = this.state.attempt + 1;
+    this.set({ attempt: token });
+    return { signal: ctl.signal, token };
+  }
+
+  private endAttempt(token: number) {
+    if (this.state.attempt !== token) return false;
+    this.abort = null;
+    return true;
+  }
+
   private persist() {
-    const { busy, progress, lastError, errors: _errors, ...rest } = this.state;
+    const { busy, progress, lastError, errors: _errors, attempt: _attempt, ...rest } = this.state;
     saveJSON(KEY, rest);
   }
 
@@ -214,11 +246,13 @@ class TasteSyncStore {
     if (!provider) {
       throw new Error('Unrecognised link — paste a Spotify, YouTube Music, Apple Music or Deezer playlist/artist URL.');
     }
+    const { signal, token } = this.beginAttempt();
     this.set({ busy: `link:${provider}`, progress: { done: 0, total: 1, label: 'Reading shared playlist…' } });
     try {
-      const payload = await fetchLinkSeeds(trimmed, provider, (done, total, label) => {
+      const payload = await withDeadline(fetchLinkSeeds(trimmed, provider, (done, total, label) => {
         this.set({ progress: { done, total, label } });
-      });
+      }), CONNECT_BUDGET_MS * 2, signal);
+      if (!this.endAttempt(token)) return {} as TasteSyncSourceState;
       if (!payload.tracks.length && !payload.artists.length) {
         throw new Error('That link exposed no track metadata. Try the Share → Copy link of a public playlist, or drop an export file instead.');
       }
@@ -457,35 +491,71 @@ const PROXIES = [
   (u: string) => `https://r.jina.ai/${u}`,
 ];
 
-async function fetchViaProxies(url: string, accept: 'json' | 'text' = 'text', timeoutMs = 8000): Promise<any> {
-  let lastErr: any = null;
-  for (const wrap of PROXIES) {
+/**
+ * Reads through the public CORS mirrors — all of them at once.
+ *
+ * The old version walked the list one mirror at a time with an 8s timeout each,
+ * so one dead proxy kept the Account connect ring spinning for 24 seconds, and
+ * a tab backgrounded by iOS Safari never resolved at all. Now every mirror is
+ * raced against a single per-mirror deadline and the caller's own signal, so the
+ * request settles in ~a second either way and the error is real, not a hang.
+ */
+async function fetchViaProxies(
+  url: string,
+  accept: 'json' | 'text' = 'text',
+  timeoutMs = 5000,
+  outer?: AbortSignal,
+): Promise<any> {
+  if (outer?.aborted) throw new Error('Cancelled');
+  const attempts = PROXIES.map(async (wrap) => {
     const c = new AbortController();
+    const onOuter = () => c.abort();
+    outer?.addEventListener('abort', onOuter, { once: true });
     const timer = setTimeout(() => c.abort(), timeoutMs);
     try {
-      const res = await fetch(wrap(url), { signal: c.signal, headers: accept === 'json' ? { Accept: 'application/json' } : undefined });
-      if (!res.ok) continue;
+      const res = await fetch(wrap(url), {
+        signal: c.signal,
+        headers: accept === 'json' ? { Accept: 'application/json' } : undefined,
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`mirror ${res.status}`);
       const text = await res.text();
-      if (!text || text.length < 8) continue;
+      if (!text || text.length < 8) throw new Error('empty mirror response');
       if (accept === 'json') {
         try { return JSON.parse(text); } catch { /* fall through to text */ }
       }
       return text;
-    } catch (e) {
-      lastErr = e;
     } finally {
       clearTimeout(timer);
+      outer?.removeEventListener('abort', onOuter);
     }
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    if (outer?.aborted) throw new Error('Cancelled');
+    throw new Error('All public mirrors are unreachable right now.');
   }
-  throw lastErr || new Error('All public mirrors are unreachable right now.');
+}
+
+/** Wraps a promise in a hard deadline that also aborts the underlying request. */
+function withDeadline<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fn(); } };
+    const timer = setTimeout(() => finish(() => reject(new Error('That took too long to answer — check the username and try again.'))), ms);
+    const onAbort = () => finish(() => reject(new Error('Cancelled')));
+    signal?.addEventListener('abort', onAbort, { once: true });
+    p.then((v) => finish(() => resolve(v)), (e) => finish(() => reject(e)));
+  });
 }
 
 /** Last.fm public API — top artists + recent tracks, no key required for these endpoints via the public user page JSON. */
-async function fetchLastfm(username: string): Promise<TasteSyncPayload> {
+async function fetchLastfm(username: string, signal?: AbortSignal): Promise<TasteSyncPayload> {
   if (!username) throw new Error('Enter your Last.fm username.');
   const [artists, tracks] = await Promise.all([
-    fetchViaProxies(`https://ws.audioscrobbler.com/2.0/?method=user.gettopartists&user=${encodeURIComponent(username)}&period=3month&limit=40&format=json`, 'json'),
-    fetchViaProxies(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(username)}&limit=60&format=json`, 'json'),
+    fetchViaProxies(`https://ws.audioscrobbler.com/2.0/?method=user.gettopartists&user=${encodeURIComponent(username)}&period=3month&limit=40&format=json`, 'json', 7000, signal),
+    fetchViaProxies(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(username)}&limit=60&format=json`, 'json', 7000, signal),
   ]);
   if (artists?.error) throw new Error(artists.message || 'Last.fm rejected that username.');
   const topArtists: ArtistPlay[] = (artists?.topartists?.artist || []).map((a: any) => ({
@@ -524,11 +594,11 @@ async function fetchLastfm(username: string): Promise<TasteSyncPayload> {
 }
 
 /** ListenBrainz public API — top artists + recent listens, CORS-friendly JSON. */
-async function fetchListenBrainz(username: string): Promise<TasteSyncPayload> {
+async function fetchListenBrainz(username: string, signal?: AbortSignal): Promise<TasteSyncPayload> {
   if (!username) throw new Error('Enter your ListenBrainz username.');
   const [tops, listens] = await Promise.all([
-    fetchViaProxies(`https://api.listenbrainz.org/1/stats/user/${encodeURIComponent(username)}/artists?range=quarter&count=40`, 'json'),
-    fetchViaProxies(`https://api.listenbrainz.org/1/user/${encodeURIComponent(username)}/listens?count=60`, 'json'),
+    fetchViaProxies(`https://api.listenbrainz.org/1/stats/user/${encodeURIComponent(username)}/artists?range=quarter&count=40`, 'json', 7000, signal),
+    fetchViaProxies(`https://api.listenbrainz.org/1/user/${encodeURIComponent(username)}/listens?count=60`, 'json', 7000, signal),
   ]);
   const topArtists: ArtistPlay[] = (tops?.payload?.artists || []).map((a: any) => ({
     name: String(a?.artist_name || ''),

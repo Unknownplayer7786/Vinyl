@@ -240,8 +240,17 @@ function TastePanel() {
   const sources = [...ts.live, ...ts.links, ...ts.files];
 
   // If the provider never answers (iOS Safari keeps the fetch pending when the
-  // tab is backgrounded), drop the busy flag instead of spinning forever.
-  useStaleBusy(liveBusy, () => { setUsername(''); }, 20_000);
+  // tab is backgrounded), abort it, drop the busy flag and say why — instead of
+  // leaving the connect ring spinning forever.
+  useStaleBusy(liveBusy, () => { tasteSync.cancelConnect(); setError('That took too long — the listening service did not answer. Try again.'); }, 20_000);
+  useStaleBusy(linkBusy, () => { tasteSync.cancelConnect(); setError('That link took too long to read. Try again, or drop an export file.'); }, 45_000);
+
+  // Leaving the page (or backgrounding it) must never leave a ring spinning.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') tasteSync.cancelConnect(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => { document.removeEventListener('visibilitychange', onHide); tasteSync.cancelConnect(); };
+  }, []);
 
   const addLive = async () => {
     setError(null);

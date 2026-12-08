@@ -1,0 +1,30 @@
+import { chromium, devices } from 'playwright';
+const b = await chromium.launch();
+const ctx = await b.newContext(devices['iPhone 13']);
+const p = await ctx.newPage();
+await p.goto('http://localhost:4173/#/', { waitUntil:'domcontentloaded' });
+await p.waitForTimeout(2600);
+await p.screenshot({ path: '/home/user/uploads/v2-home.png' });
+const hero = await p.evaluate(()=>{
+  const s = document.querySelector('.hero-spinner');
+  const cs = getComputedStyle(s);
+  const w = document.querySelector('.hero-art-wrap');
+  const wcs = getComputedStyle(w);
+  return { anim: cs.animationName, dur: cs.animationDuration, wrapBg: wcs.backgroundImage.slice(0,40), wrapBorder: wcs.borderTopWidth, wrapShadow: wcs.boxShadow.slice(0,30), size: s.offsetWidth };
+});
+console.log('hero', hero);
+await p.waitForTimeout(1200);
+console.log('hero transform t2', await p.evaluate(()=>getComputedStyle(document.querySelector('.hero-spinner')).transform));
+// island
+await p.locator('.hero-actions .btn').first().click();
+await p.waitForTimeout(2500);
+await p.locator('.player-bar .pb-right button[aria-label="Mini player"]').click();
+await p.waitForTimeout(1200);
+await p.screenshot({ path: '/home/user/uploads/v2-island-closed.png' });
+const collapsed = await p.evaluate(()=>{ const e=document.querySelector('.floating-pip'); const r=e.getBoundingClientRect(); return { cls: e.className, w: Math.round(r.width), h: Math.round(r.height), bottom: Math.round(window.innerHeight - r.bottom) }; });
+console.log('island collapsed', collapsed);
+await p.locator('.floating-pip').click({ position: { x: 40, y: 18 } });
+await p.waitForTimeout(900);
+await p.screenshot({ path: '/home/user/uploads/v2-island-open.png' });
+console.log('island open', await p.evaluate(()=>{ const e=document.querySelector('.floating-pip'); const r=e.getBoundingClientRect(); return { cls: e.className, w: Math.round(r.width), h: Math.round(r.height) }; }));
+await b.close();

@@ -18,6 +18,11 @@ let fallbackTimer: any = null;
 let autoArmedVideo: HTMLVideoElement | null = null;
 let autoArmedTimer: any = null;
 let autoInitDone = false;
+/** True when the in-page island was opened *by* the auto-mini logic while the
+ *  tab was hidden. It has to be closed again on return: the user never asked
+ *  for it, and a pill sitting on top of the player bar on the way back is
+ *  exactly what felt like "the mini-player never closes". */
+let autoOpenedFloating = false;
 /** Watches the OS-owned window. Chrome/Safari sometimes close a Picture-in-
  *  Picture surface without firing `pagehide`/`leavepictureinpicture`, which
  *  used to leave Vinyl convinced the mini-player was still up — and that stale
@@ -96,6 +101,7 @@ function startPipWatch() {
 }
 
 export function closeMiniPlayer() {
+  autoOpenedFloating = false;
   if (pipWatchTimer) { clearInterval(pipWatchTimer); pipWatchTimer = null; }
   unsubPip?.();
   unsubPip = null;
@@ -426,6 +432,7 @@ export async function toggleMiniPlayer(silent = false): Promise<void> {
 
   // Tier 3: Universal In-Screen Dynamic-Island Notch / Draggable Floating Mini-Player
   setMiniState({ open: true, mode: 'floating', notchStyle: isTouchPhone });
+  autoOpenedFloating = silent;
   if (!silent) {
     toast(isTouchPhone ? 'Notch Mini-Player active — drag anywhere' : 'Mini-Player pinned — drag anywhere on screen', 'info');
   }
@@ -473,6 +480,7 @@ export function initAutoMiniPlayer(): () => void {
     } catch { /* ignore */ }
   };
 
+  let manualMiniBeforeHide = false;
   const triggerAutoMini = () => {
     const s = library.getSnapshot().settings;
     if (!s.autoMiniPlayer) return;
@@ -486,13 +494,25 @@ export function initAutoMiniPlayer(): () => void {
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') {
       triggerAutoMini();
-    } else {
-      // Returning to the tab: drop flags for any surface the OS already closed.
-      // The in-page island is app-owned and must survive the round trip, so it
-      // is explicitly re-adopted here instead of being reconciled away.
-      reconcileMiniState('tab-visible');
-      try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-resumed')); } catch { /* ignore */ }
+      return;
     }
+    // Returning to the tab.
+    //
+    // 1. A surface the OS already closed is dropped (a stale flag used to block
+    //    every later open).
+    reconcileMiniState('tab-visible');
+    // 2. We closed the mini-player before leaving: it must come back closed,
+    //    not resurrected by the auto-open that ran while the page was hidden.
+    if (!manualMiniBeforeHide && miniState.open && autoOpenedFloating) closeMiniPlayer();
+    // 3. Otherwise the surface is re-initialised: the island re-reads its
+    //    geometry, re-clamps into the viewport (the safe area can change after
+    //    a rotation) and resumes its animation loop, which WebKit suspends
+    //    while a tab is in the background.
+    if (miniState.open) {
+      try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-reinit')); } catch { /* ignore */ }
+    }
+    manualMiniBeforeHide = miniState.open;
+    try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-resumed')); } catch { /* ignore */ }
   };
 
   const onAutoPipEvent = () => {

@@ -77,7 +77,7 @@ await check('High mode never leaves a backdrop filter behind an animated surface
   return '0 blurred animated surfaces';
 });
 
-await check('Hero record uses the painted (non-composited) path on iOS', async () => {
+await check('Hero sleeve spins on iOS without a blurred layer', async () => {
   const disc = await page.evaluate(() => {
     const sleeve = document.querySelector('.hero-spinner');
     const grooves = document.querySelector('.hero-grooves');
@@ -87,9 +87,12 @@ await check('Hero record uses the painted (non-composited) path on iOS', async (
     return { anim: cs.animationName, sleeveBg: cs.backgroundImage, grooveBg: gs ? gs.backgroundImage : '' };
   });
   if (disc.skipped) return 'hero not mounted — covered by unit contract';
-  assert(disc.anim === 'none', `hero still animates transform on iOS (${disc.anim})`);
+  // The sleeve must turn on iOS as well — the user explicitly asked for the
+  // spinning square back on every platform. What is still forbidden on Apple
+  // devices is a *blurred* animated layer, which the check above covers.
+  assert(/spin/.test(disc.anim), `hero does not spin on iOS (${disc.anim})`);
   assert(/conic-gradient/.test(disc.grooveBg || ''), 'no painted groove highlight — record would look flat');
-  return 'painted platter · no transform animation';
+  return 'spinning sleeve · painted grooves · no blur layer';
 });
 
 console.log('\n── 2. Loaders ──');

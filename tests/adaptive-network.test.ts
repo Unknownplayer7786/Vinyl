@@ -109,19 +109,20 @@ describe('Adaptive Network Monitor & Parallel Speculative Fallback', () => {
       return new Response(JSON.stringify({}), { status: 200 });
     }) as any;
 
-    // 1. Low / moderate network -> skips FLAC completely and uses JioSaavn 320kbps
+    // 1. Moderate network: the good FLAC is still preferred when it answers
+    //    inside a tightened window (never demote a song that IS available in
+    //    lossless just because the link is merely average).
     networkMonitor.setForcedTier('moderate');
-    const degraded = await resolveDirectAudio(SAMPLE_TRACK);
-    expect(flacHits).toBe(0);
-    expect(degraded?.tier).toBe('saavn');
-    expect(degraded?.bitrate).toBe(320000);
-    expect(degraded?.label).toContain('Auto Net');
+    const moderate = await resolveDirectAudio(SAMPLE_TRACK);
+    expect(flacHits).toBeGreaterThan(0);
+    expect(moderate?.tier).toBe('lossless');
 
-    // 2. Very slow (2G) network -> skips FLAC and uses compact JioSaavn 96kbps
+    // 2. Very slow (2G) network -> skips FLAC entirely and uses compact JioSaavn 96kbps
     clearApiCache();
     networkMonitor.setForcedTier('slow');
+    const verySlowBefore = flacHits;
     const verySlow = await resolveDirectAudio(SAMPLE_TRACK);
-    expect(flacHits).toBe(0);
+    expect(flacHits - verySlowBefore).toBe(0);
     expect(verySlow?.tier).toBe('saavn');
     expect(verySlow?.bitrate).toBe(96000);
 

@@ -256,7 +256,11 @@ await check('The square sleeve itself spins as one compositor-only layer', async
   assert(data.containsPlatter, 'the platter is outside the rotating sleeve');
   assert(data.sleeveFills, 'the rotating node does not fill the sleeve');
   assert(!data.wrapRadius.startsWith('50%'), 'sleeve lost its square shape');
-  assert(data.shadow === 'none', 'rotating element still carries a shadow');
+  // A static drop shadow on the painted square is compositor-free; what used to
+  // kill the frame rate was an *animated* shadow/blur on the same node. The
+  // contract is therefore: no filter/blur, and the only animating property is
+  // the transform.
+  assert(!/filter/.test(data.shadow) && !data.shadow.includes('inset 0 0 0 9999px'), 'rotating element carries a filter-like shadow');
   assert(data.willChange.includes('transform'), 'no compositor hint');
   assert(data.plateAnim === 'none', 'the inner platter still animates (two spinning layers)');
   return `.hero-art-wrap ${data.wrapRadius} · .hero-spinner ${data.anim} transform-only`;

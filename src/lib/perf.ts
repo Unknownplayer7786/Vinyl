@@ -108,11 +108,46 @@ export function subscribePerfTier(fn: () => void): () => void {
  * zoom, smooth transitions) and only caps the handful of surfaces modern iOS and
  * Android phones genuinely cannot composite at 60 fps.
  */
+/**
+ * Device capability class. A phone is a phone even when its `hardwareConcurrency`
+ * reads like a laptop — and a flagship phone still cannot composite 30 blurred
+ * layers or 12 infinite animations at 60 fps inside a browser tab. Everything
+ * that used to be decided by "is this desktop?" now keys off this class, so
+ * High performance mode *looks* identical everywhere without ever asking a
+ * phone GPU to do desktop work.
+ */
+export function deviceClass(): 'phone' | 'tablet' | 'desktop' {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent || '';
+  const touch = (navigator.maxTouchPoints || 0) > 1;
+  const short = Math.min(window.innerWidth || 0, window.innerHeight || 0);
+  if (/iPad|Tablet/i.test(ua) || (touch && short >= 600)) return 'tablet';
+  if (/iPhone|iPod|Android.*Mobile|Mobile.*Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) return 'phone';
+  if (isIOSDevice() || isAppleWebKit()) return touch && short >= 600 ? 'tablet' : 'phone';
+  if (touch && short < 600) return 'phone';
+  return 'desktop';
+}
+
+/**
+ * Maps the user's Performance setting onto what the *device* can sustain.
+ *
+ * High performance mode is a promise about visuals, not a promise about frame
+ * budget: it keeps the glass colour, the gradients, the artwork, the spinning
+ * sleeve and every transition, and it only stops asking a phone or a weak
+ * laptop for work that reliably drops frames (giant animated blurs, dozens of
+ * infinite keyframes, per-tile backdrop filters). Before this existed, High mode
+ * on iOS forced the full desktop effect stack and the whole UI glitched.
+ */
 export function syncPerfMode(mode: PerfMode): EffectivePerfTier {
   currentMode = mode;
   applyPlatformFlag();
   if (mode === 'high') {
-    const capped = isMobileOrTouchDevice() ? 'balanced' : 'high';
+    const hw = detectHardwarePerfTier();
+    const cls = deviceClass();
+    let capped: EffectivePerfTier = 'high';
+    if (cls === 'phone') capped = 'balanced';
+    else if (cls === 'tablet') capped = hw === 'lite' ? 'lite' : 'balanced';
+    else capped = hw === 'lite' ? 'balanced' : 'high';
     applyTierToDOM(capped);
     return capped;
   }

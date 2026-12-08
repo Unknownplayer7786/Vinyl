@@ -25,16 +25,44 @@ export default function FloatingMiniPlayer() {
   const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
 
   const active = mini.open && mini.mode === 'floating';
-  // The notch/island surface opens on tap and collapses back to the pill.
-  const [expanded, setExpanded] = useState(true);
+  // The island docks as a small capsule (like the iOS Dynamic Island / the
+  // Android live-media chip). Tapping it opens the widget; the chevron folds it
+  // back to the capsule. It never opens by itself — that is what used to cover
+  // the player bar the moment a song started.
   const isIsland = Boolean(mini.notchStyle);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
-    if (isIsland && !pos) setExpanded(true);
-  }, [isIsland, pos]);
+    if (!active) setExpanded(false);
+  }, [active]);
+  const docked = isIsland && !pos;
   const collapseOrClose = () => {
-    if (isIsland && !pos && expanded) { setExpanded(false); return; }
+    if (docked && expanded) { setExpanded(false); return; }
     closeMiniPlayer();
   };
+
+  /** After the tab comes back (or the phone rotates) the pill re-reads its own
+   *  geometry instead of trusting a rect measured while the page was hidden. */
+  useEffect(() => {
+    if (!active) return;
+    const reinit = () => {
+      const el = rootRef.current;
+      if (!el) return;
+      setPos((prev) => {
+        if (!prev) return prev;
+        const w = el.offsetWidth || 296;
+        const h = el.offsetHeight || 64;
+        const nx = Math.max(8, Math.min(Math.max(8, window.innerWidth - w - 8), prev.x));
+        const ny = Math.max(8, Math.min(Math.max(8, window.innerHeight - h - 8), prev.y));
+        return nx === prev.x && ny === prev.y ? prev : { x: nx, y: ny };
+      });
+    };
+    window.addEventListener('vinyl:mini-player-reinit', reinit);
+    window.addEventListener('orientationchange', reinit);
+    return () => {
+      window.removeEventListener('vinyl:mini-player-reinit', reinit);
+      window.removeEventListener('orientationchange', reinit);
+    };
+  }, [active]);
   const t = snap.current;
 
   useEffect(() => {
@@ -115,8 +143,11 @@ export default function FloatingMiniPlayer() {
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current && e.pointerId === dragRef.current.id) {
+    const d = dragRef.current;
+    if (d && e.pointerId === d.id) {
       dragRef.current = null;
+      // A tap (no drag) on the docked capsule opens the widget.
+      if (!d.moved && docked && !expanded) setExpanded(true);
     }
   };
 
@@ -127,7 +158,7 @@ export default function FloatingMiniPlayer() {
   return (
     <div
       ref={rootRef}
-      className={`floating-pip ${isIsland && !pos ? 'notch-island' : ''} ${isIsland && !pos && expanded ? 'is-expanded' : ''}`}
+      className={`floating-pip ${docked ? 'notch-island' : ''} ${docked && expanded ? 'is-expanded' : ''}`}
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -135,7 +166,8 @@ export default function FloatingMiniPlayer() {
       onPointerCancel={onPointerUp}
       role="region"
       aria-label="Floating Mini-Player"
-      onClick={() => { if (isIsland && !pos && !expanded) setExpanded(true); }}
+      data-expanded={docked ? String(expanded) : undefined}
+      onClick={() => { if (docked && !expanded) setExpanded(true); }}
     >
       <div className="fpip-top">
         <div className={`fpip-disc ${snap.playing && !snap.loading ? 'spinning' : ''}`}>
@@ -146,6 +178,7 @@ export default function FloatingMiniPlayer() {
           <div className="fpip-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="fpip-sub">{lyricLine || (t ? t.artist : 'Pick a song to start')}</div>
         </div>
+        <span className="fpip-capsule-title" aria-hidden="true">{t ? t.title : 'Vinyl'}</span>
         <span className="fpip-live-dot" aria-hidden="true" />
         <div className={`fpip-wave ${snap.playing && !snap.loading ? 'live' : ''}`} aria-hidden="true">
           <span /><span /><span /><span />
@@ -175,10 +208,10 @@ export default function FloatingMiniPlayer() {
             type="button"
             className="icon-btn"
             onClick={(e) => { e.stopPropagation(); collapseOrClose(); }}
-            aria-label={isIsland && !pos && expanded ? 'Collapse mini-player' : 'Close mini-player'}
-            title={isIsland && !pos && expanded ? 'Collapse to island' : 'Close mini-player'}
+            aria-label={docked && expanded ? 'Collapse mini-player' : 'Close mini-player'}
+            title={docked && expanded ? 'Fold back to the island' : 'Close mini-player'}
           >
-            {isIsland && !pos && expanded ? <ChevronUp size={14} /> : <X size={14} />}
+            {docked && expanded ? <ChevronUp size={14} /> : <X size={14} />}
           </button>
         </div>
       </div>

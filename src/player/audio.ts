@@ -390,6 +390,19 @@ export class AudioEngine {
     this.applyVolume();
   }
 
+  /** True when the EQ/normaliser is bypassed and no deck needs the WebAudio graph. */
+  private dspNeededByOtherDecks(): boolean {
+    return Boolean(this.eqEnabled || this.normalize);
+  }
+
+  /** Parks the AudioContext while a bit-perfect deck plays on its own thread. */
+  private suspendIdleCtx() {
+    if (!this.ctx) return;
+    try {
+      if (this.ctx.state === 'running' && !this.dspNeededByOtherDecks()) void this.ctx.suspend().catch(() => {});
+    } catch { /* ignore */ }
+  }
+
   private syncDirectVolumes() {
     const base = this.muted ? 0 : Math.max(0, Math.min(1, this.volume));
     for (const d of this.directDecks) {
@@ -522,7 +535,14 @@ export class AudioEngine {
     // or backgrounding the browser, muting webDecks until Control Center is used.
     // Using native hardware `directDecks` on iOS whenever EQ/Normalize DSP is off
     // keeps `AVAudioSessionCategoryPlayback` uninterrupted across browser close & lock!
-    const useWebAudio = corsSafe && (!isIOSDevice() || this.eqEnabled || this.normalize);
+    // A bit-perfect direct deck must NOT get an AudioContext: creating one (even
+    // with nothing routed through it) leaves an extra 44.1→48kHz resample stage
+    // and a permanently running audio thread on iOS/Android, which is what made
+    // long FLAC-only listening stutter and drain the battery. WebAudio is only
+    // opened when the EQ or normalisation actually needs it.
+    const wantsDsp = this.eqEnabled || this.normalize;
+    const useWebAudio = corsSafe && (!isIOSDevice() || wantsDsp);
+    if (!useWebAudio) this.suspendIdleCtx();
 
     if (corsSafe) {
       const needsWasmAac =

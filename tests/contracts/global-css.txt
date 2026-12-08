@@ -1,0 +1,28 @@
+/* Contract list for src/styles/global.css.
+   Each block below is asserted verbatim against the real stylesheet by
+   tests/polish.test.ts. Keep them in sync by hand — that is the point: a
+   behaviour change has to touch both files. */
+
+/* PHONE-CLASS CAPABILITY TIER */
+html[data-cap="touch"] [data-blur="true"] .card
+html[data-cap="touch"] .ambient-bg span { animation: none !important; }
+
+/* HERO: one rotating square, no wrapper box */
+.hero-art-wrap {
+  border: 0;
+  background: none;
+  box-shadow: none;
+html[data-platform="ios"] .hero-spinner {
+  animation: spin 7.5s linear infinite !important;
+.hero-label { animation: none !important; }
+
+/* FULL PLAYER: the disc itself turns */
+html[data-platform="ios"] .fp-vinyl-label.spinning,
+html[data-platform="ios"] .fp-vinyl-label { animation: none !important; }
+.fp-vinyl-disc { will-change: transform; transform: translateZ(0);
+
+/* PLAYER BAR: play button on the centre line */
+margin-left: calc(var(--pb-play-w, 44px) / -2);
+
+/* ISLAND: docked capsule */
+.floating-pip.notch-island .fpip-capsule-title

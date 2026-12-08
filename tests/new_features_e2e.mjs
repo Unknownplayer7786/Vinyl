@@ -506,6 +506,17 @@ console.log('\n── 2. Mobile 360x740 Karaoke Multi-Line Scroll Stability & Mo
     await mobile.locator('.pb-right button[aria-label="Mini player"]').click();
     await mobile.waitForSelector('.floating-pip', { timeout: 4000 });
     await mobile.waitForTimeout(350);
+    // The island docks as a capsule first (like the OS island); tapping it opens
+    // the widget, which is what this check exercises.
+    const docked = await mobile.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), bottom: Math.round(r.bottom), vh: window.innerHeight, cls: el.className };
+    });
+    assert(!/expanded/.test(docked.cls), 'the island should dock collapsed, not open itself');
+    assert(docked.bottom <= docked.vh + 1, `docked island is off-screen: ${JSON.stringify(docked)}`);
+    await mobile.locator('.floating-pip').click();
+    await mobile.waitForTimeout(500);
 
     const pipMetrics = await mobile.evaluate(() => {
       const el = document.querySelector('.floating-pip');
@@ -513,9 +524,9 @@ console.log('\n── 2. Mobile 360x740 Karaoke Multi-Line Scroll Stability & Mo
       const title = el.querySelector('.fpip-title')?.textContent || '';
       const sub = el.querySelector('.fpip-sub')?.textContent || '';
       const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
-      return { visible: r.width > 200 && r.bottom <= window.innerHeight, title, sub, overflow };
+      return { visible: r.width > 200 && r.bottom <= window.innerHeight, opened: /expanded/.test(el.className), title, sub, overflow };
     });
-    assert(pipMetrics.visible, `Floating Mini-Player out of bounds on mobile: ${JSON.stringify(pipMetrics)}`);
+    assert(pipMetrics.visible && pipMetrics.opened, `Floating Mini-Player out of bounds on mobile: ${JSON.stringify(pipMetrics)}`);
     assert(['Veridis Quo', 'Digital Love'].includes(pipMetrics.title), `expected current song in Floating Mini-Player, got "${pipMetrics.title}"`);
     assert(pipMetrics.overflow === 0, `expected 0px overflow with Floating Mini-Player open, got ${pipMetrics.overflow}px`);
 
