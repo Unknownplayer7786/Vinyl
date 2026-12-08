@@ -64,6 +64,11 @@ jobs:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: node tests/upgrades_e2e.mjs
 
+      - name: Live cross-platform stress suite (iPhone / Android / iPad / desktop)
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: node tests/platform_stress.mjs
+
       - name: Live iPhone / High-mode rendering suite
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
