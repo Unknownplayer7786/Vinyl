@@ -384,9 +384,22 @@ console.log('\n── D. Full-player controls respond (Edge included) ───�
     await page.mouse.up();
   };
 
+  // The full player is a sheet that animates in; a synthetic press fired before
+  // it settles lands on nothing (CI runners are slower than a dev box).
+  const settleFullPlayer = async () => {
+    await page.waitForSelector('.full-player.open', { timeout: 10000 });
+    await page.waitForFunction(() => {
+      const p = getComputedStyle(document.documentElement).getPropertyValue('--sheet-p').trim();
+      return p !== '' && Number(p) > 0.98;
+    }, null, { timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(250);
+  };
+
   await check('More button opens the track menu', async () => {
+    await settleFullPlayer();
     await press('.fp-header button[aria-label="More"]');
-    await page.waitForTimeout(500);
+    await page.waitForFunction(() => document.querySelectorAll('.ctx-menu').length > 0, null, { timeout: 4000 })
+      .catch(() => {});
     assert(await page.locator('.ctx-menu').count() > 0, 'menu did not open');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
@@ -463,7 +476,7 @@ console.log('\n── D. Full-player controls respond (Edge included) ───�
 
   await check('Grabber drag still dismisses the sheet', async () => {
     await page.locator('.pb-left').click();
-    await page.waitForSelector('.full-player.open', { timeout: 10000 });
+    await settleFullPlayer();
     await page.waitForFunction(() => {
       const g = document.querySelector('.fp-grabber');
       if (!g) return false;
