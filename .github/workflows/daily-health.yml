@@ -64,6 +64,11 @@ jobs:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: node tests/upgrades_e2e.mjs
 
+      - name: Live UI polish suite (account guides, inline errors, PiP reconcile, hero sleeve)
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: node tests/ui_stress_e2e.mjs
+
       - name: Live floating mini-player, karaoke & adaptive viewport stress
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
