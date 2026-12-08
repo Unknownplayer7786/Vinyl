@@ -441,6 +441,13 @@ class PlayerController {
 
     const track = this.state.current;
     if (!track) return;
+    // A brand-new (user-initiated) song must not inherit the previous engine's
+    // timeupdate/ended events. Crossfades keep the old deck alive on purpose.
+    if (crossfade <= 0) {
+      try { this.audio.stop(); } catch { /* ignore */ }
+      try { this.yt.stop(); } catch { /* ignore */ }
+      this.stopPolling();
+    }
     this.set({ loading: true, playing: true, error: null, time: 0, duration: track.duration || 0, crossfading: crossfade > 0 });
     this.sessionTrack = track;
     this.sessionDuration = track.duration || 0;
@@ -476,9 +483,16 @@ class PlayerController {
         return;
       }
       this.errorCount = 0;
+      if (r.engine === 'youtube' && !confirmed && !this.yt.hasDeck()) {
+        // No deck at all (the embed could not be created: offline, blocked,
+        // no iframe API). Never show a silent "playing" song — report it so
+        // Retry appears. An already-armed deck that is still buffering keeps
+        // its spinner on a live Pause button, as before.
+        throw new Error('YouTube player could not start this track');
+      }
       // "playing" is the intent the user asked for; "loading" stays on until the
-      // engine confirms sound, so an ad break or a slow CDN shows a spinner on a
-      // live Pause button rather than a player that looks dead.
+      // engine confirms sound, so a slow CDN shows a spinner on a live Pause
+      // button rather than a player that looks dead.
       this.set({ loading: !confirmed, playing: true });
       this.listen.start(Date.now(), 0);
       this.startPolling();

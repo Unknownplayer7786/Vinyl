@@ -264,6 +264,9 @@ export class YouTubeEngine {
   /** The live deck: never the one that is fading out. */
   private live(): Deck | undefined { return this.decks[this.active]; }
 
+  /** True when at least one deck exists (the iframe API is alive). */
+  hasDeck(): boolean { return this.decks.some((d) => !!d && !d.retired); }
+
   pause() {
     this.expectPlaying = false;
     const d = this.live();
