@@ -576,6 +576,14 @@ console.log('\n── F. Edge conditions: touch + no registered properties ─�
   });
 
   await check('Touch tap on the header More button opens the menu', async () => {
+    // Wait for the sheet to finish sliding in: a tap that lands mid-transition
+    // hits a control that is still moving (that was the flake).
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.full-player');
+      const top = Math.round(el.getBoundingClientRect().top);
+      return Math.abs(top - 59) < 24;
+    }, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(250);
     const box = await page.locator('.fp-header button[aria-label="More"]').boundingBox();
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await page.waitForTimeout(500);
