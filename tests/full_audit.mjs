@@ -351,8 +351,14 @@ await check('Playlist page + delete', async () => {
   assert(await moreBtn.count() > 0, 'More options button missing on playlist header');
   await moreBtn.click();
   await page.waitForSelector('.ctx-menu', { timeout: 5000 });
-  await page.locator('.ctx-item.danger:has-text("Delete playlist")').click();
-  await page.waitForTimeout(800);
+  // The menu re-measures itself in a layout effect right after it mounts; a
+  // click that races that re-render is the one thing that made this check
+  // flake. Wait for the item, then click it once it is stable.
+  const delItem = page.locator('.ctx-item.danger:has-text("Delete playlist")').first();
+  await delItem.waitFor({ state: 'visible', timeout: 5000 });
+  await page.waitForTimeout(120);
+  await delItem.click({ timeout: 5000 });
+  await page.waitForFunction(() => !JSON.parse(localStorage.getItem('vinyl:playlists') || '[]').some((p) => p.name === 'Audit Mix'), null, { timeout: 5000 });
   const names = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:playlists') || '[]').map((p) => p.name));
   assert(!names.includes('Audit Mix'), 'playlist not deleted via More menu');
   return 'added, opened, deleted directly via More menu';
