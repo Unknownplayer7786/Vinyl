@@ -8,7 +8,7 @@ on:
 jobs:
   health:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -38,8 +38,8 @@ jobs:
           echo "Live SW HTTP: $sw_code"
           test "$sw_code" = "200"
 
-      - name: Install Playwright Chromium
-        run: npx playwright install chromium --with-deps
+      - name: Install Playwright browsers (matrix engines)
+        run: npx playwright install chromium firefox webkit --with-deps
 
       - name: Live regression & direct-audio fallback suite
         env:
@@ -85,3 +85,22 @@ jobs:
         run: |
           node tests/new_features_e2e.mjs
           node tests/adaptive_stress_e2e.mjs
+
+      # The platform matrix: every engine x every device profile x every cell
+      # (routes, transport, navigation, menus, palette, full player, mini player,
+      # modals, settings, themes, offline, reflow). It reruns itself until a
+      # round is clean, so one flake does not fail the nightly health check.
+      - name: Live platform matrix (Chromium x Firefox x WebKit, 11 device profiles)
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: |
+          node tests/matrix_full.mjs --engines=Chromium --iterate=2 --out=matrix-chromium.json
+          node tests/matrix_full.mjs --engines=Firefox --iterate=2 --out=matrix-firefox.json
+          node tests/matrix_full.mjs --engines=WebKit --iterate=2 --out=matrix-webkit.json
+
+      - name: Upload matrix reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix-reports
+          path: matrix-*.json

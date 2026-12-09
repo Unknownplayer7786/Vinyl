@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Users, Copy, LogOut, Radio } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useEscape } from '../lib/useEscape';
-import { toast } from '../state/toast';
 import {
   useListenRoom,
   startListenRoom,
@@ -10,6 +9,7 @@ import {
   sendRoomReaction,
   generateRoomCode,
 } from '../lib/listenTogether';
+import { copyTextWithToast } from '../lib/clipboard';
 
 const REACTIONS = ['🔥', '💜', '🎧', '✨'];
 
@@ -27,8 +27,8 @@ export default function ListenTogetherModal() {
   const copyShareLink = () => {
     const base = window.location.href.split('#')[0];
     const url = `${base}#/?room=${encodeURIComponent(room.code)}`;
-    navigator.clipboard?.writeText(url);
-    toast(`Room link copied (${room.code})`, 'success');
+    // Honest outcome: a denied clipboard must not be reported as copied.
+    void copyTextWithToast(url, `Room link copied (${room.code})`);
   };
 
   return (

@@ -8,6 +8,7 @@ import { library } from '../state/library';
 import { useUI } from '../state/ui';
 import { navigate } from '../state/router';
 import { toast } from '../state/toast';
+import { copyTextWithToast } from '../lib/clipboard';
 
 export default function TrackMenu({ track, x, y, onClose, onRemove }: { track: Track; x: number; y: number; onClose: () => void; onRemove?: () => void }) {
   const ui = useUI();
@@ -64,7 +65,7 @@ export default function TrackMenu({ track, x, y, onClose, onRemove }: { track: T
         else { library.followArtist({ id: track.channelId!, name: track.artist, thumbnail: track.thumbnail }); toast(`Following ${track.artist} — new releases will appear in For You`, 'success'); }
       })}
       {track.playlistId && item('Go to album', <Disc3 size={15} />, () => navigate(`/album/${track.playlistId}`))}
-      {shareUrl && item('Copy link', <Link2 size={15} />, () => { navigator.clipboard?.writeText(shareUrl); toast('Link copied', 'success'); })}
+      {shareUrl && item('Copy link', <Link2 size={15} />, () => { void copyTextWithToast(shareUrl); })}
       {onRemove && <><div className="ctx-sep" />{item('Remove', <Trash2 size={15} />, onRemove, true)}</>}
     </div>,
     document.body,

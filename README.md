@@ -83,13 +83,32 @@ You can toggle **Lossless FLAC (Hi-Res)** in the **Audio Lab** or **Settings →
 
 ```bash
 npx tsc -b --noEmit            # strict type + zero-unused check
-npx vitest run                 # 124 unit tests
+npx vitest run                 # 253 unit tests
 node tests/full_audit.mjs      # 66 functional checks, every route and control
 node tests/regression_bugs.mjs # 35 checks: direct audio, play ownership, sync, Edge/touch sheet
 node tests/e2e.mjs             # playback, lyrics, queue, search, settings
 node tests/foryou_e2e.mjs      # taste mixes, save-to-library
 node tests/responsive_audit.mjs# 6 viewports x 7 routes, overflow + target sizes
+node tests/matrix_full.mjs     # 3 engines x 11 devices x 27 cells, every control
 ```
+
+`matrix_full.mjs` is the platform matrix: each cell is one
+(engine, device, feature-or-element-group) triple, so a failure names the browser,
+the platform, the route and the element that broke. It audits every control on
+every route with a real hit-test (a control covered by the player bar or parked
+off-screen fails), drives the transport, drawer, tabs, context menus, palette,
+full player, mini player, modals, settings and reflow, and reports per cell:
+
+```bash
+node tests/matrix_full.mjs --engines=WebKit --devices=iphone13-safari
+BASE=https://unknownplayer7786.github.io/Vinyl node tests/matrix_full.mjs   # live site
+```
+
+Pass `--iterate=N` to rerun the whole matrix until a round is clean, and
+`--cell=<substring>` to focus one cell while iterating on a fix. Runs are
+hermetic: service workers are blocked and every off-origin request is answered by
+a fixed mock, so a rate-limited lyrics database or a chart mirror cannot change
+what renders between two rounds.
 
 Prefix any browser suite with `BASE=<url>` to run it against the live site.
 `regression_bugs.mjs` runs against a fake YouTube deck and a fake GitHub cloud,

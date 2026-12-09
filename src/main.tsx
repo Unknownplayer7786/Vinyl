@@ -12,18 +12,22 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>,
 );
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  const hadController = Boolean(navigator.serviceWorker.controller);
+// Safari (and any browser with service workers switched off) exposes
+// `navigator.serviceWorker` as undefined even though the property exists, so
+// trusting `'serviceWorker' in navigator` threw on the very first line of every
+// page load — the whole app died before React painted. Read it defensively.
+const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+if (sw && import.meta.env.PROD) {
+  const hadController = Boolean(sw.controller);
   let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  sw.addEventListener('controllerchange', () => {
     if (hadController && !reloaded) {
       reloaded = true;
       window.location.reload();
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('./sw.js?v=14', { updateViaCache: 'none' })
+    sw.register('./sw.js?v=14', { updateViaCache: 'none' })
       .then((reg) => { reg.update().catch(() => {}); })
       .catch(() => {});
   });

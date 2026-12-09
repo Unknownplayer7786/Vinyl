@@ -12,6 +12,7 @@ import { playlistTracks, channelTracks } from '../lib/api';
 import { shuffleArray } from '../lib/format';
 import { cleanArtistName } from '../lib/taste';
 import type { Playlist } from '../lib/types';
+import { copyTextWithToast } from '../lib/clipboard';
 
 /**
  * Entity-level contextual menu (item #12). Cards anywhere in the app advertise
@@ -327,8 +328,7 @@ export default function GlobalContextMenu() {
           onClick={async () => {
             const link = target.kind === 'track' ? '' : `${location.origin}${location.pathname}#/${target.kind}/${target.id}`;
             if (!link) { close(); return; }
-            try { await navigator.clipboard.writeText(link); toast('Link copied', 'success'); }
-            catch { toast('Could not copy the link', 'error'); }
+            await copyTextWithToast(link);
             close();
           }}
         >
