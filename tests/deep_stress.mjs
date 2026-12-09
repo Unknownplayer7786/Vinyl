@@ -1252,6 +1252,79 @@ group('12. Notchless phone — flat-top dock, no island pretence');
   await ctx.close();
 }
 
+/* ================================================================= */
+/* 13. iOS home-screen app: no black blob, island on demand          */
+/* ================================================================= */
+group('13. iOS shortcut app — hidden deck, island only when asked');
+{
+  const IPHONE_CHROME = {
+    ...devices['iPhone 13'],
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.153 Mobile/15E148 Safari/604.1',
+  };
+  const { ctx, page, errors } = await newPage(IPHONE_CHROME);
+
+  await check('The hidden YouTube deck is fully clipped — it can never paint a black box', async () => {
+    await startTrack(page, 0);
+    const host = await page.evaluate(() => {
+      const el = Array.from(document.querySelectorAll('body > div')).find((d) => d.getAttribute('aria-hidden') === 'true' && d.style.position === 'fixed' && d.style.zIndex === '-1');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return { clip: cs.clipPath, opacity: cs.opacity, contain: cs.contain, w: Math.round(r.width), h: Math.round(r.height), children: el.children.length };
+    });
+    assert(host, 'the deck host element is missing (playback would be silent)');
+    assert(host.children >= 2, `the deck host has ${host.children} decks`);
+    assert(/inset\(100%\)/.test(host.clip), `the deck is NOT clipped away (clip-path: ${host.clip}) — iOS would paint it as a black box`);
+    assert(Number(host.opacity) === 0, `deck opacity is ${host.opacity}`);
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return `clipped ${host.w}x${host.h} · opacity 0 · ${host.children} decks · playback still live`;
+  });
+
+  await check('No opaque black layer covers the screen once a song starts', async () => {
+    // The user's report: a big black vertical blob appears on play and vanishes on
+    // scroll. Sample the viewport after playback starts and make sure every point
+    // still belongs to real app UI (never to an opaque black full-height layer).
+    await page.goto(BASE + '/#/playlist/playlist%3Adeep', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await page.locator('.track-row').first().click();
+    await page.waitForTimeout(2500);
+    const probe = await page.evaluate(() => {
+      const vw = innerWidth, vh = innerHeight;
+      const pts = [];
+      for (let i = 1; i <= 8; i++) pts.push([Math.round(vw / 2), Math.round((vh * i) / 9)]);
+      pts.push([4, Math.round(vh / 2)], [vw - 4, Math.round(vh / 2)]);
+      const bad = [];
+      for (const [x, y] of pts) {
+        const el = document.elementFromPoint(x, y);
+        if (!el) continue;
+        let n = el, worst = null;
+        while (n && n !== document.documentElement) {
+          const cs = getComputedStyle(n);
+          const r = n.getBoundingClientRect();
+          const opaqueBlack = /rgb\(0, 0, 0\)/.test(cs.backgroundColor) && Number(cs.opacity) > 0.5;
+          if (opaqueBlack && r.height >= vh * 0.6 && r.width >= vw * 0.6) {
+            worst = `${n.tagName.toLowerCase()}.${(n.className || '').toString().slice(0, 24)} ${Math.round(r.width)}x${Math.round(r.height)} bg ${cs.backgroundColor} op ${cs.opacity}`;
+            break;
+          }
+          n = n.parentElement;
+        }
+        if (worst) bad.push(`(${x},${y}) -> ${worst}`);
+      }
+      const deck = Array.from(document.querySelectorAll('body > div')).find((d) => d.getAttribute('aria-hidden') === 'true' && d.style.position === 'fixed' && d.style.zIndex === '-1');
+      // A clip-path of inset(100%) leaves zero paintable area; the box itself still
+      // reports 320x180 so measure the clip, not the border box.
+      const clip = deck ? getComputedStyle(deck).clipPath : 'missing';
+      const inset = /inset\((\d+(?:\.\d+)?)%\)/.exec(clip);
+      const deckVisible = !deck || !inset ? (deck ? 1 : 0) : (inset[1] === '100' ? 0 : 1);
+      return { bad, deckVisible, clip, playing: !!document.querySelector('.pb-play[aria-label*="ause"], .pb-play svg') };
+    });
+    assert(probe.bad.length === 0, 'opaque black layer(s) on screen: ' + probe.bad.join(' | '));
+    assert(probe.deckVisible === 0, `the hidden deck is paintable again (clip-path: ${probe.clip})`);
+    return '10 sample points all on real UI · deck clipped to 0 paintable area';
+  });
+  await ctx.close();
+}
+
 await browser.close();
 const passed = results.filter((r) => r.s === 'PASS').length;
 console.log(`\n${passed}/${results.length} passed`);

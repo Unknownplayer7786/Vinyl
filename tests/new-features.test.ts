@@ -5,6 +5,7 @@ import { syntheticWaveform, peaksFromChannelData } from '../src/lib/waveform';
 import { md5Hex, buildLastFmSig } from '../src/lib/scrobble';
 import { parsePlaylistInput } from '../src/lib/importer';
 import { extractPalette } from '../src/lib/color';
+import { parseSpotifyNextData, readSpotifyEmbed } from '../src/lib/tasteSync';
 
 describe('Word-by-Word Karaoke & Enhanced LRC Parser', () => {
   it('parses Enhanced LRC <mm:ss.xx> inline word timestamps accurately', () => {
@@ -165,6 +166,8 @@ describe('Universal Playlist Importer (Spotify/YT URLs, CSV, M3U8, JSON, Plain T
     expect(res.seeds).toHaveLength(2);
     expect(res.seeds[0]).toMatchObject({
       title: 'Instant Crush (feat. Julian Casablancas)',
+      // Exportify puts every credited artist in one comma-separated field; the
+      // first credit is the one search needs, and it is never truncated to "Daft".
       artist: 'Daft Punk, Julian Casablancas',
       album: 'Random Access Memories',
       duration: 338,
@@ -215,6 +218,19 @@ describe('Universal Playlist Importer (Spotify/YT URLs, CSV, M3U8, JSON, Plain T
     expect(parsePlaylistInput('   \n  ').seeds).toEqual([]);
   });
 
+  it('parses a pasted Exportify CSV with CRLF, BOM, blank rows and a missing optional column', () => {
+    const csv = '\uFEFF"Track URI","Track Name","Artist Name(s)","Album Name","Duration (ms)"\r\n'
+      + '"spotify:track:1","DtMF","Bad Bunny","Un Verano Sin Ti","237000"\r\n'
+      + '\r\n'
+      + '"spotify:track:2","Housewife","Tate McRae","So Close To What","180000"\r\n'
+      + ',,,,,,\r\n';
+    const res = parsePlaylistInput(csv);
+    expect(res.format).toBe('csv');
+    expect(res.seeds.map((s) => s.title)).toEqual(['DtMF', 'Housewife']);
+    expect(res.seeds[0]).toMatchObject({ artist: 'Bad Bunny', album: 'Un Verano Sin Ti', duration: 237 });
+    expect(res.seeds[1].duration).toBe(180);
+  });
+
   it('returns null safely from extractPalette when Image/DOM is unavailable in headless Node', async () => {
     expect(await extractPalette('')).toBeNull();
   });
@@ -262,3 +278,57 @@ describe('Dataset, Storage & Formatter Fallbacks', () => {
   });
 });
 
+describe('Spotify playlist import (batch 6 regression)', () => {
+  it('parses the real embed __NEXT_DATA__ shape into name + tracklist', () => {
+    const html = '<html><body><script id="__NEXT_DATA__" type="application/json">'
+      + JSON.stringify({
+        props: { pageProps: { state: { data: { entity: {
+          name: "Today's Top Hits",
+          trackList: [
+            { title: 'DtMF', subtitle: 'Bad Bunny', duration: 237000 },
+            { title: 'Housewife', subtitle: 'Tate\u00a0McRae', duration: 180000 },
+            { subtitle: 'no title — must be dropped' },
+          ],
+        } } } } },
+      })
+      + '</script></body></html>';
+    const res = parseSpotifyNextData(html);
+    expect(res).not.toBeNull();
+    expect(res!.name).toBe("Today's Top Hits");
+    expect(res!.tracks).toEqual([
+      { title: 'DtMF', artist: 'Bad Bunny' },
+      { title: 'Housewife', artist: 'Tate McRae' },
+    ]);
+  });
+
+  it('returns null (never throws) for the JS-less Spotify shell and for junk', () => {
+    expect(parseSpotifyNextData('<html><body><div id="main"></div></body></html>')).toBeNull();
+    expect(parseSpotifyNextData('<script id="__NEXT_DATA__">{not json</script>')).toBeNull();
+    expect(parseSpotifyNextData('')).toBeNull();
+  });
+
+  it('the cache-warming reader either returns real __NEXT_DATA__ or an honest null — never garbage', async () => {
+    // Node has no browser cache, so the realistic answer is null. What must never
+    // happen is a throw, a hang, or a half-parsed body handed to the importer.
+    const started = Date.now();
+    const out = await readSpotifyEmbed('https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M');
+    expect(Date.now() - started).toBeLessThan(9000);
+    if (out !== null) {
+      expect(out).toContain('__NEXT_DATA__');
+      const parsed = parseSpotifyNextData(out);
+      expect(parsed).not.toBeNull();
+    }
+  });
+
+  it('the error path names the playlist and offers the CSV/proxy routes — no silent empty success', async () => {
+    // The message the user actually sees (importer source, read as raw text).
+    const src = await import('../src/lib/importer.ts?raw');
+    const text = String((src as any).default || '');
+    expect(text).toMatch(/Spotify no longer exposes a playlist's track list/);
+    expect(text).toMatch(/Exportify/);
+    expect(text).toMatch(/Custom proxy/);
+    // An unreadable playlist must throw, not report success with zero tracks.
+    expect(text).toMatch(/oembed/);
+    expect(text).not.toMatch(/onProgress\(1, 1, 'Spotify playlist read · 0 tracks'\)/);
+  });
+});

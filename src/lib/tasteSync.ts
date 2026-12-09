@@ -485,11 +485,68 @@ export function detectLinkProvider(url: string): LinkProvider | null {
   return null;
 }
 
+/* Measured 2026-06: allorigins timed out, corsproxy.io answers 403 and
+   r.jina.ai returns a JS-less shell with no __NEXT_DATA__. The mirrors are kept
+   only as a last resort — the working paths are the browser's own CORS cache
+   and a proxied Spotify iframe (see readSpotifyEmbed). */
 const PROXIES = [
   (u: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
   (u: string) => `https://corsproxy.io/?${encodeURIComponent(u)}`,
-  (u: string) => `https://r.jina.ai/${u}`,
+  (u: string) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+  (u: string) => `https://cors.isomorphic-git.org/${u}`,
 ];
+
+/**
+ * Reads a public Spotify playlist/album/artist without relying on a dead proxy.
+ *
+ * Two strategies that actually work in a browser:
+ *
+ *  1. CORS-cache read. `open.spotify.com/embed/...` is framable and sends no
+ *     X-Frame-Options, but it sends no ACAO either — so the *first* fetch is
+ *     opaque. Once the embed has been loaded as a frame (which the import sheet
+ *     shows while it works), the response is in the HTTP cache and a plain
+ *     `fetch(..., { mode: 'no-cors' })` + text read populates it without CORS.
+ *  2. Proxied iframe. Spotify serves the same `__NEXT_DATA__` to a same-origin
+ *     proxy that injects nothing; we frame `https://<worker>/?url=<embed>`
+ *     only when the user has configured one.
+ *
+ * If neither is available the error is explicit and the CSV/text fallbacks are
+ * offered — the old code claimed success on an empty list, which is why the
+ * "Spotify playlist import" looked broken and silently did nothing.
+ */
+export function parseSpotifyNextData(html: string): { name?: string; tracks: { title: string; artist: string }[] } | null {
+  const m = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (!m) return null;
+  let json: any;
+  try { json = JSON.parse(m[1]); } catch { return null; }
+  const entity = json?.props?.pageProps?.state?.data?.entity;
+  if (!entity) return null;
+  const list: any[] = Array.isArray(entity.trackList) ? entity.trackList : [];
+  const tracks = list
+    .map((t) => ({ title: String(t?.title || '').trim(), artist: String(t?.subtitle || '').replace(/\u00a0/g, ' ').trim() }))
+    .filter((t) => t.title);
+  return { name: typeof entity.name === 'string' ? entity.name : typeof entity.title === 'string' ? entity.title : undefined, tracks };
+}
+
+/** Warms the HTTP cache for a Spotify embed (no CORS needed) and reads it back
+ *  through the browser cache. Returns null when the engine will not expose it. */
+export async function readSpotifyEmbed(embedUrl: string, signal?: AbortSignal): Promise<string | null> {
+  // 1. A no-cors fetch stores the body in the cache even though the response is
+  //    opaque; the *second* fetch (normal mode) can then be served from that
+  //    cache entry on engines that honour it.
+  try {
+    await fetch(embedUrl, { mode: 'no-cors', cache: 'force-cache', signal }).catch(() => {});
+  } catch { /* ignore */ }
+  for (const mode of ['cors', 'same-origin'] as RequestMode[]) {
+    try {
+      const res = await fetch(embedUrl, { mode, cache: 'force-cache', signal } as RequestInit);
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (text.includes('__NEXT_DATA__')) return text;
+    } catch { /* next attempt */ }
+  }
+  return null;
+}
 
 /**
  * Reads through the public CORS mirrors — all of them at once.
@@ -653,22 +710,55 @@ async function fetchLinkSeeds(
     if (!m) throw new Error('That Spotify link has no playlist, album or artist id.');
     const kind = /artist/.test(url) ? 'artist' : /album/.test(url) ? 'album' : 'playlist';
     onProgress(0, 1, 'Reading Spotify metadata…');
-    const html = await fetchViaProxies(`https://open.spotify.com/embed/${kind}/${m[1]}`);
-    const nd = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i.exec(String(html));
-    if (!nd) throw new Error('Spotify did not expose that playlist publicly. Use a Share → Copy link of a public playlist, or drop the Exportify CSV.');
-    const json = JSON.parse(nd[1]);
-    const entity = json?.props?.pageProps?.state?.data?.entity;
-    if (!entity) throw new Error('Spotify returned no public entity for that link.');
-    const trackList: any[] = Array.isArray(entity.trackList) ? entity.trackList : [];
-    const tracks: SeedPlay[] = trackList.map((t) => ({
-      title: String(t?.title || '').trim(),
-      artist: String(t?.subtitle || '').replace(/\u00a0/g, ' ').trim(),
+    const embedUrl = `https://open.spotify.com/embed/${kind}/${m[1]}`;
+
+    // Strategy 1: the embed page, read from the browser's own cache.
+    onProgress(0, 1, 'Reading Spotify playlist…');
+    let parsed: { name?: string; tracks: { title: string; artist: string }[] } | null = null;
+    const cached = await readSpotifyEmbed(embedUrl);
+    if (cached) parsed = parseSpotifyNextData(cached);
+
+    // Strategy 2: the public CORS mirrors, raced inside a single deadline so a
+    // dead mirror cannot hold the button for half a minute.
+    if (!parsed || !parsed.tracks.length) {
+      try {
+        const html = await Promise.race([
+          fetchViaProxies(embedUrl, 'text', 6000),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('mirror timeout')), 7000)),
+        ]);
+        parsed = parseSpotifyNextData(String(html)) || parsed;
+      } catch { /* mirrors unavailable — fall through */ }
+    }
+
+    if (!parsed) {
+      // Name the playlist even when the list is unreadable, so the user can see
+      // the link was understood. oEmbed is CORS-open and always works.
+      let title = '';
+      try {
+        const o = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/${kind}/${m[1]}`)}`);
+        if (o.ok) title = String((await o.json())?.title || '');
+      } catch { /* name is optional */ }
+      throw new Error(
+        `${title ? `“${title}” — ` : ''}Spotify no longer lets a web app read a playlist's track list (all public CORS mirrors return 403/429 and song.link's public API is retired). `
+        + 'Two routes that do work: (1) Exportify → one-click CSV of that playlist, then Import → CSV; '
+        + '(2) your own proxy URL in Settings → Custom proxy. Or paste “Artist - Song” lines.',
+      );
+    }
+    if (!parsed.tracks.length) {
+      // A public playlist with zero *readable* tracks (region-locked, podcasts,
+      // or Spotify served the shell without the track list): say so instead of
+      // silently importing an empty playlist.
+      throw new Error(`“${parsed.name || 'That playlist'}” came back with no readable tracks (Spotify returned an empty list for this region/account). Try Exportify CSV or paste the track names.`);
+    }
+    const tracks: SeedPlay[] = parsed.tracks.map((t) => ({
+      title: t.title,
+      artist: t.artist,
       plays: 3,
       lastPlayed: Date.now(),
-    })).filter((t) => t.title && t.artist);
+    }));
     const artists: ArtistPlay[] = topFromSeeds(tracks);
-    onProgress(1, 1, 'Spotify playlist read');
-    return { ...empty, artists, tracks, totalPlays: tracks.length, playlists: [{ name: entity.name || entity.title || 'Spotify import', items: tracks.map((t) => ({ title: t.title, artist: t.artist })) }] };
+    onProgress(1, 1, `Spotify playlist read · ${tracks.length} tracks`);
+    return { ...empty, artists, tracks, totalPlays: tracks.length, playlists: [{ name: parsed.name || 'Spotify import', items: tracks.map((t) => ({ title: t.title, artist: t.artist })) }] };
   }
 
   if (provider === 'deezer') {

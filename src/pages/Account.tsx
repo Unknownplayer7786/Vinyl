@@ -337,7 +337,7 @@ function TastePanel() {
       {/* 2 — 1-paste share link */}
       <div className="settings-section ts-card">
         <h3><Link2 size={17} /> 1-paste share link</h3>
-        <div className="setting-desc" style={{ marginBottom: 12 }}>Share → Copy link from a public Spotify, YouTube Music, Apple Music or Deezer playlist or artist page.</div>
+        <div className="setting-desc" style={{ marginBottom: 12 }}>Share → Copy link from a public YouTube Music, Apple Music or Deezer playlist or artist page. For Spotify, use Exportify → CSV (import accepts a paste) - Spotify blocks web apps from reading track lists.</div>
         <Guide
           id="share-link"
           title="Where do I find a share link?"
@@ -348,7 +348,7 @@ function TastePanel() {
             <><b>Apple Music</b> — <b>⋯</b> → <b>Share</b> → <b>Copy link</b>. Links look like <code>music.apple.com/…/playlist/…/pl.xxxx</code>.</>,
             <><b>Deezer</b> — <b>⋯</b> → <b>Share</b> → <b>Copy link</b>.</>,
           ]}
-          footnote="The playlist must be public. Private links cannot be read by anyone but you, so Vinyl cannot see them either."
+          footnote="The playlist must be public. Spotify stopped exposing playlist track lists to web apps in 2026 — for Spotify use Exportify → CSV (Import → CSV accepts a paste), or add your own proxy in Settings → Custom proxy."
         />
         <div className="ts-row">
           <input

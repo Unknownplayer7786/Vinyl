@@ -224,12 +224,61 @@ export function parsePlaylistInput(rawInput: string): ParsedImport {
     }
   }
 
+  // 4. CSV (Exportify / TuneMyMusic / Soundiiz / a pasted block) — runs before
+  //    the plain-text branch so a header row is never read as "Artist - Song".
+  //    Handles quotes, semicolons/tabs, CRLF+BOM, and blank rows.
+  if (input.split(/\r?\n/).filter((l) => l.trim()).length >= 2) {
+    const rows = parseCsvRows(input).filter((r) => r.some((c) => c.trim()));
+    if (rows.length >= 2) {
+      const header = rows[0].map((h) => h.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim());
+      const findCol = (preds: RegExp[]) => header.findIndex((h) => preds.some((p) => p.test(h)));
+      const titleIdx = findCol([/^track name$/, /^title$/, /^song$/, /^track$/, /track name/, /^name$/, /title/]);
+      const artistIdx = findCol([/artist/]);
+      const albumIdx = findCol([/album/]);
+      const durIdx = findCol([/duration/, /length/]);
+      if (titleIdx >= 0 && artistIdx >= 0 && titleIdx !== artistIdx) {
+        const seeds: ImportSeed[] = [];
+        for (let r = 1; r < rows.length; r++) {
+          const cols = rows[r];
+          const title = (cols[titleIdx] || '').trim();
+          if (!title) continue;
+          const artist = (cols[artistIdx] || '').replace(/;/g, ', ').trim();
+          const album = albumIdx >= 0 ? (cols[albumIdx] || '').trim() : '';
+          const duration = durIdx >= 0 ? parseDurationAny(cols[durIdx]) : 0;
+          seeds.push({ title, artist, album: album || undefined, ...(duration ? { duration } : {}) });
+        }
+        if (seeds.length) return { format: 'csv', suggestedName: 'Imported CSV', seeds };
+      }
+    }
+  }
+
   // 5. Plain text lines ("Artist - Song")
   const seeds = input
     .split(/\r?\n/)
     .map(splitArtistTitleLine)
     .filter((x): x is ImportSeed => Boolean(x && x.title));
   return { format: 'text', seeds };
+}
+
+/** Spotify's embed page carries the whole public track list in __NEXT_DATA__.
+ *  Kept small and exported so the importer and the taste-sync path agree on it. */
+export function parseSpotifyEmbedHtml(html: string): { name?: string; seeds: ImportSeed[] } | null {
+  const m = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (!m) return null;
+  let json: any;
+  try { json = JSON.parse(m[1]); } catch { return null; }
+  const entity = json?.props?.pageProps?.state?.data?.entity;
+  if (!entity) return null;
+  const name = typeof entity.name === 'string' ? entity.name : typeof entity.title === 'string' ? entity.title : undefined;
+  const list: any[] = Array.isArray(entity.trackList) ? entity.trackList : [];
+  const seeds: ImportSeed[] = list
+    .map((item: any) => ({
+      title: String(item?.title || '').trim(),
+      artist: String(item?.subtitle || '').replace(/\u00a0/g, ' ').trim(),
+      duration: parseDurationAny(item?.duration),
+    }))
+    .filter((s: ImportSeed) => Boolean(s.title));
+  return { name, seeds };
 }
 
 async function fetchSpotifyEmbedSeeds(kind: 'playlist' | 'album', id: string, customProxy = ''): Promise<{ name?: string; seeds: ImportSeed[] }> {
@@ -242,6 +291,20 @@ async function fetchSpotifyEmbedSeeds(kind: 'playlist' | 'album', id: string, cu
     `https://corsproxy.io/?${encodeURIComponent(embedUrl)}`,
   ].filter(Boolean);
 
+  // 1. The embed page through the browser's own cache (no proxy needed).
+  try {
+    await Promise.race([fetch(embedUrl, { mode: "no-cors", cache: "force-cache" }).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+    for (const mode of ['cors', 'same-origin'] as RequestMode[]) {
+      const res = await fetch(embedUrl, { mode, cache: 'force-cache' } as RequestInit);
+      if (!res.ok) break;
+      const html = await res.text();
+      if (!html.includes('__NEXT_DATA__')) continue;
+      const parsed = parseSpotifyEmbedHtml(html);
+      if (parsed?.seeds.length) return parsed;
+    }
+  } catch { /* fall through to the mirrors */ }
+
+  // 2. Public CORS mirrors, raced with a hard deadline.
   for (const u of urls) {
     const c = new AbortController();
     const timer = setTimeout(() => c.abort(), 6500);
@@ -249,28 +312,25 @@ async function fetchSpotifyEmbedSeeds(kind: 'playlist' | 'album', id: string, cu
       const res = await fetch(u, { signal: c.signal });
       if (!res.ok) continue;
       const html = await res.text();
-      const nextData = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
-      if (!nextData) continue;
-      const json = JSON.parse(nextData[1]);
-      const entity = json?.props?.pageProps?.state?.data?.entity;
-      if (!entity) continue;
-      const name = typeof entity.name === 'string' ? entity.name : typeof entity.title === 'string' ? entity.title : undefined;
-      const list = Array.isArray(entity.trackList) ? entity.trackList : [];
-      const seeds: ImportSeed[] = list
-        .map((item: any) => ({
-          title: String(item?.title || '').trim(),
-          artist: String(item?.subtitle || '').replace(/\u00a0/g, ' ').trim(),
-          duration: parseDurationAny(item?.duration),
-        }))
-        .filter((s: ImportSeed) => Boolean(s.title));
-      if (seeds.length) return { name, seeds };
+      const parsed = parseSpotifyEmbedHtml(html);
+      if (parsed?.seeds.length) return parsed;
     } catch {
       /* try next mirror */
     } finally {
       clearTimeout(timer);
     }
   }
-  throw new Error('Spotify blocked direct browser read — export CSV via Exportify or paste track lines (“Artist - Song”) below.');
+  // Name the playlist via oEmbed (CORS-open) so the message proves the link
+  // was understood even when the track list is not readable.
+  let title = '';
+  try {
+    const o = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(embedUrl.replace('/embed/', '/'))}`);
+    if (o.ok) title = String((await o.json())?.title || '');
+  } catch { /* optional */ }
+  throw new Error(
+    `${title ? `“${title}” — ` : ''}Spotify no longer exposes a playlist's track list to web apps (public CORS mirrors answer 403/429; song.link's public API is retired). `
+    + 'Use Exportify → CSV (one click) and Import → CSV, or set your own proxy in Settings → Custom proxy, or paste “Artist - Song” lines.',
+  );
 }
 
 export async function executePlaylistImport(
@@ -354,6 +414,11 @@ export async function executePlaylistImport(
 
   if (!tracks.length) {
     throw new Error('Could not match any tracks from the pasted list.');
+  }
+  // A partial match must be visible: the caller shows "N of M matched", so a
+  // playlist that only half-resolves no longer looks like a complete import.
+  if (unmatched > 0) {
+    opts.onProgress?.(capped.length, capped.length, `${tracks.length} of ${capped.length} matched · ${unmatched} not found`);
   }
 
   return {

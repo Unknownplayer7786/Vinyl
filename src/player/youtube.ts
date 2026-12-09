@@ -74,7 +74,27 @@ export class YouTubeEngine {
     this.container.setAttribute('aria-hidden', 'true');
     // Kept in the layout (not display:none) — Chromium suspends decoding for
     // display:none iframes — but invisible, non-interactive and behind the app.
-    this.container.style.cssText = 'position:fixed;right:0;bottom:0;width:320px;height:180px;opacity:0;pointer-events:none;z-index:-1;';
+    //
+    // On iOS the compositor still paints a video iframe as an opaque BLACK box
+    // even at opacity 0 (WebKit promotes media layers and ignores the alpha).
+    // That black 320x180 rectangle appearing the moment a song starts — and
+    // vanishing as soon as the page scrolls — is exactly the "big black blob"
+    // users reported. The deck must therefore be *inside the viewport box but
+    // fully clipped away*: clip-path is honoured by every engine that paints
+    // the layer, and the containing-block trick keeps it from leaking.
+    this.container.style.cssText = [
+      'position:fixed', 'right:0', 'bottom:0',
+      'width:320px', 'height:180px',
+      'opacity:0', 'pointer-events:none',
+      'z-index:-1',
+      'overflow:hidden',
+      'clip-path:inset(100%)',
+      '-webkit-clip-path:inset(100%)',
+      'contain:strict',
+      'transform:translateZ(0)',
+      'border:0', 'background:transparent',
+      'visibility:hidden',
+    ].join(';') + ';';
     document.body.appendChild(this.container);
   }
 

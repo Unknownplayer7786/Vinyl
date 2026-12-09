@@ -167,6 +167,14 @@ async function wire(ctx) {
   await ctx.route(/lrclib\.net/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '[]' }));
   await ctx.route(/sponsor\.ajay\.app/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '[]' }));
   await ctx.route('https://audio.mock/stream.wav', (r) => fulfillRangeWav(r, WAV));
+  // Batch 6: the real Spotify embed is unfetchable from a browser (no ACAO, every
+  // public mirror is dead), so the *failure* path is what has to stay truthful.
+  await ctx.addInitScript(() => { window.__mockSpotifyDead = false; });
+  await ctx.route(/open\.spotify\.com\/embed\//, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html><body><div id="main"></div></body></html>' }));
+  await ctx.route(/open\.spotify\.com\/oembed/, (r) => r.fulfill({
+    status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json',
+    body: JSON.stringify({ title: 'Today\u2019s Top Hits', thumbnail_url: 'https://img.mock/a.png' }),
+  }));
   await ctx.route(/\/api\/search\/songs/, (r) => {
     const q = decodeURIComponent(r.request().url()).toLowerCase();
     const artist = q.includes('bj') ? 'Björk' : 'Radiohead';
@@ -761,6 +769,86 @@ console.log('\n── 7. Settings controls & defaults (#2 #7 #11) ─');
   });
 
   await ctx.close();
+}
+
+/* ------------------------------------------------------------------ */
+console.log('\n── Import (batch 6): pasted CSV really imports, dead Spotify link tells the truth ─');
+{
+  // Each check gets a virgin context: a successful import navigates away from
+  // Library, so sharing one document makes the second entry-point lookup flaky.
+  const openImport = async (page) => {
+    await page.goto(`${BASE}/#/library`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(900);
+    const impBtn = page.locator('button', { hasText: /^\s*(Import|Import playlist)/i }).first();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await impBtn.click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      if (await page.locator('.modal[aria-label="Import playlist"]').count()) {
+        await page.waitForTimeout(150);
+        return;
+      }
+    }
+    throw new Error('the Import dialog never opened from Library (hash ' + (await page.evaluate(() => location.hash)) + ')');
+  };
+
+  await check('A pasted Exportify CSV imports every row, not just the first', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await wire(ctx);
+    const page = await ctx.newPage();
+    const errs = [];
+    page.on('pageerror', (e) => errs.push(String(e)));
+    await seedLibrary(page, { withTaste: true });
+    await openImport(page);
+    const csv = [
+      '"Track URI","Track Name","Artist Name(s)","Album Name","Duration (ms)"',
+      '"spotify:track:1","Weird Fishes","Radiohead","In Rainbows","200000"',
+      '"spotify:track:2","Jóga","Björk","Homogenic","300000"',
+    ].join('\n');
+    await page.locator('.modal textarea').first().fill(csv);
+    const before = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('vinyl:tracks') || '{}')).length);
+    await page.locator('.modal button.btn').filter({ hasText: /^\s*Import\s*$/i }).first().click();
+    await page.waitForFunction(
+      (n) => Object.keys(JSON.parse(localStorage.getItem('vinyl:tracks') || '{}')).length > n,
+      before,
+      { timeout: 20000 },
+    ).catch(() => {});
+    await page.waitForTimeout(1200);
+    const after = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('vinyl:tracks') || '{}')).length);
+    const hash = await page.evaluate(() => location.hash);
+    const modalGone = await page.locator('.modal[aria-label="Import playlist"]').count();
+    assert(after > before, `no track was added by the CSV import (${before} → ${after})`);
+    assert(!modalGone, 'the import modal stayed open after a successful import');
+    assert(/playlist/.test(hash), `the app did not navigate to the new playlist (hash: ${hash})`);
+    assert(errs.length === 0, errs.slice(0, 2).join(' | '));
+    await ctx.close();
+    return `${before} → ${after} tracks · lands on ${hash.slice(0, 28)}`;
+  });
+
+  await check('A Spotify link the web cannot read fails loudly, naming the playlist — no spinner, no fake success', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await wire(ctx);
+    const page = await ctx.newPage();
+    // In the real world every public CORS mirror answers 403/429/521 — reproduce
+    // that, otherwise the mock mirror would "succeed" and hide the failure path.
+    await page.route(/allorigins|corsproxy|codetabs|isomorphic-git|thingproxy|r\.jina\.ai|whateverorigin/, (r) => r.abort());
+    await seedLibrary(page, { withTaste: true });
+    await openImport(page);
+    const before = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('vinyl:tracks') || '{}')).length);
+    await page.locator('.modal textarea').first().fill('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M');
+    await page.locator('.modal button.btn').filter({ hasText: /^\s*Import\s*$/i }).first().click();
+    const errBox = page.locator('.modal .cloud-error').first();
+    await errBox.waitFor({ timeout: 40000 });
+    const msg = ((await errBox.textContent()) || '').replace(/\s+/g, ' ').trim();
+    const stillBusy = await page.locator('.modal button.btn', { hasText: /Importing/i }).count();
+    const after = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('vinyl:tracks') || '{}')).length);
+    await page.locator('.modal button').filter({ hasText: /Cancel/i }).first().click().catch(() => {});
+    await ctx.close();
+    assert(/Top Hits/.test(msg), `the error does not name the playlist: "${msg.slice(0, 140)}"`);
+    assert(/Exportify|CSV/i.test(msg), 'the error does not offer the CSV route');
+    assert(!stillBusy, 'the Import button is still spinning after the failure');
+    assert(after === before, 'a failed Spotify import still added tracks');
+    return msg.slice(0, 96) + '…';
+  });
 }
 
 await browser.close();

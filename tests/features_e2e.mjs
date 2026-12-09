@@ -172,13 +172,23 @@ for (const [ename, engine] of ENGINES) {
   await check(`${ename}: plays, pauses, seeks, skips, and the deck receives each command`, async () => {
     await startTrack(page, 0);
     const deck = () => page.evaluate(() => window.__YT?.decks?.some((d) => d.state === 1) ?? null);
-    assert(await deck(), 'nothing reached the deck');
+    // The deck is created and then handed a command; WebKit occasionally needs a
+    // beat longer than the first frame, so poll instead of sampling once.
+    const deckWithin = async (want, ms = 6000) => {
+      const until = Date.now() + ms;
+      let last = null;
+      while (Date.now() < until) {
+        last = await deck();
+        if (last === want) return true;
+        await page.waitForTimeout(150);
+      }
+      return last;
+    };
+    assert((await deckWithin(true)) === true, 'nothing reached the deck');
     await page.locator('.pb-controls .play-btn').first().click();
-    await page.waitForTimeout(600);
-    assert(!(await deck()), 'pause did not reach the deck');
+    assert((await deckWithin(false)) === true, 'pause did not reach the deck');
     await page.locator('.pb-controls .play-btn').first().click();
-    await page.waitForTimeout(600);
-    assert(await deck(), 'resume did not reach the deck');
+    assert((await deckWithin(true)) === true, 'resume did not reach the deck');
     const t0 = await page.locator('.pb-title').textContent();
     await page.locator('.pb-controls button[aria-label="Next"], .pb-mobile-controls button[aria-label="Next"]').first().click();
     await page.waitForTimeout(1000);
