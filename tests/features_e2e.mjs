@@ -627,6 +627,103 @@ for (const [ename, engine] of ENGINES) {
   await browser.close();
 }
 
+/* ================================================================= */
+/* 14. Lyrics follow the song — even when the database is busy       */
+/* ================================================================= */
+group('14. Lyrics: sync, rate-limit honesty, recovery');
+{
+  // A rapid skip-fest is exactly what used to kill lyric sync: every track change
+  // fired an /api/get + /api/search, LRCLIB answered 429 to the burst, and the
+  // panel said "No lyrics found for this track." These checks pin the behaviour
+  // that replaced it.
+  const { browser, page, errors } = await ctxFor(chromium, devices['iPhone 13']);
+  const lyr = { busy: false, hits: 0 };
+  const SYNCED = '[00:01.00]In the deepest ocean\n[00:04.00]The bottom of the sea\n[00:08.00]Your eyes\n[00:11.00]They turn me\n';
+
+  await page.unroute(/lrclib/).catch(() => {});
+  await page.route(/lrclib\.net/, (r) => {
+    lyr.hits += 1;
+    if (lyr.busy) {
+      return r.fulfill({
+        status: 429,
+        headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'retry-after', 'retry-after': '0' },
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Too Many Requests' }),
+      });
+    }
+    if (/\/api\/get/.test(r.request().url())) {
+      return r.fulfill({
+        status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json',
+        body: JSON.stringify({ id: 1, syncedLyrics: SYNCED, plainLyrics: 'In the deepest ocean' }),
+      });
+    }
+    return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '[]' });
+  });
+  await page.unroute(/lyrics\.ovh/).catch(() => {});
+  await page.route(/lyrics\.ovh/, (r) => r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{"error":"No lyrics found"}' }));
+
+  const openLyricsTab = async () => {
+    await startTrack(page, 0);
+    if (!(await page.locator('.full-player.open').count())) await page.locator('.pb-left').click();
+    await page.waitForSelector('.full-player.open', { timeout: 15000 });
+    await page.waitForSelector('.fp-tabs button', { timeout: 15000 });
+    await page.locator('.fp-tabs button').filter({ hasText: /lyrics/i }).first().click();
+  };
+
+  await check('Synced lyrics render, highlight the active line and click-to-seek', async () => {
+    await openLyricsTab();
+    await page.waitForSelector('.lyrics .lyric-line', { timeout: 20000 });
+    const lines = await page.locator('.lyrics .lyric-line').count();
+    assert(lines >= 4, `expected the 4 lyric lines, saw ${lines}`);
+    const badge = (await page.locator('.badge', { hasText: /LRCLIB/i }).first().textContent()) || '';
+    assert(/synced/i.test(badge), `badge does not advertise sync: "${badge}"`);
+    // Clicking a later line seeks; the active marker must follow.
+    await page.locator('.lyrics .lyric-line').nth(2).click();
+    await page.waitForTimeout(1400);
+    const activeText = await page.evaluate(() => document.querySelector('.lyric-line.active')?.textContent || '');
+    assert(/Your eyes/i.test(activeText), `active line did not follow the seek (got "${activeText}")`);
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return `${lines} lines · badge "${badge.trim()}" · seek→“${activeText.trim()}”`;
+  });
+
+  await check('A busy (429) lyrics database says "loading slowly", never "no lyrics"', async () => {
+    // Same panel, same track, but the database is now busy. Drop the panel back to
+    // Queue and return so it remounts and asks again (this is what happens when a
+    // user flips tabs or skips on the queue) — with lyrics cached from the check
+    // above the panel would otherwise never hit the network again.
+    lyr.busy = true;
+    // A *different* track, so its lyrics are not already in memory: close the
+    // sheet, start track 2, reopen lyrics. This is the real "skip while lyrics
+    // are loading" path that used to end in a false "No lyrics found".
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(700);
+    await startTrack(page, 1);
+    if (!(await page.locator('.full-player.open').count())) await page.locator('.pb-left').click();
+    await page.waitForSelector('.full-player.open', { timeout: 15000 });
+    await page.waitForSelector('.fp-tabs button', { timeout: 15000 });
+    await page.locator('.fp-tabs button').filter({ hasText: /lyrics/i }).first().click();
+    await page.waitForSelector('.lyrics-empty', { timeout: 25000 });
+    const msg = (await page.locator('.lyrics-empty').first().innerText()).replace(/\s+/g, ' ');
+    assert(!/No lyrics found/i.test(msg), `a rate-limited database was reported as "no lyrics": "${msg}"`);
+    assert(/rate-limit|slow/i.test(msg), `the honest explanation is missing: "${msg}"`);
+    assert(/try again/i.test(msg), 'there is no way to retry without reloading');
+    return msg.slice(0, 80);
+  });
+
+  await check('Retrying after the burst clears brings the lyrics back — no reload needed', async () => {
+    lyr.busy = false;
+    await page.locator('.lyrics-empty button').first().click();
+    await page.waitForSelector('.lyrics .lyric-line', { timeout: 25000 });
+    const n = await page.locator('.lyrics .lyric-line').count();
+    assert(n >= 4, `lyrics did not come back after retry (${n} lines)`);
+    const empty = await page.locator('.lyrics-empty').count();
+    assert(!empty, 'the empty state is still on screen with lyrics rendered');
+    return `${n} lines restored after one tap`;
+  });
+
+  await browser.close();
+}
+
 const passed = results.filter((r) => r.s === 'PASS').length;
 console.log(`\n${passed}/${results.length} passed`);
 if (failures.length) { console.log('FAILURES:'); for (const f of failures) console.log(` · ${f.n}: ${f.i}`); process.exit(1); }

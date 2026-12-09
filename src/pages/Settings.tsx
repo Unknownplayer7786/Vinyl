@@ -238,7 +238,7 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Mic2 size={17} /> Lyrics</h3>
         <Row label="Enable lyrics"><Toggle checked={s.lyricsEnabled} onChange={(v) => set({ lyricsEnabled: v })} /></Row>
-        <Row label="LRCLIB provider" info="Fetches word-timed (synced) lyrics and plain lyrics from lrclib.net."><Toggle checked={s.lrclibEnabled} onChange={(v) => set({ lrclibEnabled: v })} /></Row>
+        <Row label="LRCLIB provider" info="Word-timed (synced) lyrics from lrclib.net. It allows ~45 lookups a minute per connection, so Vinyl spaces its requests; if the database is busy the panel says so and retries by itself instead of claiming the song has no lyrics. Plain-only lyrics from lyrics.ovh fill the gaps and are auto-synced across the track's real duration."><Toggle checked={s.lrclibEnabled} onChange={(v) => set({ lrclibEnabled: v })} /></Row>
         <Row label="Translate lyrics"><Toggle checked={s.translationEnabled} onChange={(v) => set({ translationEnabled: v })} /></Row>
         <Row label="Translation language"><select className="select" value={s.translationLang} onChange={(e) => set({ translationLang: e.target.value })}>{['en', 'es', 'fr', 'de', 'it', 'pt', 'ja', 'ko', 'zh', 'hi', 'ar', 'ru'].map((l) => <option key={l} value={l}>{l}</option>)}</select></Row>
         <Row label="Romanization (Japanese)" info="Shows romaji under kana lines."><Toggle checked={s.romajiEnabled} onChange={(v) => set({ romajiEnabled: v })} /></Row>

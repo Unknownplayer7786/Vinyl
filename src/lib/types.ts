@@ -92,7 +92,19 @@ export interface SearchResult {
 
 export interface LyricWord { start: number; end: number; text: string; }
 export interface LyricLine { time: number; text: string; words?: LyricWord[]; translation?: string; romaji?: string; }
-export interface Lyrics { synced: LyricLine[]; plain: string; source: string; instrumental?: boolean; }
+export interface Lyrics {
+  synced: LyricLine[];
+  plain: string;
+  source: string;
+  instrumental?: boolean;
+  /**
+   * Why a track has no lyrics. Present only on a "no result" answer, so the
+   * panel can say the truth ("the lyrics database is rate-limiting us, retrying
+   * shortly") instead of the misleading "No lyrics found for this track."
+   * `rate-limited` and `offline` are transient; `not-found` is not.
+   */
+  miss?: 'not-found' | 'rate-limited' | 'offline';
+}
 
 export interface HistoryEntry {
   trackId: string;

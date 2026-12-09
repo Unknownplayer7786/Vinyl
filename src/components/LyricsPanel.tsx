@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic2, Share2, Languages } from 'lucide-react';
 import type { Track, Lyrics, LyricLine } from '../lib/types';
-import { fetchLyrics, activeLineIndex, translateText, toRomaji } from '../lib/lyrics';
+import { fetchLyrics, activeLineIndex, translateText, toRomaji, synthesizeWords } from '../lib/lyrics';
 import { useSettings, library } from '../state/library';
 import { player } from '../player/controller';
 import { toast } from '../state/toast';
@@ -33,15 +33,57 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
   const activeRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const userScrollUntilRef = useRef<number>(0);
+  // Bumped when a transient miss (rate-limited / offline) should be retried.
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!track || !settings.lyricsEnabled) { setLyrics(null); return; }
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     userScrollUntilRef.current = 0;
     setLoading(true); setTrans({}); setRomaji({});
-    fetchLyrics(track, { lrclib: settings.lrclibEnabled }).then((l) => { if (!cancelled) { setLyrics(l); setLoading(false); } }).catch(() => setLoading(false));
-    return () => { cancelled = true; };
-  }, [track?.id, settings.lyricsEnabled, settings.lrclibEnabled]);
+    fetchLyrics(track, { lrclib: settings.lrclibEnabled, force: retryToken > 0 })
+      .then((l) => {
+        if (cancelled) return;
+        setLyrics(l);
+        setLoading(false);
+        // A busy database is a "wait a moment", not a verdict: try again quietly
+        // while this track is still on screen instead of making the user reload.
+        if (l?.miss === 'rate-limited' || l?.miss === 'offline') {
+          retryTimer = setTimeout(() => { if (!cancelled) setRetryToken((n) => n + 1); }, l.miss === 'rate-limited' ? 2600 : 6000);
+        }
+      })
+      .catch(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; if (retryTimer) clearTimeout(retryTimer); };
+  }, [track?.id, settings.lyricsEnabled, settings.lrclibEnabled, retryToken]);
+
+  // Auto-sync: when a track has only plain lines, spread them across the track's
+  // real duration so they still highlight and scroll in time — that is what
+  // "synced" looks like to a user. LRCLIB timings always win when present.
+  const timedLines: LyricLine[] = React.useMemo(() => {
+    if (!lyrics) return [];
+    if (lyrics.synced.length) return lyrics.synced;
+    const raw = lyrics.plain.split(/\r?\n/).map((l) => l.trim());
+    if (!raw.length) return [];
+    const dur = track?.duration || 0;
+    // Instrumental intros/outros: start a little after the intro, end a little
+    // before the tail. Fall back to a natural reading pace when duration is 0.
+    const start = dur > 45 ? Math.min(dur * 0.08, 12) : 0.6;
+    const end = dur > 45 ? Math.max(start + 8, dur - Math.min(dur * 0.06, 8)) : 0;
+    const sung = raw.filter((l) => l && !/^\[.*\]$/.test(l));
+    if (!sung.length) return [];
+    const span = end > start ? end - start : sung.length * 3.2;
+    // Weight by line length so short interjections get less time than long lines.
+    const weights = sung.map((l) => Math.max(3, l.replace(/[^\p{L}\p{N}]/gu, '').length));
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let t = start;
+    return sung.map((text, i) => {
+      const d = (weights[i] / total) * span;
+      const line = { time: Number(t.toFixed(2)), text, words: synthesizeWords(text, t, t + d) };
+      t += d;
+      return line;
+    });
+  }, [lyrics, track?.id, track?.duration]);
 
   // Pause auto-scroll briefly when the user manually drags/wheels the lyrics container
   useEffect(() => {
@@ -56,7 +98,7 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     };
   }, [lyrics]);
 
-  const active = lyrics ? activeLineIndex(lyrics.synced, time) : -1;
+  const active = timedLines.length ? activeLineIndex(timedLines, time) : -1;
 
   useEffect(() => {
     // Scroll ONLY the panel's own .fp-tab-body container using exact bounding-rect
@@ -106,7 +148,7 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
 
   useEffect(() => {
     if (!lyrics || active < 0) return;
-    const line = lyrics.synced[active];
+    const line = timedLines[active];
     if (!line) return;
     if (settings.translationEnabled && !trans[active]) {
       translateText(line.text, settings.translationLang).then((t) => setTrans((m) => ({ ...m, [active]: t })));
@@ -114,11 +156,11 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     if (settings.romajiEnabled && !romaji[active]) {
       toRomaji(line.text).then((r) => { if (r) setRomaji((m) => ({ ...m, [active]: r })); });
     }
-  }, [active, lyrics, settings.translationEnabled, settings.romajiEnabled]);
+  }, [active, timedLines, settings.translationEnabled, settings.romajiEnabled]);
 
   const shareCard = () => {
     if (!lyrics || !track) return;
-    const line = lyrics.synced[active]?.text || lyrics.plain.split('\n')[0] || track.title;
+    const line = timedLines[active]?.text || lyrics.plain.split('\n')[0] || track.title;
     const canvas = document.createElement('canvas');
     canvas.width = 1080; canvas.height = 1080;
     const ctx = canvas.getContext('2d');
@@ -151,21 +193,48 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
   if (!track) return <div className="lyrics-empty">Play a track to see lyrics.</div>;
   if (!settings.lyricsEnabled) return <div className="lyrics-empty">Lyrics are disabled in settings.</div>;
   if (loading) return <div className="loading-wrap"><div className="spinner" /> Loading lyrics…</div>;
-  if (!lyrics || (!lyrics.synced.length && !lyrics.plain)) return <div className="lyrics-empty"><Mic2 size={36} /><div>No lyrics found for this track.</div></div>;
-  if (lyrics.instrumental) return <div className="lyrics-empty">Instrumental track.</div>;
+  if (!lyrics || (!lyrics.synced.length && !lyrics.plain)) {
+    if (lyrics?.instrumental) return <div className="lyrics-empty">Instrumental track.</div>;
+    if (lyrics?.miss === 'rate-limited') {
+      return (
+        <div className="lyrics-empty">
+          <Mic2 size={36} />
+          <div>Lyrics are loading a little slowly — the lyrics database is rate-limiting us.</div>
+          <button className="btn ghost" style={{ marginTop: 10, minHeight: 32 }} onClick={() => setRetryToken((n) => n + 1)}>
+            Try again now
+          </button>
+        </div>
+      );
+    }
+    if (lyrics?.miss === 'offline') {
+      return (
+        <div className="lyrics-empty">
+          <Mic2 size={36} />
+          <div>Couldn’t reach the lyrics database. Check your connection.</div>
+          <button className="btn ghost" style={{ marginTop: 10, minHeight: 32 }} onClick={() => setRetryToken((n) => n + 1)}>
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return <div className="lyrics-empty"><Mic2 size={36} /><div>No lyrics found for this track.</div></div>;
+  }
 
   return (
     <div ref={wrapRef}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <span className="badge">{lyrics.source}{lyrics.synced.length ? ' · synced' : ' · plain'}</span>
+        <span className="badge">
+          {lyrics.source}
+          {lyrics.synced.length ? ' · synced' : timedLines.length ? ' · auto-synced' : ' · plain'}
+        </span>
         <div style={{ display: 'flex', gap: 4 }}>
           <button className="icon-btn" onClick={() => library.updateSettings({ translationEnabled: !settings.translationEnabled })} aria-label="Toggle translation"><Languages size={16} /></button>
           <button className="icon-btn" onClick={shareCard} aria-label="Share lyrics card"><Share2 size={16} /></button>
         </div>
       </div>
-      {lyrics.synced.length ? (
+      {timedLines.length ? (
         <div className="lyrics">
-          {lyrics.synced.map((l, i) => (
+          {timedLines.map((l, i) => (
             <div
               key={i}
               ref={i === active ? activeRef : undefined}

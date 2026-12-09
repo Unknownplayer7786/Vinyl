@@ -1,7 +1,11 @@
 import type { Lyrics, LyricLine, LyricWord, Track } from './types';
 import { cleanTitle } from './format';
+import { gatedLyricsRequest, holdFor, parseRetryAfter } from './lyricsRateGate';
 
 const lyricCache = new Map<string, Lyrics>();
+/** Negative entries expire: a rate-limited track must be looked up again soon. */
+const MISS_TTL_MS = 45_000;
+const missCache = new Map<string, { lyrics: Lyrics; at: number }>();
 
 function parseTimestamp(minStr: string, secStr: string, fracStr?: string): number {
   const min = parseInt(minStr, 10) || 0;
@@ -59,7 +63,7 @@ function parseInlineWords(body: string, lineStart: number, nextLineTime?: number
  * Synthesizes natural syllable/length-weighted word timings across a line's active window
  * when standard LRC provides only line-start timestamps.
  */
-function synthesizeWords(text: string, start: number, nextLineTime?: number): LyricWord[] {
+export function synthesizeWords(text: string, start: number, nextLineTime?: number): LyricWord[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
   const tokens = trimmed.split(/\s+/).filter(Boolean);
@@ -143,58 +147,167 @@ export function activeLineIndex(lines: LyricLine[], time: number): number {
   return ans;
 }
 
-async function fetchJSON(url: string, timeout = 7500): Promise<any> {
+type JsonResult = { ok: true; data: any } | { ok: false; status: number; rateLimited: boolean };
+
+/**
+ * One rate-gated LRCLIB GET.
+ *
+ * 404 is a real "we don't have this track" and must never be retried; 429 means
+ * the database is busy with us (it allows ~45 requests/min per IP) and is
+ * retried once after the server's own Retry-After. Anything else (5xx, offline)
+ * is a transient failure, not a proof the lyrics do not exist.
+ */
+async function lyricsJSON(url: string, timeout = 9000, retryOn429 = true): Promise<JsonResult> {
+  const once = async (): Promise<JsonResult> => {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), timeout);
+    try {
+      const r = await gatedLyricsRequest(() => fetch(url, { signal: c.signal }), { retryOn429 });
+      if (r.status === 429) {
+        holdFor(parseRetryAfter(r.headers.get('retry-after')));
+        return { ok: false, status: 429, rateLimited: true };
+      }
+      if (!r.ok) return { ok: false, status: r.status, rateLimited: false };
+      return { ok: true, data: await r.json() };
+    } catch {
+      return { ok: false, status: 0, rateLimited: false };
+    } finally {
+      clearTimeout(t);
+    }
+  };
+  const first = await once();
+  // The gate already retried inside a 429 response; if we still landed on a
+  // busy server, wait out the hold once more and give it one final chance.
+  if (!first.ok && first.rateLimited) {
+    // The gate's acquire() already waits out the hold before the next attempt;
+    // one last try, then report the busy server honestly.
+    return once();
+  }
+  return first;
+}
+
+/** Plain-lyrics mirror (lyrics.ovh): CORS-open, no key, no sync timings. Used when
+ *  LRCLIB has no entry for the track — better a readable page of lyrics than a
+ *  dead end, and the panel labels it "plain" either way. */
+async function fetchPlainFallback(title: string, artist: string, timeout = 8000): Promise<string> {
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), timeout);
   try {
-    const r = await fetch(url, { signal: c.signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return await r.json();
-  } finally { clearTimeout(t); }
+    const artistSlug = encodeURIComponent(artist.split(/[,&]|\bfeat\.?\b|\bft\.?\b/i)[0].trim() || artist);
+    const r = await fetch(`https://api.lyrics.ovh/v1/${artistSlug}/${encodeURIComponent(title)}`, { signal: c.signal });
+    if (!r.ok) return '';
+    const d = await r.json();
+    const text = typeof d?.lyrics === 'string' ? d.lyrics.replace(/\r/g, '').trim() : '';
+    return text.length > 40 ? text : '';
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(t);
+  }
 }
 
-export async function fetchLyrics(track: Track, opts: { lrclib?: boolean } = {}): Promise<Lyrics | null> {
+/**
+ * Fetches lyrics for a track.
+ *
+ * Returns `null` only when the user has turned lyrics off. Otherwise it always
+ * returns a `Lyrics`, and a miss says *why* (`miss`): a rate-limited database is
+ * a "come back in a moment", not "this song has no lyrics". Misses are cached
+ * briefly so a queue skip-fest cannot hammer the API, and reads that the user
+ * already has are served from memory instantly (no re-fetch, no flicker).
+ */
+export async function fetchLyrics(track: Track, opts: { lrclib?: boolean; force?: boolean } = {}): Promise<Lyrics | null> {
   const key = `${track.id}:${track.title}:${track.artist}`;
   if (lyricCache.has(key)) return lyricCache.get(key)!;
+
+  // A cached miss is only reused for passive lookups. An explicit retry (the
+  // panel's "Try again now", or its own timer) must actually hit the network.
+  const miss = opts.force ? undefined : missCache.get(key);
+  if (miss && Date.now() - miss.at < MISS_TTL_MS) return miss.lyrics;
+
   if (opts.lrclib === false) return null;
+
   const title = cleanTitle(track.title);
   const artist = track.artist;
   const duration = Math.round(track.duration || 0);
+
+  const remember = (lyrics: Lyrics) => {
+    if (missCache.has(key)) missCache.delete(key);
+    if (lyrics.synced.length || lyrics.plain.trim()) {
+      if (lyricCache.size > 120) {
+        const oldest = lyricCache.keys().next().value;
+        if (oldest) lyricCache.delete(oldest);
+      }
+      lyricCache.set(key, lyrics);
+    } else {
+      if (missCache.size > 120) {
+        const oldest = missCache.keys().next().value;
+        if (oldest) missCache.delete(oldest);
+      }
+      missCache.set(key, { lyrics, at: Date.now() });
+    }
+    return lyrics;
+  };
+
+  const empty = (missKind: Lyrics['miss']): Lyrics => ({ synced: [], plain: '', source: 'LRCLIB', miss: missKind });
+
   try {
     let data: any = null;
+    let sawBusy = false;
+    let sawTransient = false;
+
     if (duration > 0) {
-      try {
-        data = await fetchJSON(`https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}&duration=${duration}`);
-      } catch { data = null; }
+      const exact = await lyricsJSON(
+        `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}&duration=${duration}`,
+      );
+      if (exact.ok) data = exact.data;
+      else if (exact.rateLimited) sawBusy = true;
+      else if (exact.status === 0 || exact.status >= 500) sawTransient = true;
     }
+
     if (!data || (!data.syncedLyrics && !data.plainLyrics)) {
-      const arr = await fetchJSON(`https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`);
-      if (Array.isArray(arr) && arr.length) {
-        const withSync = arr.find((x: any) => x.syncedLyrics);
-        data = withSync || arr[0];
-      }
+      const found = await lyricsJSON(
+        `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`,
+      );
+      if (found.ok && Array.isArray(found.data) && found.data.length) {
+        const withSync = found.data.find((x: any) => x.syncedLyrics);
+        data = withSync || found.data[0];
+      } else if (!found.ok && found.rateLimited) sawBusy = true;
+      else if (!found.ok && (found.status === 0 || found.status >= 500)) sawTransient = true;
     }
-    if (!data) return null;
-    const synced = typeof data.syncedLyrics === 'string' && data.syncedLyrics.trim()
-      ? parseLRC(data.syncedLyrics)
-      : [];
-    const plain = typeof data.plainLyrics === 'string' && data.plainLyrics.trim()
-      ? data.plainLyrics
-      : synced.map((l) => l.text).join('\n');
-    const lyrics: Lyrics = {
-      synced,
-      plain,
-      source: 'LRCLIB',
-      instrumental: Boolean(data.instrumental),
-    };
-    if (lyricCache.size > 120) {
-      const oldest = lyricCache.keys().next().value;
-      if (oldest) lyricCache.delete(oldest);
+
+    if (data && (data.syncedLyrics || data.plainLyrics)) {
+      const synced = typeof data.syncedLyrics === 'string' && data.syncedLyrics.trim()
+        ? parseLRC(data.syncedLyrics)
+        : [];
+      const plain = typeof data.plainLyrics === 'string' && data.plainLyrics.trim()
+        ? data.plainLyrics
+        : synced.map((l) => l.text).join('\n');
+      return remember({
+        synced,
+        plain,
+        source: 'LRCLIB',
+        instrumental: Boolean(data.instrumental),
+      });
     }
-    lyricCache.set(key, lyrics);
-    return lyrics;
+
+    if (data && data.instrumental) {
+      return remember({ synced: [], plain: '', source: 'LRCLIB', instrumental: true, miss: 'not-found' });
+    }
+
+    // The database is busy with us: do not claim the song has no lyrics, and do
+    // not fall through to another provider either — a hold usually clears in a
+    // second or two and the panel retries on its own.
+    if (sawBusy && !data) return remember(empty('rate-limited'));
+
+    // Genuinely absent from LRCLIB → a plain-lyrics mirror, then honest not-found.
+    const fallback = await fetchPlainFallback(title, artist);
+    if (fallback) {
+      return remember({ synced: [], plain: fallback, source: 'lyrics.ovh' });
+    }
+
+    return remember(empty(sawTransient ? 'offline' : 'not-found'));
   } catch {
-    return null;
+    return remember(empty('offline'));
   }
 }
 
@@ -224,4 +337,4 @@ export async function toRomaji(text: string): Promise<string> {
   return '';
 }
 
-export function clearLyricsCache() { lyricCache.clear(); }
+export function clearLyricsCache() { lyricCache.clear(); missCache.clear(); }
