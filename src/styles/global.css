@@ -1880,6 +1880,30 @@ html[data-animations="false"] .hero-spinner { animation-play-state: paused; }
 .floating-pip.notch-island .fpip-btns,
 .floating-pip.notch-island .fpip-wave,
 .floating-pip.notch-island .fpip-bar { display: none; }
+/* FLAT-TOP PHONES (Realme C35 and friends): there is no notch or island to
+   dock into, so the capsule parks just under the app's own top bar and looks
+   like a system media notification instead of pretending to be an island. It
+   stays draggable and keeps the same expand/collapse/close behaviour. */
+html[data-island="flat"] .floating-pip.notch-island {
+  top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h, 56px) + 8px);
+  bottom: auto;
+  left: 50%;
+  background: #14131a;
+  border-color: rgba(255, 255, 255, .18);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .12);
+  animation: notch-drop .28s var(--ease-out);
+}
+html[data-island="flat"] .floating-pip.notch-island.is-expanded {
+  top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h, 56px) + 8px);
+  border-radius: 18px;
+}
+/* Desktop / tablet: a plain floating pill above the bar, no island pretence. */
+html[data-island="bare"] .floating-pip.notch-island {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--player-h, 62px) + 18px);
+  border-radius: 16px;
+}
+
 /* THE ISLAND BAND: when the OS reports a notch / Dynamic Island, the docked
    capsule sits in that band (measured --island-band) instead of floating 8px
    below the toolbar — that is what makes it read as the island itself. */
@@ -1943,7 +1967,7 @@ html[data-live-activity="playing"] .floating-pip.notch-island {
 .floating-pip.notch-island.is-expanded .fpip-live-dot { display: none; }
 .floating-pip.notch-island.is-expanded .fpip-title { font-size: 13px; }
 /* WebKit drops the drop-in animation layer; the pill still appears instantly. */
-html[data-platform="ios"] .floating-pip.notch-island { animation: none; }
+html[data-platform="ios"][data-island="notch"] .floating-pip.notch-island { animation: none; }
 
 .fpip-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; }
 .fpip-wave i {

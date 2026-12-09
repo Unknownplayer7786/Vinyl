@@ -126,6 +126,7 @@ const DEVICES = [
   ['Desktop 1280', { viewport: { width: 1280, height: 800 } }],
   ['Desktop 1920', { viewport: { width: 1920, height: 1080 } }],
   ['Phone landscape', { viewport: { width: 892, height: 412 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36' }],
+  ['Realme C35 (no notch)', { viewport: { width: 360, height: 803 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, userAgent: 'Mozilla/5.0 (Linux; Android 11; RMX3511) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36' }],
 ];
 
 /**
@@ -1180,6 +1181,73 @@ group('11. iPhone+Chrome — rotation, tonearm, island, live activity');
     assert(after.spins === 0 && after.busy !== 'true', `still spinning after 16s on a dead stream (${after.spins} rings)`);
     assert(errors.length === 0, errors.slice(0, 2).join(' | '));
     return `spinner shown during buffer, cleared by watchdog (${after.spins} rings after 16s)`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+/* 12. Notchless Android (Realme C35) — where does the capsule go?     */
+/* ================================================================= */
+group('12. Notchless phone — flat-top dock, no island pretence');
+{
+  const REALME = { viewport: { width: 360, height: 803 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, userAgent: 'Mozilla/5.0 (Linux; Android 11; RMX3511) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36' };
+  const { ctx, page, errors } = await newPage(REALME);
+  await startTrack(page, 0);
+
+  await check('A notchless phone docks the capsule under its top bar, not on the player bar', async () => {
+    const geo = await page.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      const r = el?.getBoundingClientRect();
+      const top = document.querySelector('.topbar')?.getBoundingClientRect();
+      const bar = document.querySelector('.player-bar')?.getBoundingClientRect();
+      return el ? {
+        dock: document.documentElement.dataset.island,
+        y: Math.round(r.y), bottom: Math.round(r.bottom), h: Math.round(r.height), w: Math.round(r.width),
+        topbarBottom: top ? Math.round(top.bottom) : 0,
+        barTop: bar ? Math.round(bar.top) : 0,
+        selfHit: Boolean(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.floating-pip')),
+      } : null;
+    });
+    assert(geo, 'no capsule appeared on a notchless phone');
+    assert(geo.dock === 'flat', `dock mode is "${geo.dock}" on a phone with no notch`);
+    assert(geo.y >= geo.topbarBottom - 1, 'the capsule covers the top bar');
+    assert(geo.bottom <= geo.barTop - 2, `the capsule sits on the player bar (${geo.bottom} vs ${geo.barTop})`);
+    assert(geo.selfHit, 'the capsule is not hit-testable where it is drawn');
+    return `flat dock · capsule ${geo.w}x${geo.h} at y=${geo.y} (top bar ends ${geo.topbarBottom}, player bar starts ${geo.barTop})`;
+  });
+
+  await check('Capsule expands, collapses and closes on a notchless phone', async () => {
+    const w = () => page.evaluate(() => Math.round(document.querySelector('.floating-pip')?.getBoundingClientRect().width || 0));
+    assert((await w()) <= 220, 'the capsule is not collapsed to start with');
+    await page.locator('.floating-pip').click();
+    await page.waitForTimeout(500);
+    assert((await w()) > 260, 'a tap did not expand it');
+    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
+    await page.waitForTimeout(400);
+    await page.locator('.fpip-capsule-x').click();
+    await page.waitForTimeout(600);
+    assert(!(await page.locator('.floating-pip').count()), 'the capsule could not be closed');
+    await page.waitForTimeout(1200);
+    assert(!(await page.locator('.floating-pip').count()), 'the capsule came back after closing');
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return 'expand → collapse → close · stays closed · 0 errors';
+  });
+
+  await check('The notification shade still gets a live now-playing session', async () => {
+    // Even without an island, the OS media notification is what the user sees
+    // when they swipe down — it must carry the track, the art and the state.
+    await page.locator('.track-row').first().click();
+    await page.waitForTimeout(1500);
+    const s = await page.evaluate(() => ({
+      title: navigator.mediaSession?.metadata?.title,
+      state: navigator.mediaSession?.playbackState,
+      art: (navigator.mediaSession?.metadata?.artwork || []).length,
+      flag: document.documentElement.dataset.liveActivity,
+    }));
+    assert(s.title, 'the media session has no title (the shade would be blank)');
+    assert(s.art > 0, 'the media session has no artwork');
+    assert(s.flag === 'playing' || s.flag === 'paused', `live-activity flag is "${s.flag}"`);
+    return `"${s.title}" · ${s.art} artwork sizes · ${s.state}`;
   });
   await ctx.close();
 }

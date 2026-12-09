@@ -37,6 +37,8 @@ export interface LiveActivityMeta {
   canPrev?: boolean;
 }
 
+import { deviceClass } from './perf';
+
 let lastKey = '';
 let lastPosUpdate = 0;
 
@@ -144,13 +146,43 @@ export function wireLiveActivity(h: LiveActivityHandlers): () => void {
   return () => { wired = false; };
 }
 
-/** Called once at boot: publishes the island band to CSS so the capsule docks
- *  in the notch instead of 8px under the toolbar. */
+/**
+ * Where the capsule should live on THIS device:
+ *
+ *  - `notch`  the OS reports a real top inset (Dynamic Island 47-59px, or a
+ *             notched display 44px) -> dock inside that band, like the island.
+ *  - `flat`   a phone with a plain flat top (Realme C35, most budget Androids,
+ *             older iPhones without a notch): there is nothing to dock into, so
+ *             the capsule parks just under the app's own top bar, fully opaque
+ *             and looking like a system media notification. It is still
+ *             draggable, so the user can move it anywhere.
+ *  - `bare`   desktop / tablet: no island, no top bar band — a floating pill
+ *             above the player bar, as before.
+ */
+export type IslandDock = 'notch' | 'flat' | 'bare';
+
+export function islandDock(): IslandDock {
+  const { hasNotch } = islandBand();
+  if (hasNotch) return 'notch';
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'bare';
+  const touch = (navigator.maxTouchPoints || 0) > 1;
+  const small = Math.min(window.innerWidth || 0, window.innerHeight || 0) < 600;
+  // `deviceClass()` is the authority here: a Realme C35 reports maxTouchPoints
+  // as 1 in some WebViews, which used to misfile it as a desktop and park the
+  // pill on top of the player bar.
+  const cls = deviceClass();
+  if (cls === 'phone') return 'flat';
+  return touch && small ? 'flat' : 'bare';
+}
+
+/** Called once at boot: publishes the island band + dock mode to CSS so the
+ *  capsule docks in the notch, under the toolbar, or floats — never guessed. */
 export function applyIslandBand(): void {
   if (typeof document === 'undefined') return;
-  const { inset, band, hasNotch } = islandBand();
+  const { inset, band } = islandBand();
   const root = document.documentElement;
+  const dock = islandDock();
   root.style.setProperty('--island-band', `${band}px`);
   root.style.setProperty('--island-inset-top', `${inset}px`);
-  root.dataset.island = hasNotch ? 'notch' : 'flat';
+  if (root.dataset.island !== dock) root.dataset.island = dock;
 }
