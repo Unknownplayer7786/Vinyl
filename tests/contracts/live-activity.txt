@@ -1,0 +1,20 @@
+/* Contract list for src/lib/liveActivity.ts (Dynamic-Island bridge). */
+/* A web app cannot paint inside Apple's island; it keeps a live now-playing
+   activity on the OS media surface (which the island/lock screen renders) and
+   docks its own capsule in the measured island band. */
+export function publishLiveActivity(meta: LiveActivityMeta): void {
+  root.dataset.liveActivity = meta.title ? (meta.playing ? 'playing' : 'paused') : 'none';
+  try { ms.playbackState = meta.playing ? 'playing' : 'paused'; } catch { /* ignore */ }
+  try { ms.setPositionState?.({ duration: 1, playbackRate: 1, position: 0 }); } catch { /* ignore */ }
+}
+export function applyIslandBand(): void {
+  root.style.setProperty('--island-band', `${band}px`);
+  root.style.setProperty('--island-inset-top', `${inset}px`);
+  root.dataset.island = hasNotch ? 'notch' : 'flat';
+}
+export function wireLiveActivity(h: LiveActivityHandlers): () => void {
+  set('play', h.play);
+  set('pause', h.pause);
+  set('nexttrack', h.next);
+  set('previoustrack', h.prev);
+}

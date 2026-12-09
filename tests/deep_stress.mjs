@@ -707,16 +707,27 @@ group('6. Island — auto-open, expand, drag, close, app switch');
   });
 
   await check('Collapse → tap → expand, and controls inside work', async () => {
+    const width = () => page.evaluate(() => Math.round(document.querySelector('.floating-pip')?.getBoundingClientRect().width || 0));
+    const isCapsule = async () => (await page.evaluate(() => document.querySelector('.floating-pip')?.dataset.expanded)) === 'false';
+    // Raised by playback it docks as a capsule; a tap opens the widget.
+    if (await isCapsule()) {
+      const w = await width();
+      assert(w <= 220, `docked capsule is ${w}px`);
+      await page.locator('.floating-pip').click();
+      await page.waitForTimeout(500);
+      assert((await width()) > 260, 'a tap on the capsule did not expand the widget');
+    }
     const collapse = page.locator('.floating-pip button[aria-label="Collapse mini-player"]');
     if (await collapse.count()) {
       await collapse.first().click();
-      await page.waitForTimeout(450);
-      const w = await page.evaluate(() => Math.round(document.querySelector('.floating-pip')?.getBoundingClientRect().width || 0));
-      assert(w <= 200, `collapsed capsule is ${w}px`);
+      await page.waitForTimeout(500);
+      const w = await width();
+      assert(w <= 220, `collapsed capsule is ${w}px`);
+      assert(await isCapsule(), 'the capsule did not report the collapsed state');
       await page.locator('.floating-pip').click();
-      await page.waitForTimeout(450);
-      const w2 = await page.evaluate(() => Math.round(document.querySelector('.floating-pip')?.getBoundingClientRect().width || 0));
-      assert(w2 > 240, `tap did not expand the widget (${w2}px)`);
+      await page.waitForTimeout(500);
+      const w2 = await width();
+      assert(w2 > 260, `tap did not expand the widget (${w2}px)`);
     }
     const play = page.locator('.floating-pip button[aria-label="Play"], .floating-pip button[aria-label="Pause"]').first();
     await play.click();
@@ -1035,6 +1046,140 @@ group('10. Keyboard journey, rapid clicks, resize churn');
     await page.setViewportSize({ width: 1440, height: 900 });
     assert(errors.length === 0, errors.slice(0, 2).join(' | '));
     return `${sizes.length} sizes · 0 overflow · bar always inside`;
+  });
+  await ctx.close();
+}
+
+/* ================================================================= */
+/* 11. iPhone + Chrome: rotation, arm, island, live activity          */
+/* ================================================================= */
+/* The user runs Chrome on an iPhone (Blink engine, iPhone UA). This group
+   reproduces exactly that and asserts the four behaviours they reported:
+   the disc turns only while playing, the tonearm lifts on pause, the island
+   is a closable capsule that mirrors the OS live activity, and no spinner can
+   rotate forever. */
+group('11. iPhone+Chrome — rotation, tonearm, island, live activity');
+{
+  const IPHONE_CHROME = {
+    ...devices['iPhone 13'],
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.153 Mobile/15E148 Safari/604.1',
+  };
+  const { ctx, page, errors } = await newPage(IPHONE_CHROME);
+  await startTrack(page, 0);
+
+  await check('Disc turns while playing and stops dead when paused', async () => {
+    await openFullPlayer(page);
+    const deg = (m) => { if (!m || m === 'none') return null; const n = m.match(/matrix\(([^)]+)\)/); if (!n) return null; const [a, b] = n[1].split(',').map(Number); return Math.atan2(b, a) * 180 / Math.PI; };
+    const rate = async (ms = 1000) => {
+      const a = deg(await page.evaluate(() => getComputedStyle(document.querySelector('.fp-vinyl-disc')).transform));
+      await page.waitForTimeout(ms);
+      const c = deg(await page.evaluate(() => getComputedStyle(document.querySelector('.fp-vinyl-disc')).transform));
+      if (a === null || c === null) return null;
+      return +((((c - a) + 540) % 360 - 180) / (ms / 1000)).toFixed(1);
+    };
+    const playing = await rate(1000);
+    assert(playing !== null && Math.abs(playing) > 20, `the disc barely moved while playing (${playing} deg/s)`);
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(1500);
+    const paused = await rate(1000);
+    assert(paused !== null && Math.abs(paused) < 2, `the disc kept rotating while paused (${paused} deg/s)`);
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(800);
+    return `${playing} deg/s playing · ${paused} deg/s paused`;
+  });
+
+  await check('Tonearm lifts on pause and returns to the record on play', async () => {
+    const arm = () => page.evaluate(() => {
+      const a = document.querySelector('.fp-tonearm');
+      return a ? { state: a.dataset.armState, deg: Number(a.dataset.armDeg) } : null;
+    });
+    const playing = await arm();
+    assert(playing && playing.state === 'engaged', `arm is ${playing?.state} while playing`);
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(900);
+    const paused = await arm();
+    assert(paused && paused.state === 'paused', `arm is ${paused?.state} while paused`);
+    assert(paused.deg < playing.deg - 5, `arm did not swing out (${playing.deg}° → ${paused.deg}°)`);
+    await page.locator('.fp-play').click();
+    await page.waitForTimeout(900);
+    const resumed = await arm();
+    assert(resumed && resumed.state === 'engaged' && Math.abs(resumed.deg - playing.deg) < 3, 'arm did not return to its playing position');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    return `engaged ${playing.deg}° → lifted ${paused.deg}° → back ${resumed.deg}°`;
+  });
+
+  await check('Island is a capsule that expands on tap, closes and stays closed', async () => {
+    await page.waitForTimeout(400);
+    if (!(await page.locator('.floating-pip').count())) {
+      // No surface up (the track ended or was closed): raise it with the bar
+      // button, which opens the full widget on purpose, then fold it back.
+      await page.locator('.pb-right button[aria-label="Mini player"]').first().click();
+      await page.waitForTimeout(900);
+      const collapse = page.locator('.floating-pip button[aria-label="Collapse mini-player"]');
+      if (await collapse.count()) { await collapse.first().click(); await page.waitForTimeout(500); }
+    }
+    const state = () => page.evaluate(() => {
+      const el = document.querySelector('.floating-pip');
+      const r = el?.getBoundingClientRect();
+      return el ? { expanded: el.dataset.expanded, w: Math.round(r.width), h: Math.round(r.height) } : null;
+    });
+    const capped = await state();
+    assert(capped, 'no island at all');
+    assert(capped.expanded === 'false', 'the island opens itself instead of staying a capsule');
+    assert(capped.w <= 220, `the capsule is ${capped.w}px wide`);
+    await page.locator('.floating-pip').click();
+    await page.waitForTimeout(500);
+    const big = await state();
+    assert(big && big.w > 260, 'a tap on the capsule did not expand it');
+    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
+    await page.waitForTimeout(400);
+    await page.locator('.fpip-capsule-x').click();
+    await page.waitForTimeout(600);
+    assert(!(await page.locator('.floating-pip').count()), 'the capsule × did not close the island');
+    await page.waitForTimeout(1500);
+    assert(!(await page.locator('.floating-pip').count()), 'the island came back after being closed');
+    return `capsule ${capped.w}px → expanded ${big.w}px → closed, stays closed`;
+  });
+
+  await check('Live activity mirrors playback on the OS media surface', async () => {
+    const read = () => page.evaluate(() => ({
+      flag: document.documentElement.dataset.liveActivity,
+      state: navigator.mediaSession?.playbackState,
+      title: navigator.mediaSession?.metadata?.title,
+      artist: navigator.mediaSession?.metadata?.artist || '',
+      art: (navigator.mediaSession?.metadata?.artwork || []).length,
+    }));
+    const playing = await read();
+    assert(playing.flag === 'playing', `live-activity flag is "${playing.flag}" while playing`);
+    assert(playing.title && playing.title.length > 0, 'the media session has no title (the island would be blank)');
+    assert(playing.art > 0, 'the media session advertises no artwork');
+    assert(playing.state === 'playing', `media session state is "${playing.state}" while playing`);
+    await page.locator('.pb-mobile-play').click({ timeout: 6000 });
+    await page.waitForTimeout(900);
+    const paused = await read();
+    assert(paused.flag === 'paused' && paused.state === 'paused', `pause did not reach the live activity (${paused.flag}/${paused.state})`);
+    await page.locator('.pb-mobile-play').click({ timeout: 6000 });
+    await page.waitForTimeout(600);
+    return `"${playing.title}" · artwork ${playing.art} sizes · flags follow play/pause`;
+  });
+
+  await check('A dead engine can never leave a spinner rotating forever', async () => {
+    // Freeze the deck so it buffers and never plays: the ring must appear, then
+    // be cleared by the watchdog instead of spinning indefinitely.
+    await page.evaluate(() => { window.__YT.startDelay = 1e9; window.__YT.hang = true; window.__YT.decks.forEach((d) => { d.loadVideoById = () => d._set(3); }); });
+    await page.goto(BASE + '/#/playlist/playlist%3Adeep', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await page.evaluate(() => { window.__YT.decks.forEach((d) => { d.loadVideoById = () => { d.state = 3; }; d.playVideo = () => { d.state = 3; }; }); });
+    await page.locator('.track-row').nth(1).click();
+    await page.waitForTimeout(2000);
+    const during = await page.evaluate(() => document.querySelectorAll('.vinyl-spin').length);
+    assert(during > 0, 'a buffering track shows no loading state at all');
+    await page.waitForTimeout(14000);
+    const after = await page.evaluate(() => ({ spins: document.querySelectorAll('.vinyl-spin').length, busy: document.querySelector('.pb-mobile-play')?.getAttribute('aria-busy') }));
+    assert(after.spins === 0 && after.busy !== 'true', `still spinning after 16s on a dead stream (${after.spins} rings)`);
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return `spinner shown during buffer, cleared by watchdog (${after.spins} rings after 16s)`;
   });
   await ctx.close();
 }

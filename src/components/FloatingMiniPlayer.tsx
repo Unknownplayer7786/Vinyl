@@ -34,7 +34,11 @@ export default function FloatingMiniPlayer() {
   // shown straight away. Opened by the auto-mini logic while the tab is hidden =>
   // it docks as a capsule first, so a returning user is not greeted by a panel
   // sitting on top of the player bar.
-  const [expanded, setExpanded] = useState(true);
+  // Docked it stays a capsule — that is the Dynamic-Island behaviour the user
+  // asked for ("show it in my Dynamic Island"). A *manual* open (the bar button
+  // or the icon) still shows the full widget straight away; the automatic
+  // island that appears when a track starts stays collapsed and expands on tap.
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!active) { setExpanded(true); return; }
     // A manual open shows the widget immediately; the auto-open that happens
@@ -42,18 +46,41 @@ export default function FloatingMiniPlayer() {
     // right after the state flips, so this is resolved on the event).
   }, [active]);
   useEffect(() => {
+    if (!active) return;
+    // Esc closes the mini-player, but ONLY when it is the topmost surface: the
+    // sheet, a context menu or a modal owns Escape while it is open. (Swallowing
+    // Escape in the capture phase here used to break closing the full player.)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.full-player.open, .ctx-menu, .modal, .sheet, .palette, .command-palette')) return;
+      closeGuardRef.current = Date.now();
+      closeMiniPlayer();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active]);
+
+  useEffect(() => {
     const onOpened = (e: Event) => {
+      // detail.auto  = raised by playback (stay a capsule, like the OS island)
+      // detail.auto === false = the user pressed the mini-player button
       const auto = Boolean((e as CustomEvent).detail?.auto);
-      setExpanded(auto ? (typeof document !== 'undefined' && document.visibilityState === 'hidden' ? false : true) : true);
+      setExpanded(!auto);
     };
     window.addEventListener('vinyl:mini-player-opened', onOpened);
     return () => window.removeEventListener('vinyl:mini-player-opened', onOpened);
   }, []);
   const docked = isIsland && !pos;
+  const closeGuardRef = useRef(0);
   const collapseOrClose = () => {
     if (docked && expanded) { setExpanded(false); return; }
+    // Closing is final. The same tap bubbles to the container, whose
+    // "tap to expand" handler used to re-open the widget instantly — that is
+    // the bug where the mini-player refused to close.
+    closeGuardRef.current = Date.now();
     closeMiniPlayer();
   };
+  const recentlyClosed = () => Date.now() - closeGuardRef.current < 600;
 
   /** After the tab comes back (or the phone rotates) the pill re-reads its own
    *  geometry instead of trusting a rect measured while the page was hidden. */
@@ -162,7 +189,7 @@ export default function FloatingMiniPlayer() {
     if (d && e.pointerId === d.id) {
       dragRef.current = null;
       // A tap (no drag) on the docked capsule opens the widget.
-      if (!d.moved && docked && !expanded) setExpanded(true);
+      if (!d.moved && docked && !expanded && !recentlyClosed()) setExpanded(true);
     }
   };
 
@@ -182,7 +209,7 @@ export default function FloatingMiniPlayer() {
       role="region"
       aria-label="Floating Mini-Player"
       data-expanded={docked ? String(expanded) : undefined}
-      onClick={() => { if (docked && !expanded) setExpanded(true); }}
+      onClick={() => { if (docked && !expanded && !recentlyClosed()) setExpanded(true); }}
     >
       <div className="fpip-top">
         <div className={`fpip-disc ${snap.playing && !snap.loading ? 'spinning' : ''}`}>
@@ -193,8 +220,20 @@ export default function FloatingMiniPlayer() {
           <div className="fpip-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="fpip-sub">{lyricLine || (t ? t.artist : 'Pick a song to start')}</div>
         </div>
-        <span className="fpip-capsule-title" aria-hidden="true">{t ? t.title : 'Vinyl'}</span>
+        <span className="fpip-capsule-title">{t ? t.title : 'Vinyl'}</span>
         <span className="fpip-live-dot" aria-hidden="true" />
+        {/* The capsule is the Dynamic-Island form, so it needs its own dismiss:
+            tapping the body expands, the small × closes. */}
+        <button
+          type="button"
+          className="fpip-capsule-x"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); closeGuardRef.current = Date.now(); closeMiniPlayer(); }}
+          aria-label="Close mini-player"
+          title="Close mini-player"
+        >
+          <X size={12} />
+        </button>
         <div className={`fpip-wave ${snap.playing && !snap.loading ? 'live' : ''}`} aria-hidden="true">
           <span /><span /><span /><span />
         </div>

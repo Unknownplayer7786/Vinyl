@@ -191,7 +191,15 @@ export default function VinylTurntable({ track, playing, loading, duration, time
   // 100% -> +3.00° (outer edge of black vinyl rim, r = 0.943 R)
   // No track -> -4.50° (parked on external rest clip at r = 1.064 R)
   const progress = duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0;
-  const armDeg = track ? 17.5 - progress * 14.5 : -4.5;
+  // The arm follows the transport, exactly like a real turntable:
+  //   playing  -> stylus on the record, sweeping outward with the progress
+  //   paused   -> stylus lifted and swung back out to the rest clip
+  //   no track -> parked outside the platter
+  // Loading keeps it on the record (the needle stays down while buffering).
+  const armParked = -4.5;
+  const armOnRecord = 17.5 - progress * 14.5;
+  const armDeg = !track ? armParked : playing || loading ? armOnRecord : armParked;
+  const armState = !track ? 'parked' : playing || loading ? 'engaged' : 'paused';
 
   return (
     <div className={`fp-art-wrap ${showVinyl ? 'is-vinyl' : 'is-sleeve'}`}>
@@ -224,10 +232,11 @@ export default function VinylTurntable({ track, playing, loading, duration, time
 
           {/* Rotating S-tonearm riding strictly on the outer black vinyl border */}
           <svg
-            className={`fp-tonearm ${track && playing ? 'engaged' : track ? 'cued' : 'parked'}`}
+            className={`fp-tonearm ${armState}`}
             viewBox="0 0 100 100"
             aria-hidden="true"
             data-arm-deg={armDeg.toFixed(2)}
+            data-arm-state={armState}
             style={{ transform: `rotate(${armDeg.toFixed(3)}deg)` }}
           >
             <defs>

@@ -1206,7 +1206,8 @@ html[data-sheet-fallback="true"][data-sheet-dragging="true"] .nav-layer.sheet-op
   transition: transform .32s linear;
   filter: drop-shadow(0 7px 13px rgba(0,0,0,.58));
 }
-.fp-tonearm.parked { transition: transform .52s var(--ease-out); }
+.fp-tonearm.parked,
+.fp-tonearm.paused { transition: transform .52s var(--ease-out); }
 html[data-animations="false"] .fp-tonearm { transition: none; }
 .fp-mode-btn {
   position: absolute; left: 6px; bottom: 6px; z-index: 5;
@@ -1870,8 +1871,8 @@ html[data-animations="false"] .hero-spinner { animation-play-state: paused; }
   to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
 }
 .floating-pip.notch-island .fpip-top {
-  padding: 5px 10px 5px 6px; gap: 8px;
-  min-height: var(--island-h, 34px);
+  padding: 2px 8px 2px 4px; gap: 7px;
+  min-height: var(--island-h, 30px);
   display: grid; grid-template-columns: auto 1fr auto auto; align-items: center;
 }
 .floating-pip.notch-island .fpip-disc { width: 24px; height: 24px; padding: 3px; }
@@ -1879,6 +1880,34 @@ html[data-animations="false"] .hero-spinner { animation-play-state: paused; }
 .floating-pip.notch-island .fpip-btns,
 .floating-pip.notch-island .fpip-wave,
 .floating-pip.notch-island .fpip-bar { display: none; }
+/* THE ISLAND BAND: when the OS reports a notch / Dynamic Island, the docked
+   capsule sits in that band (measured --island-band) instead of floating 8px
+   below the toolbar — that is what makes it read as the island itself. */
+html[data-island="notch"] .floating-pip.notch-island {
+  top: max(0px, calc(var(--island-band, 34px) - 30px));
+  border-radius: 999px;
+}
+html[data-island="notch"] .floating-pip.notch-island.is-expanded {
+  top: calc(var(--island-band, 34px) + 6px);
+  border-radius: 20px;
+}
+/* A live activity is playing: the island keeps a subtle accent edge, exactly
+   like the OS live-activities do. */
+html[data-live-activity="playing"] .floating-pip.notch-island {
+  box-shadow: 0 12px 30px -8px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.16),
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* Dismiss affordance on the docked capsule (visible only when collapsed). */
+.fpip-capsule-x {
+  display: none; align-items: center; justify-content: center;
+  width: 22px; height: 22px; min-width: 22px; border-radius: 50%;
+  color: var(--muted); background: rgba(255,255,255,.08);
+  order: 9; flex: 0 0 auto;
+}
+.fpip-capsule-x:active { background: rgba(255,255,255,.18); color: var(--text); }
+.floating-pip.notch-island:not(.is-expanded) .fpip-capsule-x { display: inline-flex; }
+.floating-pip.notch-island.is-expanded .fpip-capsule-x { display: none; }
 .floating-pip.notch-island .fpip-live-dot {
   width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent) 70%, transparent);
@@ -2493,7 +2522,7 @@ html[data-platform="ios"] .vinyl-spin { animation: spin 1.1s linear infinite !im
 /* real Dynamic-Island-style capsule you can tap. It is deliberately    */
 /* bottom-docked above the player bar instead of pinned under the top   */
 /* bar: the old top position covered the header and felt like a glitch. */
-:root { --island-w: 178px; --island-h: 36px; }
+:root { --island-w: 168px; --island-h: 30px; }
 .floating-pip.notch-island {
   top: auto;
   bottom: calc(env(safe-area-inset-bottom, 0px) + var(--player-h, 62px) + var(--nav-h, 60px) + 22px);

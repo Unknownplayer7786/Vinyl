@@ -23,6 +23,7 @@ import { buildLocalSuggestions, diversifyMixTracks, canonicalArtist } from '../s
 import { DEFAULT_SETTINGS } from '../src/lib/defaults';
 
 import cssContract from './contracts/global-css.txt?raw';
+import liveActivityContract from './contracts/live-activity.txt?raw';
 const FILES: Record<string, string> = {
   'src/lib/api.ts': apiRaw,
   'src/player/controller.ts': controllerRaw,
@@ -43,6 +44,7 @@ const FILES: Record<string, string> = {
   'src/components/PlayerBar.tsx': playerBarRaw,
   'src/player/audio.ts': audioRaw,
   'src/components/Visualizer.tsx': visualizerRaw,
+  'src/lib/liveActivity.ts': liveActivityContract,
 };
 const src = (p: string) => {
   const body = FILES[p];
@@ -417,13 +419,38 @@ describe('platform capability + island contracts', () => {
     expect(bar).toContain('pb-mobile-play');
   });
 
-  it('docks the island collapsed and opens it on tap', () => {
-    // A manual open shows the widget straight away; folding back to the capsule
-    // is possible from the widget's chevron.
-    expect(island).toContain("const [expanded, setExpanded] = useState(true);");
-    expect(island).toContain("if (!d.moved && docked && !expanded) setExpanded(true);");
+  it('docks the island as a capsule, opens it on tap, and always closes', () => {
+    // Playback raises it collapsed (the Dynamic-Island form); a manual open via
+    // the bar button still shows the full widget.
+    expect(island).toContain("const [expanded, setExpanded] = useState(false);");
+    expect(island).toContain("const auto = Boolean((e as CustomEvent).detail?.auto);");
+    expect(island).toContain("setExpanded(!auto);");
+    expect(island).toContain("if (!d.moved && docked && !expanded && !recentlyClosed()) setExpanded(true);");
     expect(island).toContain("vinyl:mini-player-opened");
     expect(css).toContain('.floating-pip.notch-island .fpip-capsule-title');
+    // The capsule carries its own dismiss, and a close is never undone by the
+    // container's tap-to-expand handler (the "mini-player won't close" bug).
+    expect(island).toContain('fpip-capsule-x');
+    expect(island).toContain('closeGuardRef.current = Date.now();');
+    expect(css).toContain('.floating-pip.notch-island:not(.is-expanded) .fpip-capsule-x');
+  });
+
+  it('lifts the tonearm when paused and docks in the OS island band', () => {
+    const tt = src('src/components/VinylTurntable.tsx');
+    expect(tt).toContain("const armState = !track ? 'parked' : playing || loading ? 'engaged' : 'paused';");
+    expect(tt).toContain('data-arm-state={armState}');
+    const la = src('src/lib/liveActivity.ts');
+    expect(la).toContain('export function publishLiveActivity');
+    expect(la).toContain('export function applyIslandBand');
+    expect(la).toContain("root.dataset.liveActivity");
+    expect(css).toContain('html[data-island="notch"] .floating-pip.notch-island');
+  });
+
+  it('bounds every loading spinner with a watchdog', () => {
+    const ctl = src('src/player/controller.ts');
+    expect(ctl).toContain('private armLoadingWatchdog()');
+    expect(ctl).toContain('private clearLoadingWatchdog()');
+    expect(ctl).toContain('this.trackLoading(patch)');
   });
 
   it('closes an auto-opened island when the app comes back', () => {

@@ -4,6 +4,7 @@ import { AudioEngine } from './audio';
 import { YouTubeEngine, StalePlayback } from './youtube';
 import { ListenTracker } from './listen';
 import { library } from '../state/library';
+import { publishLiveActivity, applyIslandBand } from '../lib/liveActivity';
 import { toast } from '../state/toast';
 import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search } from '../lib/api';
 import { resolveAudiusStreamUrl, resolveJamendoStreamUrl } from '../lib/openmusic';
@@ -37,6 +38,10 @@ class PlayerController {
   private listeners = new Set<() => void>();
   private pollTimer: any = null;
   private playToken = 0;
+  /** Clears a spinner that no engine event ever resolved (dead CDN, Safari
+   *  audio element that never fires `playing`). Without this the ring in the
+   *  play button could rotate forever on a paused/dead track. */
+  private loadingWatchdog: any = null;
   /** Who asked for the track that is currently loaded — an engine error
    *  arriving later must be attributed to the same origin, or a user's own
    *  pick would be silently skipped. */
@@ -119,7 +124,9 @@ class PlayerController {
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   getSnapshot = (): PlayerSnapshot => this.state;
   private set(patch: Partial<PlayerSnapshot>) {
+    const wasLoading = this.state.loading;
     this.state = { ...this.state, ...patch };
+    if ('loading' in patch && Boolean(patch.loading) !== wasLoading) this.trackLoading(patch);
     this.listeners.forEach((fn) => fn());
   }
 
@@ -252,6 +259,21 @@ class PlayerController {
         artwork,
       });
       navigator.mediaSession.playbackState = this.state.playing ? 'playing' : 'paused';
+      // The island / notch / lock-screen surface reads the *system* media
+      // session, so the app flag has to follow it exactly — that is what lets
+      // the in-app capsule mirror the OS island and what the tests assert.
+      applyIslandBand();
+      publishLiveActivity({
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        artwork: t.thumbnail && !t.thumbnail.endsWith('.svg') ? t.thumbnail : undefined,
+        duration: this.state.duration || t.duration || 0,
+        position: this.state.time,
+        playing: this.state.playing && !this.state.loading,
+        canNext: true,
+        canPrev: true,
+      });
       const dur = this.state.duration || t.duration || 0;
       if (dur > 0 && typeof navigator.mediaSession.setPositionState === 'function') {
         const s = library.getSnapshot().settings;
@@ -890,6 +912,12 @@ class PlayerController {
   toggle() { if (this.state.playing) this.pause(); else this.resume(); }
   pause() {
     this.wantPlaying = false;
+    // An explicit pause is a *paused* live activity, never a frozen "playing"
+    // one: the island must show the pause immediately.
+    try {
+      if (typeof navigator !== 'undefined' && (navigator as any).mediaSession) (navigator as any).mediaSession.playbackState = 'paused';
+      if (typeof document !== 'undefined') document.documentElement.dataset.liveActivity = 'paused';
+    } catch { /* ignore */ }
     if (this.state.engine === 'audio') this.audio.pause();
     else if (this.state.engine === 'youtube') this.yt.pause();
     this.listen.pause(Date.now(), this.engineTime());
@@ -1010,6 +1038,49 @@ class PlayerController {
 
   private saveQueue() {
     saveJSON('queue', { ids: this.state.queue.map((t) => t.id), index: this.state.index });
+  }
+
+  /** A spinner is a promise: it must always end. Started on every `loading:true`
+   *  transition, cleared when the engine reports playing (or after the budget
+   *  for that engine runs out, which then behaves exactly like a real stall). */
+  private armLoadingWatchdog() {
+    if (typeof window === 'undefined') return;
+    if (this.loadingWatchdog) return;
+    // The YouTube iframe can legitimately take ~8s on a slow mobile link; a
+    // direct audio stream that has not started by then is not going to.
+    const budget = this.state.engine === 'youtube' ? 12000 : 9000;
+    this.loadingWatchdog = setTimeout(() => {
+      this.loadingWatchdog = null;
+      if (!this.state.loading) return;
+      if (!this.wantPlaying) { this.set({ loading: false, playing: false }); return; }
+      const track = this.state.current;
+      if (track && this.state.engine === 'youtube') {
+        // The deck exists but never confirmed sound: keep the user's intent,
+        // drop the endless ring, and let the poll/pip watch take over.
+        this.set({ loading: false });
+        return;
+      }
+      if (track) {
+        const token = this.playToken;
+        this.handleEngineEvent({ type: 'stalled-stream', time: this.engineTime() }, this.state.engine === 'youtube' ? 'youtube' : 'audio');
+        // If the recovery path also stalls, fail loudly instead of spinning.
+        setTimeout(() => {
+          if (token === this.playToken && this.state.loading) this.set({ loading: false });
+        }, 8000);
+      } else {
+        this.set({ loading: false });
+      }
+    }, budget);
+  }
+  private clearLoadingWatchdog() {
+    if (this.loadingWatchdog) { clearTimeout(this.loadingWatchdog); this.loadingWatchdog = null; }
+  }
+  /** Every state write goes through set(); that is the single place that knows
+   *  when a loading phase began and when it ended. */
+  private trackLoading(next: Partial<PlayerSnapshot>) {
+    if (!('loading' in next)) return;
+    if (next.loading) this.armLoadingWatchdog();
+    else this.clearLoadingWatchdog();
   }
 
   private startPolling() {
