@@ -291,7 +291,7 @@ export default function Home() {
         </div>
         <div className="hero-body">
           <h1>{greeting}</h1>
-          <p>{tasteLine}</p>
+          <p className="hero-p">{tasteLine}</p>
           <div className="hero-actions">
             <button className="btn" onClick={playHero} disabled={!heroTracks.length}>
               <Play size={17} fill="currentColor" /> {tasteReady ? (dailyMix ? 'Play your mix' : 'Play your picks') : 'Play trending'}
