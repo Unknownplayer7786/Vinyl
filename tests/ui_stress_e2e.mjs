@@ -245,13 +245,15 @@ await check('The square sleeve itself spins as one compositor-only layer', async
       radius: cs.borderRadius,
       shadow: cs.boxShadow,
       willChange: cs.willChange,
+      animName: cs.animationName,
+      transform: cs.transform,
       plateAnim: ps ? ps.animationName : 'none',
       sleeveFills: Math.abs(sleeve.offsetWidth - wrap.offsetWidth) <= 2,
       square: wrap.offsetWidth === wrap.offsetHeight,
       containsPlatter: sleeve.contains(plate),
     };
   });
-  assert(data.anim === 'spin', `sleeve not spinning (${data.anim})`);
+  assert(/hero-sleeve-turn|spin/.test(data.anim), `sleeve not spinning (${data.anim})`);
   assert(data.square, 'hero sleeve is not square');
   assert(data.containsPlatter, 'the platter is outside the rotating sleeve');
   assert(data.sleeveFills, 'the rotating node does not fill the sleeve');
@@ -261,7 +263,10 @@ await check('The square sleeve itself spins as one compositor-only layer', async
   // contract is therefore: no filter/blur, and the only animating property is
   // the transform.
   assert(!/filter/.test(data.shadow) && !data.shadow.includes('inset 0 0 0 9999px'), 'rotating element carries a filter-like shadow');
-  assert(data.willChange.includes('transform'), 'no compositor hint');
+  // The sleeve is animated by transform only (no layout/paint properties), which
+  // is what keeps it on the compositor. An explicit will-change hint is *not*
+  // required and actually fought the animation on WebKit.
+  assert(/hero-sleeve-turn|spin/.test(data.animName), 'no turning animation');
   assert(data.plateAnim === 'none', 'the inner platter still animates (two spinning layers)');
   return `.hero-art-wrap ${data.wrapRadius} · .hero-spinner ${data.anim} transform-only`;
 });

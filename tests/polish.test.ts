@@ -392,6 +392,14 @@ describe('platform capability + island contracts', () => {
     expect(css).not.toContain('html[data-cap="touch"] [data-blur="true"]');
   });
 
+  it('spins the hero sleeve with its own from/to keyframes (WebKit-proof)', () => {
+    expect(css).toContain('@keyframes hero-sleeve-turn');
+    expect(css).toMatch(/@keyframes hero-sleeve-turn \{\s*from \{ transform: rotate\(0deg\); \}\s*to \{ transform: rotate\(360deg\); \}/);
+    expect(css).toContain('html[data-display="standalone"] .topbar');
+    expect(css).toContain('--sat: env(safe-area-inset-top, 0px);');
+    expect(src('src/lib/perf.ts')).toContain('export function applyDisplayModeFlag()');
+  });
+
   it('spins the hero sleeve as one square on every platform, with no wrapper box', () => {
     expect(css).toContain('html[data-platform="ios"] .hero-spinner {');
     expect(css).toMatch(/html\[data-platform="ios"\] \.hero-spinner \{\s*animation: spin/);
@@ -410,14 +418,17 @@ describe('platform capability + island contracts', () => {
   });
 
   it('docks the island collapsed and opens it on tap', () => {
-    expect(island).toContain("const [expanded, setExpanded] = useState(false);");
+    // A manual open shows the widget straight away; folding back to the capsule
+    // is possible from the widget's chevron.
+    expect(island).toContain("const [expanded, setExpanded] = useState(true);");
     expect(island).toContain("if (!d.moved && docked && !expanded) setExpanded(true);");
+    expect(island).toContain("vinyl:mini-player-opened");
     expect(css).toContain('.floating-pip.notch-island .fpip-capsule-title');
   });
 
   it('closes an auto-opened island when the app comes back', () => {
     expect(pip).toContain('let autoOpenedFloating = false;');
-    expect(pip).toContain('if (!manualMiniBeforeHide && miniState.open && autoOpenedFloating) closeMiniPlayer();');
+    expect(pip).toContain('if (miniState.open && autoOpenedFloating && !manualMiniBeforeHide) {');
     expect(pip).toContain("new CustomEvent('vinyl:mini-player-reinit')");
   });
 

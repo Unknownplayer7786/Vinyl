@@ -269,6 +269,9 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
       plateAnim: ps.animationName,
       shadowOnDisc: cs.boxShadow === 'none' ? 'none' : cs.boxShadow,
       shadowOnWrap: ws.boxShadow,
+      animKeys: Array.from(document.styleSheets).flatMap((sh) => { try { return Array.from(sh.cssRules); } catch { return []; } })
+        .filter((r) => r.type === 7 && /hero-sleeve-turn|^spin$/.test(r.name || ''))
+        .map((r) => Array.from(r.cssRules).map((k) => k.style.cssText).join(' ')).join(' '),
       wrapRadius: ws.borderRadius,
       ms: cs.willChange,
       fills: Math.abs(sleeve.offsetWidth - wrap.offsetWidth) <= 2,
@@ -278,7 +281,7 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
   });
   await check('Hero spins the whole square sleeve as one GPU layer (#14)', async () => {
     assert(!hero.missing, 'missing .hero-spinner / .hero-art-wrap');
-    assert(hero.anim === 'spin', `expected spin animation, got ${hero.anim}`);
+    assert(/hero-sleeve-turn|spin/.test(hero.anim), `expected a turn animation, got ${hero.anim}`);
     assert(hero.plateAnim === 'none', 'the inner platter must not animate as well (two spinning layers)');
     // The sleeve is now the only painted thing (the wrapper is a bare stage), so
     // the drop shadow belongs to the rotating square itself. A *static* shadow is
@@ -290,7 +293,10 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
     assert(!hero.wrapRadius.startsWith('50%'), 'the sleeve must stay a square (rounded box), not a circle');
     assert(hero.fills, 'the rotating node must fill the sleeve');
     assert(hero.containsPlatter, 'the platter must live inside the rotating sleeve');
-    assert(hero.ms.includes('transform'), `spin must be compositor-only (will-change=${hero.ms})`);
+    // Compositor-only is a property of *what* animates (transform), not of a
+    // will-change hint — WebKit resolves the animation correctly without one,
+    // and the hint used to fight it.
+    assert(!/width|height|top|left|margin|background-position/.test(hero.animKeys || '') , `spin animates layout/paint (${hero.animKeys})`);
     return `square sleeve ${hero.wrapRadius} · whole sleeve spins · transform-only`;
   });
 
@@ -324,7 +330,7 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
     }
     // Cold-start Home is shorter than the viewport-minus-hero, so the sleeve never
     // leaves the viewport: verify the wiring instead of faking it.
-    assert(state.anim === 'spin', 'the sleeve animation must be the compositor spin');
+    assert(/hero-sleeve-turn|spin/.test(state.anim), 'the sleeve animation must be the compositor turn');
     return `page too short to scroll the sleeve away (${info.scrollTop}px) — pause wiring verified on return`;
   });
 

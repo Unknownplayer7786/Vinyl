@@ -282,18 +282,15 @@ console.log('\n── 4. Mini-player: survives app switching, opens from the isl
   await startTrack(page, 0);
 
   await check('Notch island opens on tap and collapses back to the pill', async () => {
+    // Playback may already have raised the widget (one click = widget); start
+    // from a clean slate so this check exercises the button itself.
+    if (await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))) {
+      await page.locator('.pb-right button[aria-label="Mini player"]').click();
+      await page.waitForTimeout(500);
+    }
     await page.locator('.pb-right button[aria-label="Mini player"]').click();
     await page.waitForSelector('.floating-pip.notch-island', { timeout: 8000 });
-    // It docks collapsed, like the OS island: tapping the capsule opens it.
-    const docked = await page.evaluate(() => {
-      const el = document.querySelector('.floating-pip');
-      const b = el.getBoundingClientRect();
-      return { w: Math.round(b.width), h: Math.round(b.height), cls: el.className };
-    });
-    assert(!/expanded/.test(docked.cls), 'the island opened itself instead of docking as a capsule');
-    assert(docked.w <= 200, `docked capsule is ${docked.w}px — not island sized`);
-    await page.locator('.floating-pip').click();
-    await page.waitForTimeout(600);
+    // One click on the mini-player button must show the widget itself.
     const expanded = await page.evaluate(() => {
       const el = document.querySelector('.floating-pip');
       const b = el.getBoundingClientRect();
@@ -330,6 +327,13 @@ console.log('\n── 4. Mini-player: survives app switching, opens from the isl
       document.dispatchEvent(new Event('visibilitychange'));
       window.dispatchEvent(new Event('focus'));
     });
+    // Start from a closed mini-player: this check is about an app switch never
+    // *leaving a ghost behind*, and the previous check left one open.
+    if (await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))) {
+      await page.locator('.pb-right button[aria-label="Mini player"]').click();
+      await page.waitForTimeout(400);
+    }
+    const beforeHide = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
     await hide();
     await page.waitForTimeout(1200);
     const whileAway = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
@@ -339,9 +343,21 @@ console.log('\n── 4. Mini-player: survives app switching, opens from the isl
       const el = document.querySelector('.floating-pip');
       return { present: Boolean(el), expanded: Boolean(el && /expanded/.test(el.className)) };
     });
-    assert(whileAway, 'the in-page mini-player was torn down while the tab was hidden');
-    assert(after.present, 'the mini-player disappeared after returning to the app');
-    // A second toggle must be able to close it (the stale-flag failure mode).
+    if (beforeHide) {
+      assert(whileAway, 'an open mini-player was torn down while the tab was hidden');
+      assert(after.present, 'the mini-player the user opened disappeared after returning to the app');
+    } else {
+      // The user had it closed: the auto-open may raise it while away, but it
+      // must be gone again on return (this is the "mini-player does not close"
+      // bug — a ghost pill sitting on the player bar).
+      assert(!after.present, 'a mini-player the user closed came back after returning to the app');
+    }
+    // The button must always be able to *close* a surface (the stale-flag
+    // failure mode left it unclosable). If nothing is open, open it first.
+    if (!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip'))))) {
+      await page.locator('.pb-right button[aria-label="Mini player"]').click();
+      await page.waitForTimeout(700);
+    }
     await page.locator('.pb-right button[aria-label="Mini player"]').click();
     await page.waitForTimeout(700);
     const closed = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
@@ -500,6 +516,7 @@ for (const [label, dev] of VIEWPORTS) {
         bar: box(bar),
         hero: box(hero),
         heroAnim: hero ? getComputedStyle(hero).animationName : 'none',
+        heroAnimState: hero ? getComputedStyle(hero).animationPlayState : 'none',
         nav: box(pick('.mobile-nav')),
         topbar: box(pick('.topbar')),
       };
@@ -507,7 +524,8 @@ for (const [label, dev] of VIEWPORTS) {
     assert(r.overflowX <= 0, `${r.overflowX}px horizontal overflow on ${label}`);
     assert(r.bar && r.bar.bottom <= r.vh + 1 && r.bar.y >= 0, `player bar outside the viewport (${JSON.stringify(r.bar)})`);
     assert(r.hero && r.hero.w > 60 && r.hero.h > 60, `hero sleeve too small (${JSON.stringify(r.hero)})`);
-    assert(r.heroAnim === 'spin', `hero sleeve is not turning (${r.heroAnim})`);
+    assert(/hero-sleeve-turn|spin/.test(r.heroAnim), `hero sleeve is not turning (${r.heroAnim})`);
+    assert(r.heroAnimState === 'running', `hero sleeve animation is ${r.heroAnimState}`);
     if (r.nav) assert(r.nav.bottom <= r.vh + 1, `bottom nav outside the viewport (${JSON.stringify(r.nav)})`);
     if (r.topbar) assert(r.topbar.y >= -1, `top bar off-screen (${JSON.stringify(r.topbar)})`);
     return `${r.vw}x${r.vh} · 0px overflow · bar ${r.bar.w}px · hero ${r.hero.w}px turning`;
@@ -545,8 +563,12 @@ for (const [label, dev] of VIEWPORTS) {
     // same button opens an OS PiP window, which cannot be asserted headlessly.
     const touchPhone = await page.evaluate(() => window.innerWidth <= 900);
     if (touchPhone) {
-    await page.locator('.pb-right button[aria-label="Mini player"]').dispatchEvent('click');
-    await page.waitForTimeout(900);
+    // Playback already raised the island (one click = widget), so only press the
+    // button when no surface is up — otherwise that press would close it.
+    if (!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip'))))) {
+      await page.locator('.pb-right button[aria-label="Mini player"]').dispatchEvent('click');
+      await page.waitForTimeout(900);
+    }
     const islandBox = await page.locator('.floating-pip').boundingBox();
     assert(islandBox, 'island did not open');
     assert(islandBox.y >= 0 && islandBox.y + islandBox.height <= (await page.evaluate(() => window.innerHeight)) + 1, 'island docked off-screen');
@@ -586,6 +608,89 @@ for (const [label, dev] of VIEWPORTS) {
     assert(acct.btnInView, 'the Connect button is outside the viewport');
     assert(errors.length === 0, `page errors: ${errors.slice(0, 2).join(' | ')}`);
     return `sheet ${fp.w}x${fp.h} · disc ${fp.disc}px · island ok · account hub ok`;
+  });
+  await ctx.close();
+}
+
+
+/* ================================================================= */
+console.log('\n── 10. iOS details: notch inset, turning sleeve, side-safe island');
+/* ------------------------------------------------------------------ */
+{
+  const { ctx, page, errors } = await newPage(devices['iPhone 13'], { autoMiniPlayer: true });
+
+  await check('The sleeve actually turns on iOS (not just "has an animation")', async () => {
+    await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.hero-spinner', { timeout: 15000 });
+    await page.waitForTimeout(700);
+    const a = await page.evaluate(() => getComputedStyle(document.querySelector('.hero-spinner')).transform);
+    await page.waitForTimeout(750);
+    const b = await page.evaluate(() => getComputedStyle(document.querySelector('.hero-spinner')).transform);
+    assert(a !== b, `the sleeve reported an animation but the transform never changed (${a})`);
+    const anim = await page.evaluate(() => getComputedStyle(document.querySelector('.hero-spinner')).animationName);
+    assert(/hero-sleeve-turn|spin/.test(anim), `unexpected animation ${anim}`);
+    return `transform moved · ${anim}`;
+  });
+
+  await check('Installed (home-screen) mode keeps the top bar out of the notch', async () => {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'standalone', { configurable: true, get: () => true });
+      document.documentElement.dataset.display = 'standalone';
+      // iOS reports the notch inset through env(safe-area-inset-top); the sheet
+      // exposes it as --sat so it can be emulated deterministically here.
+      document.documentElement.style.setProperty('--sat', '47px');
+    });
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(() => {
+      const bar = document.querySelector('.topbar');
+      const cs = getComputedStyle(bar);
+      const box = bar.getBoundingClientRect();
+      const inner = Array.from(bar.querySelectorAll('button, input, .search-bar'))
+        .filter((e) => e.getBoundingClientRect().height > 4 && e.getBoundingClientRect().width > 4);
+      const minTop = Math.min(...inner.map((e) => Math.round(e.getBoundingClientRect().top)));
+      return { paddingTop: parseFloat(cs.paddingTop), height: Math.round(box.height), minTop, topbarH: 60 };
+    });
+    assert(r.paddingTop >= 40, `top bar did not reserve the notch (padding-top ${r.paddingTop}px)`);
+    assert(r.minTop >= 40, `top-bar controls start at y=${r.minTop}, inside the notch area`);
+    return `notch ${r.paddingTop}px reserved · bar ${r.height}px · controls from y=${r.minTop}`;
+  });
+
+  await check('The island and the toast never cover the player-bar controls', async () => {
+    await page.evaluate(() => { document.documentElement.style.removeProperty('--sat'); delete document.documentElement.dataset.display; });
+    await page.goto(BASE + '/#/playlist/playlist%3Astress', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await startTrack(page, 0);
+    // A toast can be pushed by the auto mini-player: it must not sit on the bar.
+    await page.waitForTimeout(600);
+    const overlap = await page.evaluate(() => {
+      const pip = document.querySelector('.floating-pip');
+      const toast = document.querySelector('.toast');
+      const controls = document.querySelector('.pb-mobile-controls');
+      const queueBtn = document.querySelector('.pb-right button[aria-label="Queue"]');
+      const hit = (a, b) => Boolean(a && b) && !(a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right);
+      const pr = pip ? pip.getBoundingClientRect() : null;
+      const tr = toast ? toast.getBoundingClientRect() : null;
+      const cr = controls ? controls.getBoundingClientRect() : null;
+      const qr = queueBtn ? queueBtn.getBoundingClientRect() : null;
+      return {
+        pipOverControls: hit(pr, cr), pipOverQueue: hit(pr, qr),
+        toastOverControls: hit(tr, cr), toastOverQueue: hit(tr, qr),
+      };
+    });
+    assert(!overlap.pipOverControls && !overlap.pipOverQueue, `island overlaps the bar controls: ${JSON.stringify(overlap)}`);
+    assert(!overlap.toastOverControls && !overlap.toastOverQueue, `toast overlaps the bar controls: ${JSON.stringify(overlap)}`);
+    return 'island + toast clear of the transport';
+  });
+
+  await check('Single click on Play shows the vinyl widget', async () => {
+    const island = await page.evaluate(() => document.querySelector('.floating-pip')?.className || '');
+    assert(/floating-pip/.test(island), 'the island did not appear when playback started');
+    return island.replace('floating-pip ', '');
+  });
+
+  await check('No page errors from the iOS detail pass', async () => {
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return '0 page errors';
   });
   await ctx.close();
 }

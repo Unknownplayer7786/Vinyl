@@ -8,10 +8,14 @@ html[data-cap="touch"][data-blur="true"] .card
 html[data-cap="touch"] .ambient-bg span { animation: none !important; }
 
 /* HERO: one rotating square, no wrapper box */
+.hero-art-wrap { contain: layout paint; isolation: isolate; }
 .hero-art-wrap {
   border: 0;
   background: none;
   box-shadow: none;
+html[data-display="standalone"] .topbar,
+html[data-display="fullscreen"] .topbar {
+  height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
 html[data-platform="ios"] .hero-spinner {
   animation: spin 7.5s linear infinite !important;
 .hero-label { animation: none !important; }
@@ -26,3 +30,13 @@ margin-left: calc(var(--pb-play-w, 44px) / -2);
 
 /* ISLAND: docked capsule */
 .floating-pip.notch-island .fpip-capsule-title
+
+/* SLEEVE ROTATION: explicit from/to keyframes */
+@keyframes hero-sleeve-turn {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+--sat: env(safe-area-inset-top, 0px);
+html[data-display="standalone"] .topbar {
+html[data-platform="ios"] .hero-spinner {
+  animation: hero-sleeve-turn 7.5s linear infinite !important;

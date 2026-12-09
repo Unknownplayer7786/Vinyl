@@ -38,7 +38,7 @@ import { startListenRoom, getListenRoomSnapshot, useListenRoom } from './lib/lis
 import { initAutoMiniPlayer } from './lib/pip';
 import StartupSplash from './components/StartupSplash';
 import GlobalContextMenu from './components/GlobalContextMenu';
-import { initAdaptivePerfMonitor, syncPerfMode, deviceClass } from './lib/perf';
+import { initAdaptivePerfMonitor, syncPerfMode, deviceClass, applyDisplayModeFlag } from './lib/perf';
 import { warmStreamHosts } from './lib/api';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
@@ -59,6 +59,8 @@ function applyTheme() {
   root.dataset.cap = deviceClass() === 'desktop' ? 'full' : 'touch';
   root.style.setProperty('--accent', s.accent);
 }
+
+applyDisplayModeFlag();
 
 export default function App() {
   const route = useRoute();
@@ -110,6 +112,7 @@ export default function App() {
     const canRegister = typeof CSS !== 'undefined' && typeof (CSS as any).registerProperty === 'function';
     root.dataset.sheetFallback = canRegister ? 'false' : 'true';
     delete root.dataset.sheetDragging;
+    root.dataset.fullPlayer = ui.fullPlayerOpen ? 'true' : 'false';
     root.style.setProperty('--sheet-p', ui.fullPlayerOpen ? '1' : '0');
   }, [ui.fullPlayerOpen]);
   useEffect(() => {

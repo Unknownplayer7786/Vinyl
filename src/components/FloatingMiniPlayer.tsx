@@ -30,10 +30,25 @@ export default function FloatingMiniPlayer() {
   // back to the capsule. It never opens by itself — that is what used to cover
   // the player bar the moment a song started.
   const isIsland = Boolean(mini.notchStyle);
-  const [expanded, setExpanded] = useState(false);
+  // Opened by the user (the bar button or a tap on the island) => the widget is
+  // shown straight away. Opened by the auto-mini logic while the tab is hidden =>
+  // it docks as a capsule first, so a returning user is not greeted by a panel
+  // sitting on top of the player bar.
+  const [expanded, setExpanded] = useState(true);
   useEffect(() => {
-    if (!active) setExpanded(false);
+    if (!active) { setExpanded(true); return; }
+    // A manual open shows the widget immediately; the auto-open that happens
+    // while the tab is hidden docks as a capsule (the "opened" event arrives
+    // right after the state flips, so this is resolved on the event).
   }, [active]);
+  useEffect(() => {
+    const onOpened = (e: Event) => {
+      const auto = Boolean((e as CustomEvent).detail?.auto);
+      setExpanded(auto ? (typeof document !== 'undefined' && document.visibilityState === 'hidden' ? false : true) : true);
+    };
+    window.addEventListener('vinyl:mini-player-opened', onOpened);
+    return () => window.removeEventListener('vinyl:mini-player-opened', onOpened);
+  }, []);
   const docked = isIsland && !pos;
   const collapseOrClose = () => {
     if (docked && expanded) { setExpanded(false); return; }

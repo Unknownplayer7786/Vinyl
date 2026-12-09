@@ -42,6 +42,41 @@ export function applyPlatformFlag() {
   document.documentElement.dataset.platform = ios ? 'ios' : android ? 'android' : 'desktop';
 }
 
+/**
+ * `data-display="standalone|browser|fullscreen|minimal-ui"`.
+ *
+ * When Vinyl is added to an iOS/Android home screen (or run as a desktop app)
+ * there is no browser chrome, and with `viewport-fit=cover` the notch, the
+ * Dynamic Island and the home indicator belong to the page. CSS needs to know
+ * that to keep the top bar out from under them.
+ */
+export function applyDisplayModeFlag() {
+  if (typeof document === 'undefined') return;
+  const read = () => {
+    const nav = navigator as any;
+    let media = false;
+    try {
+      media = Boolean(
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+        window.matchMedia?.('(display-mode: fullscreen)').matches ||
+        window.matchMedia?.('(display-mode: minimal-ui)').matches,
+      );
+    } catch { /* matchMedia can throw on very old WebKit */ }
+    // `navigator.standalone` is the iOS-specific truth; the media query is the
+    // cross-platform one. Either is enough.
+    const standalone = (nav.standalone === true) || media ||
+      (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)').matches) ||
+      (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: fullscreen)').matches) ||
+      (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: minimal-ui)').matches);
+    document.documentElement.dataset.display = standalone ? 'standalone' : 'browser';
+  };
+  read();
+  try {
+    window.matchMedia?.('(display-mode: standalone)').addEventListener('change', read);
+    window.matchMedia?.('(display-mode: fullscreen)').addEventListener('change', read);
+  } catch { /* older Safari: the flag is read once at boot */ }
+}
+
 export function isMobileOrTouchDevice(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   if (isIOSDevice()) return true;

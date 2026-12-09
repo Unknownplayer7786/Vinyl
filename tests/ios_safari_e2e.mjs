@@ -90,7 +90,7 @@ await check('Hero sleeve spins on iOS without a blurred layer', async () => {
   // The sleeve must turn on iOS as well — the user explicitly asked for the
   // spinning square back on every platform. What is still forbidden on Apple
   // devices is a *blurred* animated layer, which the check above covers.
-  assert(/spin/.test(disc.anim), `hero does not spin on iOS (${disc.anim})`);
+  assert(/hero-sleeve-turn|spin/.test(disc.anim), `hero does not spin on iOS (${disc.anim})`);
   assert(/conic-gradient/.test(disc.grooveBg || ''), 'no painted groove highlight — record would look flat');
   return 'spinning sleeve · painted grooves · no blur layer';
 });

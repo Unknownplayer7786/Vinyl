@@ -4,6 +4,7 @@ import { library } from '../state/library';
 import { fetchLyrics, activeLineIndex } from './lyrics';
 import { formatTime } from './format';
 import { toast } from '../state/toast';
+import { deviceClass } from './perf';
 
 export interface MiniPlayerState {
   open: boolean;
@@ -23,6 +24,8 @@ let autoInitDone = false;
  *  for it, and a pill sitting on top of the player bar on the way back is
  *  exactly what felt like "the mini-player never closes". */
 let autoOpenedFloating = false;
+/** Mirrors the "did the user pause?" flag so a manual open can clear it. */
+const pausedByUserRef = { current: false };
 /** Watches the OS-owned window. Chrome/Safari sometimes close a Picture-in-
  *  Picture surface without firing `pagehide`/`leavepictureinpicture`, which
  *  used to leave Vinyl convinced the mini-player was still up — and that stale
@@ -422,19 +425,26 @@ export async function toggleMiniPlayer(silent = false): Promise<void> {
     return;
   }
 
-  const isTouchPhone = typeof window !== 'undefined' && window.innerWidth <= 900;
+  // Any screen that is *not* a phone gets a real floating window: the OS
+  // Document Picture-in-Picture on Chrome/Edge/Brave, the canvas video PiP on
+  // Safari (macOS included) — and the in-page widget as the last resort. Phones
+  // use the island, which is already always-on-top inside the app.
+  const isTouchPhone = typeof window !== 'undefined' && window.innerWidth <= 900 && deviceClass() !== 'desktop';
 
-  // Tier 1: Always-on-top OS Document Picture-in-Picture (Desktop Chrome / Edge / Brave / Opera)
-  if (!isTouchPhone && (await openDocPipWindow())) return;
+  if (!isTouchPhone) {
+    if (await openDocPipWindow()) return;
+    if (await openVideoPip()) return;
+  }
 
-  // Tier 2: Canvas-streamed HTMLVideoElement Picture-in-Picture (Desktop Safari)
-  if (!isTouchPhone && (await openVideoPip())) return;
-
-  // Tier 3: Universal In-Screen Dynamic-Island Notch / Draggable Floating Mini-Player
+  // Universal in-page Dynamic-Island Notch / draggable floating mini-player.
+  // It docks expanded, so the single click that opened it already shows the
+  // widget (on phones, where no OS window is available).
   setMiniState({ open: true, mode: 'floating', notchStyle: isTouchPhone });
   autoOpenedFloating = silent;
+  pausedByUserRef.current = false;
+  try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-opened', { detail: { auto: false } })); } catch { /* ignore */ }
   if (!silent) {
-    toast(isTouchPhone ? 'Notch Mini-Player active — drag anywhere' : 'Mini-Player pinned — drag anywhere on screen', 'info');
+    toast(isTouchPhone ? 'Notch Mini-Player active — tap it to open' : 'Mini-Player pinned — drag anywhere on screen', 'info');
   }
 }
 
@@ -498,12 +508,21 @@ export function initAutoMiniPlayer(): () => void {
     }
     // Returning to the tab.
     //
-    // 1. A surface the OS already closed is dropped (a stale flag used to block
+    // 1. A surface the auto-mini logic opened *while the page was hidden* is
+    //    closed again first: the user never asked for it, and on the way back it
+    //    would sit on top of the player bar.
+    if (miniState.open && autoOpenedFloating && !manualMiniBeforeHide) {
+      closeMiniPlayer();
+      manualMiniBeforeHide = false;
+      try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-resumed')); } catch { /* ignore */ }
+      return;
+    }
+    // 2. A surface the OS already closed is dropped (a stale flag used to block
     //    every later open).
     reconcileMiniState('tab-visible');
-    // 2. We closed the mini-player before leaving: it must come back closed,
-    //    not resurrected by the auto-open that ran while the page was hidden.
-    if (!manualMiniBeforeHide && miniState.open && autoOpenedFloating) closeMiniPlayer();
+    // A manual surface stays exactly where the user left it — it is only
+    // re-initialised below.
+    // (the auto-opened case was handled above)
     // 3. Otherwise the surface is re-initialised: the island re-reads its
     //    geometry, re-clamps into the viewport (the safe area can change after
     //    a rotation) and resumes its animation loop, which WebKit suspends
@@ -519,7 +538,27 @@ export function initAutoMiniPlayer(): () => void {
     triggerAutoMini();
   };
 
-  const uPlayer = player.subscribe(syncAutoArmVideo);
+  // A track starting is the one moment a mini-player is genuinely useful: the
+  // island appears so the record and the widget are available after a single
+  // click on Play. `playerPausedByUser` keeps it from popping back after the
+  // user explicitly paused or closed it.
+  let islandForTrack = '';
+  const syncIslandOnPlay = () => {
+    const s = library.getSnapshot().settings;
+    const snap = player.getSnapshot();
+    const id = snap.current?.id || '';
+    if (!s.autoMiniPlayer || !id || !snap.playing) return;
+    // One island per track: the record and the widget are one click away, and a
+    // pause/resume never resurrects a surface the user closed.
+    if (id === islandForTrack) return;
+    if (deviceClass() !== 'phone' || isMiniPlayerOpen() || miniState.open) { islandForTrack = id; return; }
+    // Never surprise the user while the full player is open.
+    if (document.querySelector('.full-player.open')) { islandForTrack = id; return; }
+    islandForTrack = id;
+    setMiniState({ open: true, mode: 'floating', notchStyle: true });
+    try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-opened', { detail: { auto: true } })); } catch { /* ignore */ }
+  };
+  const uPlayer = player.subscribe(() => { syncAutoArmVideo(); syncIslandOnPlay(); });
   const uLib = library.subscribe(() => {
     syncAutoArmVideo();
     if (!library.getSnapshot().settings.autoMiniPlayer && miniState.open && miniState.mode === 'floating') {
