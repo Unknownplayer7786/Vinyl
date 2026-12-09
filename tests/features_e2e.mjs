@@ -197,8 +197,14 @@ for (const [ename, engine] of ENGINES) {
     const seek = page.locator('input[aria-label="Seek"]').first();
     if (await seek.count()) {
       await seek.evaluate((el) => { el.value = '120'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
-      await page.waitForTimeout(700);
-      const clock = await page.evaluate(() => document.querySelector('.pb-progress .time, .fp-progress .time')?.textContent || '');
+      // Against the live site the stream itself resolves over the network, so give
+      // the clock a few seconds to tick before calling the seek broken.
+      let clock = '';
+      for (let i = 0; i < 24; i++) {
+        clock = await page.evaluate(() => document.querySelector('.pb-progress .time, .fp-progress .time')?.textContent || '');
+        if (clock && clock !== '0:00') break;
+        await page.waitForTimeout(250);
+      }
       assert(clock && clock !== '0:00', `seek did not move the clock (${clock})`);
     }
     assert(errors.length === 0, errors.slice(0, 2).join(' | '));
