@@ -1913,6 +1913,8 @@ html[data-island="flat"] .floating-pip.notch-island {
 }
 html[data-island="flat"] .floating-pip.notch-island.is-expanded {
   top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h, 56px) + 8px);
+  /* Same trap as the notch dock: a top anchor without this stretches the pill. */
+  bottom: auto;
   border-radius: 18px;
 }
 /* Desktop / tablet: a plain floating pill above the bar, no island pretence. */
@@ -1927,10 +1929,17 @@ html[data-island="bare"] .floating-pip.notch-island {
    below the toolbar — that is what makes it read as the island itself. */
 html[data-island="notch"] .floating-pip.notch-island {
   top: max(0px, calc(var(--island-band, 34px) - 30px));
+  /* MUST reset bottom: the base dock rule below anchors the pill with
+     `bottom: player + nav + 22px`. With both top and bottom set and no height,
+     the capsule stretched into a 350x530 px pill covering half the screen on
+     notched iPhones — the exact blob users reported. Top-anchored docks must
+     always clear the bottom anchor. */
+  bottom: auto;
   border-radius: 999px;
 }
 html[data-island="notch"] .floating-pip.notch-island.is-expanded {
   top: calc(var(--island-band, 34px) + 6px);
+  bottom: auto;
   border-radius: 20px;
 }
 /* A live activity is playing: the island keeps a subtle accent edge, exactly
@@ -1939,6 +1948,11 @@ html[data-live-activity="playing"] .floating-pip.notch-island {
   box-shadow: 0 12px 30px -8px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.16),
     0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
+
+/* Hard ceiling: the docked island is a capsule, not a panel. If a future rule
+   sets both top and bottom again, this keeps it a pill instead of a screen cover. */
+.floating-pip.notch-island:not(.is-expanded) { max-height: calc(var(--island-h, 30px) + 10px); }
+.floating-pip.notch-island.is-expanded { max-height: 132px; }
 
 /* Dismiss affordance on the docked capsule (visible only when collapsed). */
 .fpip-capsule-x {

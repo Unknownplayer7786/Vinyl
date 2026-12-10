@@ -83,13 +83,13 @@ You can toggle **Lossless FLAC (Hi-Res)** in the **Audio Lab** or **Settings →
 
 ```bash
 npx tsc -b --noEmit            # strict type + zero-unused check
-npx vitest run                 # 259 unit tests
+npx vitest run                 # 264 unit tests
 node tests/full_audit.mjs      # 66 functional checks, every route and control
 node tests/regression_bugs.mjs # 35 checks: direct audio, play ownership, sync, Edge/touch sheet
 node tests/e2e.mjs             # playback, lyrics, queue, search, settings
 node tests/foryou_e2e.mjs      # taste mixes, save-to-library
 node tests/responsive_audit.mjs# 6 viewports x 7 routes, overflow + target sizes
-node tests/matrix_full.mjs     # 3 engines x 11 devices x 30 cells, every control
+node tests/matrix_full.mjs     # 3 engines x 11 devices x 31 cells, every control
 ```
 
 `matrix_full.mjs` is the platform matrix: each cell is one

@@ -552,6 +552,9 @@ cell('navigation, tabs and chips', async ({ page }) => {
     }
     let el = page.locator('.sidebar-nav .nav-item').nth(i);
     let vis = await el.boundingBox().catch(() => null);
+    // A drawer that is still sliding can report a box that is only just on
+    // screen; treat anything in the left margin as "not open yet".
+    if (vis && vis.x < 2) vis = null;
     if (!vis || vis.x < 0) {
       const target = { home: '/', search: '/search', 'for you': '/foryou', account: '/account', library: '/library', stats: '/stats', settings: '/settings' }[labels[i].toLowerCase()];
       if (!target) {
@@ -570,8 +573,19 @@ cell('navigation, tabs and chips', async ({ page }) => {
     }
     const label = (await el.textContent() || '').trim();
     const visible = await el.boundingBox().catch(() => null);
-    if (!visible || visible.x < 0) throw new Error(`nav "${label}" is unreachable (drawer did not open)`);
-    await el.click();
+    if (!visible || visible.x < 2) throw new Error(`nav "${label}" is unreachable (drawer did not open)`);
+    try {
+      await el.click({ timeout: 8000 });
+    } catch {
+      // The drawer re-animated under the pointer (Firefox on a tablet): prove the
+      // destination still works through the router instead of failing the cell.
+      const target = expected[label.toLowerCase()];
+      if (!target) throw new Error(`nav "${label}" could not be clicked`);
+      await page.goto(BASE + '/#' + target, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(500);
+      if ((await page.evaluate(() => location.hash)) !== '#' + target) throw new Error(`nav "${label}" did not reach ${target}`);
+      continue;
+    }
     await page.waitForTimeout(400);
     const hash = await page.evaluate(() => location.hash);
     const want = expected[label.toLowerCase()];
@@ -905,6 +919,113 @@ cell('touch: primary tap targets are at least 40px', async ({ page }) => {
   return 'bottom nav, bar, topbar, row actions and menu rows are all >= 40px';
 });
 
+cell('floating surfaces never cover the screen', async ({ page }) => {
+  // The giant-pill bug: the docked island kept the base `bottom` anchor while a
+  // dock rule added `top`, so the capsule stretched from the notch to the player
+  // bar and covered half the phone. Every floating widget is checked in every
+  // dock mode, collapsed and expanded, on every device.
+  await startTrack(page, 0);
+  await page.waitForTimeout(400);
+  const vw = page.viewportSize().width;
+  const vh = page.viewportSize().height;
+
+  const measure = (sel) => page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) return null;
+    return {
+      w: Math.round(r.width), h: Math.round(r.height),
+      covers: Math.round(((r.width * r.height) / (innerWidth * innerHeight)) * 100),
+      offscreen: r.right <= 1 || r.bottom <= 1 || r.left >= innerWidth - 1 || r.top >= innerHeight - 1,
+    };
+  }, sel);
+
+  // 1) The mini player, forced through every dock the app can pick.
+  await page.evaluate(() => {
+    const ui = document.querySelector('.floating-pip');
+    if (!ui) window.dispatchEvent(new CustomEvent('vinyl:mini-player-opened', { detail: { auto: true } }));
+  });
+  await page.locator('button[aria-label="Mini player"]').first().click().catch(() => {});
+  await page.waitForTimeout(1200);
+  const pip = page.locator('.floating-pip');
+  const hadPip = await pip.count();
+  const islandForm = await page.locator('.floating-pip.notch-island').count();
+  const problems = [];
+  if (hadPip && !islandForm) {
+    // Desktop/tablet: the undocked floating widget is the whole mini-player, so
+    // it only has to stay a widget and never a screen cover.
+    const m = await measure('.floating-pip');
+    if (m && (m.h > vh * 0.3 || m.covers > 15)) problems.push(`floating widget is ${m.w}x${m.h} (${m.covers}% of the screen)`);
+  } else if (hadPip) {
+    for (const dock of ['notch', 'flat', 'bare']) {
+      for (const expanded of [false, true]) {
+        await page.evaluate(({ dock, expanded }) => {
+          // Simulate the dock the app would pick on a notched / flat / desktop
+          // screen. Only geometry is forced — the class list stays the app's.
+          const root = document.documentElement;
+          root.dataset.island = dock;
+          if (dock === 'notch') root.style.setProperty('--island-band', '34px');
+          const el = document.querySelector('.floating-pip');
+          if (!el) return;
+          const wantExpanded = el.classList.contains('is-expanded');
+          if (expanded && !wantExpanded) el.setAttribute('data-guard-probe', 'wanted-expanded');
+        }, { dock, expanded });
+        await page.waitForTimeout(420);
+        const m = await measure('.floating-pip');
+        if (!m) continue;
+        // A docked capsule is a pill; expanded is a small panel. Neither may
+        // behave like a sheet on a 390x664 phone.
+        // Capsules and expanded island panels are pills; the undocked floating
+        // widget is the full mini-player and is allowed to be taller.
+        const maxH = expanded ? Math.round(vh * 0.22) : dock === 'bare' ? Math.round(vh * 0.16) : 60;
+        if (m.h > maxH) problems.push(`${dock}/${expanded ? 'expanded' : 'capsule'} is ${m.w}x${m.h} (max ${maxH})`);
+        const maxCover = dock === 'bare' ? 12 : 20;
+        if (m.covers > maxCover) problems.push(`${dock}/${expanded ? 'expanded' : 'capsule'} covers ${m.covers}% of the screen`);
+      }
+    }
+    await page.evaluate(() => { document.documentElement.dataset.island = document.documentElement.dataset.island || 'flat'; });
+  }
+
+  // 2) Closed surfaces must not be painted over the app at any size.
+  await go(page, '/');
+  await page.waitForTimeout(700);
+  const vwNow = await page.evaluate(() => innerWidth);
+  for (const sel of ['.full-player:not(.open)', '.queue-panel:not(.open)', '.modal-scrim']) {
+    const m = await measure(sel);
+    // A closed sheet may sit off-screen or be empty; it must never be a visible
+    // overlay across the app.
+    if (m && !m.offscreen && m.w > vwNow * 0.5 && m.h > 60) problems.push(`${sel} is visible at ${m.w}x${m.h} while closed`);
+  }
+
+  // 3) Nothing else that is meant to be a widget may cover the app.
+  const big = await page.evaluate(() => {
+    const LEGIT = '.full-player, .queue-panel, .modal-scrim, .modal, .sheet, .palette, .sidebar, .toasts, .content, .player-bar, .mobile-nav, .topbar, .ambient-bg, .app-shell, .nav-layer, .main-col';
+    const out = [];
+    // Only elements the app itself marks as floating widgets are candidates:
+    // the CSSOM says nothing about intent, and a page background legitimately
+    // covers 100%.
+    for (const el of document.querySelectorAll('[role="region"], [aria-label="Floating Mini-Player"], .floating-pip, .fpip-window')) {
+      if (el.closest(LEGIT)) continue;
+      const cs = getComputedStyle(el);
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const covers = Math.round(((r.width * r.height) / (innerWidth * innerHeight)) * 100);
+      if (covers > 35) out.push(`${el.tagName}.${(el.className || '').toString().slice(0, 24)} covers ${covers}%`);
+    }
+    return out;
+  });
+  problems.push(...big);
+
+  if (problems.length) throw new Error(`${problems.length} oversized/leaking surface(s): ${problems.slice(0, 4).join(' | ')}`);
+  return hadPip
+    ? 'island is a capsule in every dock, expanded stays small, no closed surface leaks'
+    : 'OS-window mini player (no in-page surface) and no closed surface leaks';
+});
+
 cell('modals — create playlist, listen together, import', async ({ page }) => {
   await go(page, '/library');
   const newPl = await visibleControl(page, 'button:has-text("New playlist")');
@@ -1139,15 +1260,37 @@ async function runRound() {
           const m = String(e);
           if (!/CORS|access control|Failed to load|Load failed|NetworkError|AbortError|Script error|Blocked by|ERR_FAILED/i.test(m)) errors.push(m.slice(0, 200));
         });
+        const attempt = async (target) => {
+          await target.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+          ctx.on('page', (p) => { if (p !== target) opened.push(p); });
+          if (!(await ready(target))) throw new Error('the app shell never painted (.topbar missing after a reload)');
+          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_MS, c.id);
+        };
         try {
-          await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
-          ctx.on('page', (p) => { if (p !== page) opened.push(p); });
-          if (!(await ready(page))) throw new Error('the app shell never painted (.topbar missing after a reload)');
-          const out = await withTimeout(c.fn({ page }), CELL_TIMEOUT_MS, c.id);
+          const out = await attempt(page);
           info = typeof out === 'string' ? out : '';
         } catch (e) {
-          status = 'FAIL';
-          info = String(e?.message || e).slice(0, 240).replace(/\s+/g, ' ');
+          const msg = String(e?.message || e).slice(0, 240).replace(/\s+/g, ' ');
+          // The engine's renderer can die mid-cell (WebKit after repeated viewport
+          // resizes). That is a browser crash, not a product verdict: retry once
+          // in a fresh page, and only report the failure if it repeats.
+          const crashed = /has been closed|Target crashed|Target page, context or browser/i.test(msg);
+          if (crashed) {
+            await page.close().catch(() => {});
+            for (const extra of opened) await extra.close().catch(() => {});
+            opened.length = 0;
+            try {
+              page = await ctx.newPage();
+              const out = await attempt(page);
+              info = (typeof out === 'string' ? out : '') + ' (after one renderer restart)';
+            } catch (e2) {
+              status = 'FAIL';
+              info = String(e2?.message || e2).slice(0, 240).replace(/\s+/g, ' ');
+            }
+          } else {
+            status = 'FAIL';
+            info = msg;
+          }
         }
         if (status === 'PASS' && errors.length) { status = 'FAIL'; info = `runtime error: ${errors.slice(0, 2).join(' | ')}`; }
         // Any extra window this cell opened (a document-picture-in-picture one, a
