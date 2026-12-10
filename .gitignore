@@ -11,3 +11,4 @@ coverage
 *.log
 *.tsbuildinfo
 .matrix/
+tests/matrix_report*.json
