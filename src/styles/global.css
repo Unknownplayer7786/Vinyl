@@ -83,6 +83,11 @@ a { color: var(--accent); text-decoration: none; }
 .search-wrap { flex: 1; max-width: 560px; position: relative; }
 .search-input { width: 100%; height: 42px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); padding: 0 44px 0 42px; font-size: 14px; outline: none; transition: border .15s, box-shadow .15s; }
 .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Touch layouts hide the ⌘K chip (no keyboard), so the command palette gets a
+   real button inside the field — otherwise it was unreachable by finger. */
+.search-cmd-mobile { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 999px; color: var(--muted); }
+.search-cmd-mobile:active { background: var(--surface2); color: var(--text); }
+@media (min-width: 901px) { .search-cmd-mobile { display: none !important; } }
 .search-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .search-clear { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .suggestions { position: absolute; top: 48px; left: 0; right: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; z-index: 50; }
@@ -2439,9 +2444,12 @@ html[data-animations="false"] .fpip-disc.spinning .fpip-art { animation: none !i
     -webkit-backdrop-filter: none !important;
     padding: 0 8px !important;
   }
+  /* Touch-target floor for the compact row: 40px controls, 42px play. The row
+     has the width (892px here); the height grew 46 → 48px to fit them. */
+  :root { --player-h: 48px; }
   .player-bar .pb-controls { gap: 6px; }
-  .player-bar .play-btn { width: 38px; height: 38px; }
-  .player-bar .icon-btn { width: 34px; height: 34px; }
+  .player-bar .play-btn { width: 42px; height: 42px; }
+  .player-bar .icon-btn { width: 40px; height: 40px; }
   .pb-left .pb-art { width: 34px; height: 34px; }
   .pb-left .pb-title { font-size: 12.5px; }
   .pb-left .pb-artist { font-size: 10.5px; }

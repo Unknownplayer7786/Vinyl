@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Heart, MoreHorizontal, Play, Volume2 } from 'lucide-react';
 import type { Track } from '../lib/types';
 import { player, usePlayer } from '../player/controller';
@@ -8,6 +8,10 @@ import { kickStreamResolution } from '../lib/api';
 import TrackMenu from './TrackMenu';
 import Artwork from './Artwork';
 
+/** Long-press delay: iOS's own text-selection gesture starts around 500ms, so
+ *  opening a beat earlier wins the press instead of fighting the selection UI. */
+const LATE_PRESS_MS = 450;
+
 export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: { track: Track; index: number; onPlay?: () => void; onRemove?: () => void; showAlbum?: boolean }) {
   const snap = usePlayer();
   const lib = useLibrary();
@@ -15,12 +19,54 @@ export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: 
   const isCurrent = snap.current?.id === track.id;
   const liked = lib.liked.includes(track.id);
   const play = () => { if (onPlay) onPlay(); else player.playTrack(track); };
+
+  /**
+   * iOS/Android open the sheet menu with a long press — there is no right click.
+   * The press has to cancel if the finger moves (that is a scroll), and it must
+   * swallow the click that follows so a long press never starts the track.
+   */
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  // Time-bounded, not sticky: the flag only has to swallow the click that the
+  // long press itself generates. A sticky flag ate the user's *next* tap.
+  const suppressUntil = useRef(0);
+  const cancelPress = () => {
+    if (press.current) { clearTimeout(press.current.timer); press.current = null; }
+  };
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    cancelPress();
+    press.current = {
+      x: t.clientX,
+      y: t.clientY,
+      timer: setTimeout(() => {
+        press.current = null;
+        suppressUntil.current = Date.now() + 700;
+        try { navigator.vibrate?.(12); } catch { /* not supported */ }
+        setMenu({ x: t.clientX, y: t.clientY });
+      }, LATE_PRESS_MS),
+    };
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    if (!press.current) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - press.current.x) > 12 || Math.abs(t.clientY - press.current.y) > 12) cancelPress();
+  };
+  const handlePlay = () => {
+    // A press that opened the menu must not also play the song underneath it.
+    if (Date.now() < suppressUntil.current) { suppressUntil.current = 0; return; }
+    play();
+  };
   return (
     <>
       <div
         className={`track-row ${isCurrent ? 'playing' : ''}`}
         data-ctx-handled="true"
-        onClick={play}
+        onClick={handlePlay}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={cancelPress}
+        onTouchCancel={cancelPress}
         onMouseEnter={() => kickStreamResolution(track)}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }); }}
       >

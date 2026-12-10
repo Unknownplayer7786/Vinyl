@@ -752,6 +752,159 @@ cell('floating mini player', async ({ page }) => {
   return `in-page mini player: ${buttons} controls, opens and closes`;
 });
 
+cell('touch: long press opens the menu, tap still plays', async ({ page }) => {
+  await go(page, '/playlist/playlist%3Amatrix');
+  await page.waitForSelector('.track-row', { timeout: 20000 });
+  await page.waitForTimeout(600);
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+
+  if (!touch) {
+    // Pointer layouts have no long press; the same menu must open on right-click.
+    const row = page.locator('.track-row').first();
+    const box = await row.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+    await page.waitForSelector('.ctx-menu', { timeout: 8000 });
+    const items = await page.locator('.ctx-menu .ctx-item').count();
+    await page.keyboard.press('Escape');
+    return `pointer layout: right-click menu with ${items} items`;
+  }
+
+  // A previous cell may have left a track playing (the player state is restored),
+  // so the contract is "this press started no NEW playback", not "nothing plays".
+  const deckTime = () => page.evaluate(() => {
+    const d = window.__YT?.decks?.find((x) => x.state === 1);
+    return d ? d.t : -1;
+  });
+  const titleBefore = await page.evaluate(() => document.querySelector('.pb-title')?.textContent || '');
+  const timeBefore = await deckTime();
+
+  const row = page.locator('.track-row').first();
+  const box = await row.boundingBox();
+  const x = box.x + box.width * 0.45;
+  const y = box.y + box.height / 2;
+  // A real press: touchstart, hold past the 450ms threshold, touchend.
+  await page.evaluate(async ({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return;
+    const fire = (type, touches) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'touches', { value: touches });
+      Object.defineProperty(e, 'changedTouches', { value: touches });
+      el.dispatchEvent(e);
+    };
+    const pt = [{ clientX: x, clientY: y }];
+    fire('touchstart', pt);
+    await new Promise((r) => setTimeout(r, 700));
+    fire('touchend', []);
+  }, { x, y });
+  await page.waitForTimeout(700);
+  const items = await page.locator('.ctx-menu .ctx-item').count();
+  if (!items) throw new Error('a long press on a track row opened no menu (right-click-only menus are unreachable on a phone)');
+  const titleAfter = await page.evaluate(() => document.querySelector('.pb-title')?.textContent || '');
+  const timeAfter = await deckTime();
+  const changedTrack = titleAfter !== titleBefore;
+  const restarted = timeBefore >= 0 && timeAfter >= 0 && timeAfter < timeBefore - 1.5;
+  if (changedTrack || restarted) {
+    throw new Error(`the long press also started playback under the menu (${titleBefore} → ${titleAfter})`);
+  }
+  await page.touchscreen.tap(6, Math.round(page.viewportSize().height * 0.75));
+  await page.waitForTimeout(500);
+  if (await page.locator('.ctx-menu').count()) throw new Error('the menu did not close on an outside tap');
+  // …and a normal tap must still play: the suppression must not be sticky.
+  await page.locator('.track-row').first().tap();
+  await page.waitForTimeout(1200);
+  const nowPlaying = await page.evaluate(() => document.querySelector('.pb-title')?.textContent || '');
+  if (/nothing playing/i.test(nowPlaying)) throw new Error('a short tap no longer plays after a long press');
+  return `long press → ${items} menu items · short tap still plays`;
+});
+
+cell('touch: command palette reachable without a keyboard', async ({ page }) => {
+  await go(page, '/');
+  await page.waitForTimeout(700);
+  // WebKit reports zero touch points even for an iPhone profile, so decide from
+  // the rendered layout instead: the ⌘K chip is desktop chrome by definition.
+  const chip = page.locator('.search-kbd');
+  const touch = !(await chip.count()) || !(await chip.first().isVisible().catch(() => false));
+  const mobileBtn = page.locator('.search-cmd-mobile');
+  const chipVisible = (await chip.count()) ? await chip.first().isVisible().catch(() => false) : false;
+  const btnVisible = (await mobileBtn.count()) ? await mobileBtn.first().isVisible().catch(() => false) : false;
+
+  if (touch) {
+    if (!btnVisible) throw new Error('no tappable command-palette entry point on a touch layout (the ⌘K chip is desktop-only)');
+    const box = await mobileBtn.first().boundingBox();
+    if (!box || box.width < 40 || box.height < 40) throw new Error(`palette button is ${Math.round(box?.width)}x${Math.round(box?.height)}px, below the 40px touch minimum`);
+    await mobileBtn.first().tap();
+  } else {
+    if (!chipVisible) throw new Error('the ⌘K chip is missing on a pointer layout');
+    await page.keyboard.press('Control+k');
+  }
+  await page.waitForTimeout(700);
+  const palette = page.locator('[aria-label="Command palette"]');
+  if (!(await palette.count())) throw new Error('the command palette did not open');
+  await page.locator('.cmd-input, .palette input').first().fill('queue');
+  await page.waitForTimeout(500);
+  const results = await page.locator('.cmd-item').count();
+  if (!results) throw new Error('searching the palette produced no results');
+  if (touch) {
+    // Tap a point that is demonstrably outside the dialog — a short landscape
+    // viewport puts the modal over any fixed coordinate.
+    const pad = await page.evaluate(() => {
+      const d = document.querySelector('[aria-label="Command palette"]');
+      if (!d) return null;
+      const r = d.getBoundingClientRect();
+      const spots = [
+        [r.left / 2, r.top / 2],
+        [innerWidth - r.right / 2 || innerWidth - 8, r.top / 2],
+        [innerWidth / 2, Math.min(innerHeight - 4, r.bottom + (innerHeight - r.bottom) / 2)],
+        [innerWidth - 6, innerHeight - 6],
+      ];
+      for (const [x, y] of spots) {
+        if (x > 2 && y > 2 && (x < r.left || x > r.right || y < r.top || y > r.bottom)) return { x: Math.round(x), y: Math.round(y) };
+      }
+      return null;
+    });
+    if (!pad) throw new Error('the palette covers the whole viewport — there is nowhere to tap outside it');
+    await page.touchscreen.tap(pad.x, pad.y);
+  } else await page.keyboard.press('Escape');
+  await page.waitForTimeout(600);
+  if (await palette.count()) throw new Error('the palette did not close');
+  return `${touch ? 'tap' : 'keyboard'} opens it · ${results} results · closes`;
+});
+
+cell('touch: primary tap targets are at least 40px', async ({ page }) => {
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  if (!touch) return 'pointer layout: covered by the reflow cell';
+  const selectors = ['.mobile-nav button', '.player-bar .icon-btn', '.player-bar .play-btn', '.topbar button', '.track-row .icon-btn', '.ctx-menu .ctx-item'];
+  const problems = [];
+  for (const route of ['/', '/library', '/settings', '/playlist/playlist%3Amatrix']) {
+    await go(page, route);
+    await page.waitForTimeout(800);
+    if (route.includes('playlist')) {
+      await page.waitForSelector('.track-row', { timeout: 15000 }).catch(() => {});
+      const more = page.locator('.track-row .icon-btn[aria-label="More"]').first();
+      if (await more.count()) { await more.tap(); await page.waitForTimeout(500); }
+    }
+    const bad = await page.evaluate((sels) => {
+      const out = [];
+      for (const sel of sels) {
+        for (const el of document.querySelectorAll(sel)) {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          if (r.width < 1 || r.height < 1 || cs.visibility === 'hidden' || cs.display === 'none') continue;
+          if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+          if (r.width < 40 || r.height < 40) {
+            out.push(`${(el.getAttribute('aria-label') || el.textContent.trim().slice(0, 14) || el.tagName)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+          }
+        }
+      }
+      return out;
+    }, selectors);
+    for (const b of bad) problems.push(`${route} · ${b}`);
+  }
+  if (problems.length) throw new Error(`${problems.length} touch target(s) under 40px: ${problems.slice(0, 4).join(' | ')}`);
+  return 'bottom nav, bar, topbar, row actions and menu rows are all >= 40px';
+});
+
 cell('modals — create playlist, listen together, import', async ({ page }) => {
   await go(page, '/library');
   const newPl = await visibleControl(page, 'button:has-text("New playlist")');

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, X, Clock, TrendingUp } from 'lucide-react';
+import { Search, X, Clock, TrendingUp, Command } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { library } from '../state/library';
 import { useUI } from '../state/ui';
@@ -56,15 +56,29 @@ export default function SearchBar() {
       {value ? (
         <button className="search-clear icon-btn" style={{ width: 30, height: 30 }} onClick={() => { setValue(''); setSugg([]); }} aria-label="Clear"><X size={15} /></button>
       ) : (
-        <button
-          type="button"
-          className="search-kbd desktop-only"
-          onClick={() => ui.setCommandOpen(true)}
-          aria-label="Open command palette"
-          title="Quick command palette (Ctrl+K / ⌘K)"
-        >
-          ⌘K
-        </button>
+        // On a phone there is no keyboard and the chip is hidden by `.desktop-only`,
+        // which left the command palette unreachable by touch altogether. Touch
+        // layouts get the same trigger as a normal icon button.
+        <>
+          <button
+            type="button"
+            className="search-kbd desktop-only"
+            onClick={() => ui.setCommandOpen(true)}
+            aria-label="Open command palette"
+            title="Quick command palette (Ctrl+K / ⌘K)"
+          >
+            ⌘K
+          </button>
+          <button
+            type="button"
+            className="icon-btn search-cmd-mobile mobile-only"
+            onClick={() => ui.setCommandOpen(true)}
+            aria-label="Open command palette"
+            title="Command palette"
+          >
+            <Command size={16} />
+          </button>
+        </>
       )}
       {showDropdown && (
         <div className="suggestions">
