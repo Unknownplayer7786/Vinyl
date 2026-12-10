@@ -5,8 +5,8 @@
  *   - the player bar's transport is centred and nothing overflows
  *   - High performance mode never turns the UI into a glitch fest on a phone
  *   - the home sleeve spins as one square (and is painted, not composited, on iOS)
- *   - the mini-player survives leaving and returning to the app, and the notch
- *     island opens on tap and collapses back to the pill
+ *   - the mini-player survives leaving and returning to the app, and the bar
+ *     button opens one plain pill that always closes
  *   - the full-player vinyl turns while playing and holds still while loading
  *   - no runtime errors, no horizontal overflow, no tiny touch targets
  *
@@ -276,44 +276,38 @@ for (const [label, dev] of [['Desktop', { viewport: { width: 1440, height: 900 }
 }
 
 /* ================================================================= */
-console.log('\n── 4. Mini-player: survives app switching, opens from the island');
+console.log('\n── 4. Mini-player: survives app switching, opens as a closable pill');
 {
   const { ctx, page, errors } = await newPage(devices['iPhone 13'], { autoMiniPlayer: true });
   await startTrack(page, 0);
 
-  await check('Notch island opens on tap and collapses back to the pill', async () => {
-    // Playback may already have raised the widget (one click = widget); start
-    // from a clean slate so this check exercises the button itself.
-    if (await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))) {
-      await page.locator('.pb-right button[aria-label="Mini player"]').click();
-      await page.waitForTimeout(500);
+  await check('Mini-player opens from the bar button as a plain, closable pill', async () => {
+    // Batch 11: the docked notch island is gone. Asking for the mini player
+    // must give one ordinary pill — never a capsule, never a widget that
+    // cannot be closed (the bug users hit when the app was maximised).
+    const count = () => page.evaluate(() => document.querySelectorAll('.floating-pip').length);
+    if (await count()) {
+      await page.locator('.floating-pip button[aria-label="Close mini-player"]').click().catch(() => {});
+      await page.waitForTimeout(600);
     }
+    assert((await count()) === 0, 'a mini-player was already up and could not be dismissed');
     await page.locator('.pb-right button[aria-label="Mini player"]').click();
-    await page.waitForSelector('.floating-pip.notch-island', { timeout: 8000 });
-    // One click on the mini-player button must show the widget itself.
-    const expanded = await page.evaluate(() => {
+    await page.locator('.pb-right button[aria-label="Mini player"]').click({ timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(1400);
+    if (!(await count())) return 'OS picture-in-picture window taken instead (no in-page surface)';
+    const pill = await page.evaluate(() => {
       const el = document.querySelector('.floating-pip');
-      const b = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
-      return { w: Math.round(b.width), cls: el.className, radius: cs.borderRadius };
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), vh: innerHeight, island: /notch-island/.test(el.className) };
     });
-    assert(/expanded/.test(expanded.cls), 'tapping the mini-player did not open the island widget');
-    assert(expanded.w > 240, `opened widget is only ${expanded.w}px wide`);
-    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
-    await page.waitForTimeout(500);
-    const collapsed = await page.evaluate(() => {
-      const el = document.querySelector('.floating-pip');
-      if (!el) return null;
-      const b = el.getBoundingClientRect();
-      return { w: Math.round(b.width), h: Math.round(b.height), cls: el.className };
-    });
-    assert(collapsed, 'collapsing closed the widget entirely instead of shrinking it to the island');
-    assert(collapsed.w <= 190, `collapsed pill is ${collapsed.w}px — not island sized`);
-    await page.locator('.floating-pip').click();
-    await page.waitForTimeout(450);
-    const reopened = await page.evaluate(() => document.querySelector('.floating-pip')?.className || '');
-    assert(/expanded/.test(reopened), 'tapping the collapsed island did not reopen the widget');
-    return `${collapsed.w}px pill ⇄ ${expanded.w}px widget`;
+    assert(!pill.island, 'the pill still carries the notch-island capsule class');
+    assert(pill.h < pill.vh * 0.3, `the pill is ${pill.h}px tall on a ${pill.vh}px screen`);
+    await page.locator('.floating-pip button[aria-label="Close mini-player"]').click();
+    await page.waitForTimeout(800);
+    assert((await count()) === 0, 'the pill could not be closed from the bar on a phone');
+    await page.waitForTimeout(1000);
+    assert((await count()) === 0, 'the pill reopened itself after closing');
+    return `pill ${pill.w}x${pill.h} · closes and stays closed`;
   });
 
   await check('Leaving the app and coming back never leaves a ghost mini-player', async () => {
@@ -531,7 +525,7 @@ for (const [label, dev] of VIEWPORTS) {
     return `${r.vw}x${r.vh} · 0px overflow · bar ${r.bar.w}px · hero ${r.hero.w}px turning`;
   });
 
-  await check(`${label}: full player + island + account hub all work`, async () => {
+  await check(`${label}: full player + mini-player + account hub all work`, async () => {
     // Back to the seeded playlist so a real track row can be tapped.
     await page.goto(BASE + '/#/playlist/playlist%3Astress', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.track-row', { timeout: 20000 });
@@ -559,27 +553,26 @@ for (const [label, dev] of VIEWPORTS) {
     await page.locator('.full-player.open .fp-header button[aria-label="Close"]').click();
     await page.waitForTimeout(400);
 
-    // island — only present on touch phones; on desktop-class viewports the
-    // same button opens an OS PiP window, which cannot be asserted headlessly.
+    // mini-player — an ordinary pill on demand. Playback alone must never
+    // raise an in-page surface any more (batch 11 removed the notch island);
+    // on desktop-class viewports the same button opens an OS PiP window,
+    // which cannot be asserted headlessly.
     const touchPhone = await page.evaluate(() => window.innerWidth <= 900);
     if (touchPhone) {
-    // Playback already raised the island (one click = widget), so only press the
-    // button when no surface is up — otherwise that press would close it.
-    if (!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip'))))) {
+      assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'playback raised an in-page widget by itself');
       await page.locator('.pb-right button[aria-label="Mini player"]').dispatchEvent('click');
-      await page.waitForTimeout(900);
-    }
-    const islandBox = await page.locator('.floating-pip').boundingBox();
-    assert(islandBox, 'island did not open');
-    assert(islandBox.y >= 0 && islandBox.y + islandBox.height <= (await page.evaluate(() => window.innerHeight)) + 1, 'island docked off-screen');
-    await page.locator('.floating-pip').click();
-    await page.waitForTimeout(450);
-    const opened = await page.evaluate(() => /expanded/.test(document.querySelector('.floating-pip')?.className || ''));
-    assert(opened, 'the island did not open its widget on tap');
-    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
-    await page.waitForTimeout(300);
-    await page.locator('.pb-right button[aria-label="Mini player"]').click();
-    await page.waitForTimeout(400);
+      await page.waitForTimeout(1000);
+      if (await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))) {
+        const pillBox = await page.locator('.floating-pip').boundingBox();
+        const vh = await page.evaluate(() => window.innerHeight);
+        assert(pillBox && pillBox.y >= 0 && pillBox.y + pillBox.height <= vh + 1, 'the pill docked off-screen');
+        assert(pillBox.height < vh * 0.3, `the pill is ${Math.round(pillBox.height)}px tall on a ${vh}px screen`);
+        await page.locator('.floating-pip button[aria-label="Close mini-player"]').click();
+        await page.waitForTimeout(700);
+        assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'the pill could not be closed');
+        await page.waitForTimeout(900);
+        assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'the pill came back after closing');
+      }
     }
 
     // account hub: one page, two tabs, retractable guide, errors next to the control
@@ -614,7 +607,7 @@ for (const [label, dev] of VIEWPORTS) {
 
 
 /* ================================================================= */
-console.log('\n── 10. iOS details: notch inset, turning sleeve, side-safe island');
+console.log('\n── 10. iOS details: notch inset, turning sleeve, OS media surface');
 /* ------------------------------------------------------------------ */
 {
   const { ctx, page, errors } = await newPage(devices['iPhone 13'], { autoMiniPlayer: true });
@@ -682,10 +675,15 @@ console.log('\n── 10. iOS details: notch inset, turning sleeve, side-safe is
     return 'island + toast clear of the transport';
   });
 
-  await check('Single click on Play shows the vinyl widget', async () => {
-    const island = await page.evaluate(() => document.querySelector('.floating-pip')?.className || '');
-    assert(/floating-pip/.test(island), 'the island did not appear when playback started');
-    return island.replace('floating-pip ', '');
+  await check('Single click on Play raises no in-page widget (OS surface only)', async () => {
+    const state = await page.evaluate(() => ({
+      pip: document.querySelectorAll('.floating-pip').length,
+      live: document.documentElement.dataset.liveActivity || null,
+      playing: navigator.mediaSession?.playbackState || null,
+    }));
+    assert(state.pip === 0, 'playback still raises an in-page widget — the island is back');
+    assert(state.live === 'playing' || state.playing === 'playing', `the OS media surface shows nothing (${state.live}/${state.playing})`);
+    return `no widget · live-activity=${state.live} · mediaSession=${state.playing}`;
   });
 
   await check('No page errors from the iOS detail pass', async () => {

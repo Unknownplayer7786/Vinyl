@@ -735,35 +735,32 @@ cell('floating mini player', async ({ page }) => {
     return `OS picture-in-picture window opens and closes (${info.nodes} node(s) inside)`;
   }
 
-  const state = () => page.evaluate(() => {
-    const el = document.querySelector('.floating-pip');
-    if (!el) return 'closed';
-    return el.classList.contains('is-expanded') ? 'expanded' : 'capsule';
-  });
-  if (await page.locator('.floating-pip.notch-island').count()) {
-    if ((await state()) === 'capsule') {
-      const box = await page.locator('.floating-pip').first().boundingBox();
-      await page.mouse.click(box.x + Math.min(60, box.width / 2), box.y + box.height / 2);
-      await page.waitForTimeout(800);
-    }
-    if ((await state()) === 'capsule') throw new Error('tapping the island capsule did not expand it');
-    const fold = page.locator('.floating-pip button[aria-label*="Collapse" i]').first();
-    if (await fold.count()) {
-      await fold.click();
-      await page.waitForTimeout(700);
-      if ((await state()) !== 'capsule') throw new Error('folding back did not return to the capsule');
-    }
-    await page.evaluate(() => document.querySelector('.floating-pip')?.querySelector('button[aria-label*="Close" i]')?.click());
-    await page.waitForTimeout(800);
-    if (await pipCount()) throw new Error('the island could not be closed');
-    return 'in-page island: capsule expands, folds back and closes';
+  // Batch 11: there is no docked island any more. The fallback surface is one
+  // plain pill — it must render, keep its controls, and always close (that was
+  // the bug: an unclosable mini-player once the app was maximised).
+  if (await page.locator('.notch-island, .fpip-capsule-x').count()) {
+    throw new Error('an in-page Dynamic-Island capsule is still rendered');
   }
+  const pill = await page.evaluate(() => {
+    const el = document.querySelector('.floating-pip');
+    const r = el.getBoundingClientRect();
+    return {
+      w: Math.round(r.width), h: Math.round(r.height), vh: innerHeight,
+      expanded: el.classList.contains('is-expanded'),
+      close: Boolean(el.querySelector('button[aria-label="Close mini-player"]')),
+    };
+  });
+  if (pill.expanded) throw new Error('the pill still uses the expand/collapse capsule state machine');
+  if (pill.h >= pill.vh * 0.3) throw new Error(`the pill covers ${Math.round((pill.h / pill.vh) * 100)}% of the screen height`);
+  if (!pill.close) throw new Error('the pill has no close button');
   const buttons = await page.locator('.floating-pip button').count();
   if (buttons < 2) throw new Error(`the in-page mini player only has ${buttons} control(s)`);
-  await page.evaluate(() => document.querySelector('.floating-pip')?.querySelector('button[aria-label*="Close" i]')?.click());
+  await page.locator('.floating-pip button[aria-label="Close mini-player"]').click();
   await page.waitForTimeout(800);
   if (await pipCount()) throw new Error('the in-page mini player could not be closed');
-  return `in-page mini player: ${buttons} controls, opens and closes`;
+  await page.waitForTimeout(1000);
+  if (await pipCount()) throw new Error('the in-page mini player came back after being closed');
+  return `in-page pill ${pill.w}x${pill.h}: ${buttons} controls, closes and stays closed`;
 });
 
 cell('touch: long press opens the menu, tap still plays', async ({ page }) => {
@@ -942,50 +939,23 @@ cell('floating surfaces never cover the screen', async ({ page }) => {
     };
   }, sel);
 
-  // 1) The mini player, forced through every dock the app can pick.
-  await page.evaluate(() => {
-    const ui = document.querySelector('.floating-pip');
-    if (!ui) window.dispatchEvent(new CustomEvent('vinyl:mini-player-opened', { detail: { auto: true } }));
-  });
+  // 1) The mini player — one plain pill. The docked-island variants this cell
+  //    used to sweep no longer exist, so the contract is now: whenever the pill
+  //    is on screen it stays a widget (never a sheet) and it always closes.
   await page.locator('button[aria-label="Mini player"]').first().click().catch(() => {});
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1400);
   const pip = page.locator('.floating-pip');
-  const hadPip = await pip.count();
-  const islandForm = await page.locator('.floating-pip.notch-island').count();
   const problems = [];
-  if (hadPip && !islandForm) {
-    // Desktop/tablet: the undocked floating widget is the whole mini-player, so
-    // it only has to stay a widget and never a screen cover.
+  if (await pip.count()) {
     const m = await measure('.floating-pip');
-    if (m && (m.h > vh * 0.3 || m.covers > 15)) problems.push(`floating widget is ${m.w}x${m.h} (${m.covers}% of the screen)`);
-  } else if (hadPip) {
-    for (const dock of ['notch', 'flat', 'bare']) {
-      for (const expanded of [false, true]) {
-        await page.evaluate(({ dock, expanded }) => {
-          // Simulate the dock the app would pick on a notched / flat / desktop
-          // screen. Only geometry is forced — the class list stays the app's.
-          const root = document.documentElement;
-          root.dataset.island = dock;
-          if (dock === 'notch') root.style.setProperty('--island-band', '34px');
-          const el = document.querySelector('.floating-pip');
-          if (!el) return;
-          const wantExpanded = el.classList.contains('is-expanded');
-          if (expanded && !wantExpanded) el.setAttribute('data-guard-probe', 'wanted-expanded');
-        }, { dock, expanded });
-        await page.waitForTimeout(420);
-        const m = await measure('.floating-pip');
-        if (!m) continue;
-        // A docked capsule is a pill; expanded is a small panel. Neither may
-        // behave like a sheet on a 390x664 phone.
-        // Capsules and expanded island panels are pills; the undocked floating
-        // widget is the full mini-player and is allowed to be taller.
-        const maxH = expanded ? Math.round(vh * 0.22) : dock === 'bare' ? Math.round(vh * 0.16) : 60;
-        if (m.h > maxH) problems.push(`${dock}/${expanded ? 'expanded' : 'capsule'} is ${m.w}x${m.h} (max ${maxH})`);
-        const maxCover = dock === 'bare' ? 12 : 20;
-        if (m.covers > maxCover) problems.push(`${dock}/${expanded ? 'expanded' : 'capsule'} covers ${m.covers}% of the screen`);
-      }
-    }
-    await page.evaluate(() => { document.documentElement.dataset.island = document.documentElement.dataset.island || 'flat'; });
+    if (m && (m.h > vh * 0.3 || m.covers > 15)) problems.push(`mini-player is ${m.w}x${m.h} (${m.covers}% of the screen)`);
+    const classes = await page.evaluate(() => document.querySelector('.floating-pip')?.className || '');
+    if (/notch-island|is-expanded/.test(classes)) problems.push(`mini-player still wears the island class: ${classes}`);
+    await page.evaluate(() => document.querySelector('.floating-pip button[aria-label="Close mini-player"]')?.click());
+    await page.waitForTimeout(900);
+    if (await pip.count()) problems.push('the mini-player pill could not be closed');
+    await page.waitForTimeout(1000);
+    if (await pip.count()) problems.push('the mini-player pill came back after being closed');
   }
 
   // 2) Closed surfaces must not be painted over the app at any size.
@@ -1021,9 +991,7 @@ cell('floating surfaces never cover the screen', async ({ page }) => {
   problems.push(...big);
 
   if (problems.length) throw new Error(`${problems.length} oversized/leaking surface(s): ${problems.slice(0, 4).join(' | ')}`);
-  return hadPip
-    ? 'island is a capsule in every dock, expanded stays small, no closed surface leaks'
-    : 'OS-window mini player (no in-page surface) and no closed surface leaks';
+  return 'mini-player stays a closable widget, no closed surface leaks';
 });
 
 cell('modals — create playlist, listen together, import', async ({ page }) => {

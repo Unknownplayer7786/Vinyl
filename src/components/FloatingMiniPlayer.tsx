@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipForward, Maximize2, X, ChevronUp } from 'lucide-react';
+import { Play, Pause, SkipForward, Maximize2, X } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useSettings } from '../state/library';
 import { useUI } from '../state/ui';
@@ -24,27 +24,13 @@ export default function FloatingMiniPlayer() {
   const [synced, setSynced] = useState<{ time: number; text: string }[]>([]);
   const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
 
-  const active = mini.open && mini.mode === 'floating';
-  // The island docks as a small capsule (like the iOS Dynamic Island / the
-  // Android live-media chip). Tapping it opens the widget; the chevron folds it
-  // back to the capsule. It never opens by itself — that is what used to cover
-  // the player bar the moment a song started.
-  const isIsland = Boolean(mini.notchStyle);
-  // Opened by the user (the bar button or a tap on the island) => the widget is
-  // shown straight away. Opened by the auto-mini logic while the tab is hidden =>
-  // it docks as a capsule first, so a returning user is not greeted by a panel
-  // sitting on top of the player bar.
-  // Docked it stays a capsule — that is the Dynamic-Island behaviour the user
-  // asked for ("show it in my Dynamic Island"). A *manual* open (the bar button
-  // or the icon) still shows the full widget straight away; the automatic
-  // island that appears when a track starts stays collapsed and expands on tap.
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (!active) { setExpanded(true); return; }
-    // A manual open shows the widget immediately; the auto-open that happens
-    // while the tab is hidden docks as a capsule (the "opened" event arrives
-    // right after the state flips, so this is resolved on the event).
-  }, [active]);
+  // The docked Dynamic-Island capsule is gone: it could not be closed reliably
+  // once the app was maximised, so the mini-player no longer draws itself into
+  // the notch at all. The only in-page surface left is the floating pill the
+  // user drags out deliberately; background playback plus the OS media controls
+  // (lock screen / Dynamic Island / notification, via the Media Session API)
+  // are what cover "keep playing with the app minimised".
+  const active = mini.open && mini.mode === 'floating' && Boolean(mini.dragged);
   useEffect(() => {
     if (!active) return;
     // Esc closes the mini-player, but ONLY when it is the topmost surface: the
@@ -60,27 +46,7 @@ export default function FloatingMiniPlayer() {
     return () => window.removeEventListener('keydown', onKey);
   }, [active]);
 
-  useEffect(() => {
-    const onOpened = (e: Event) => {
-      // detail.auto  = raised by playback (stay a capsule, like the OS island)
-      // detail.auto === false = the user pressed the mini-player button
-      const auto = Boolean((e as CustomEvent).detail?.auto);
-      setExpanded(!auto);
-    };
-    window.addEventListener('vinyl:mini-player-opened', onOpened);
-    return () => window.removeEventListener('vinyl:mini-player-opened', onOpened);
-  }, []);
-  const docked = isIsland && !pos;
   const closeGuardRef = useRef(0);
-  const collapseOrClose = () => {
-    if (docked && expanded) { setExpanded(false); return; }
-    // Closing is final. The same tap bubbles to the container, whose
-    // "tap to expand" handler used to re-open the widget instantly — that is
-    // the bug where the mini-player refused to close.
-    closeGuardRef.current = Date.now();
-    closeMiniPlayer();
-  };
-  const recentlyClosed = () => Date.now() - closeGuardRef.current < 600;
 
   /** After the tab comes back (or the phone rotates) the pill re-reads its own
    *  geometry instead of trusting a rect measured while the page was hidden. */
@@ -188,8 +154,7 @@ export default function FloatingMiniPlayer() {
     const d = dragRef.current;
     if (d && e.pointerId === d.id) {
       dragRef.current = null;
-      // A tap (no drag) on the docked capsule opens the widget.
-      if (!d.moved && docked && !expanded && !recentlyClosed()) setExpanded(true);
+      // Dragging is pure positioning now: there is no capsule to expand.
     }
   };
 
@@ -200,7 +165,7 @@ export default function FloatingMiniPlayer() {
   return (
     <div
       ref={rootRef}
-      className={`floating-pip ${docked ? 'notch-island' : ''} ${docked && expanded ? 'is-expanded' : ''}`}
+      className="floating-pip"
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -208,8 +173,7 @@ export default function FloatingMiniPlayer() {
       onPointerCancel={onPointerUp}
       role="region"
       aria-label="Floating Mini-Player"
-      data-expanded={docked ? String(expanded) : undefined}
-      onClick={() => { if (docked && !expanded && !recentlyClosed()) setExpanded(true); }}
+      onClick={() => { /* a widget, not a capsule: no expand-on-tap */ }}
     >
       <div className="fpip-top">
         <div className={`fpip-disc ${snap.playing && !snap.loading ? 'spinning' : ''}`}>
@@ -220,52 +184,21 @@ export default function FloatingMiniPlayer() {
           <div className="fpip-title">{t ? t.title : 'Nothing playing'}</div>
           <div className="fpip-sub">{lyricLine || (t ? t.artist : 'Pick a song to start')}</div>
         </div>
-        <span className="fpip-capsule-title">{t ? t.title : 'Vinyl'}</span>
-        <span className="fpip-live-dot" aria-hidden="true" />
-        {/* The capsule is the Dynamic-Island form, so it needs its own dismiss:
-            tapping the body expands, the small × closes. */}
-        <button
-          type="button"
-          className="fpip-capsule-x"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); closeGuardRef.current = Date.now(); closeMiniPlayer(); }}
-          aria-label="Close mini-player"
-          title="Close mini-player"
-        >
-          <X size={12} />
-        </button>
         <div className={`fpip-wave ${snap.playing && !snap.loading ? 'live' : ''}`} aria-hidden="true">
           <span /><span /><span /><span />
         </div>
         <div className="fpip-btns">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => player.toggle()}
-            aria-label={snap.playing ? 'Pause' : 'Play'}
-          >
+          <button type="button" className="icon-btn" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'}>
             {snap.playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
           </button>
           <button type="button" className="icon-btn" onClick={() => player.next()} aria-label="Next">
             <SkipForward size={15} fill="currentColor" />
           </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => { closeMiniPlayer(); ui.setFullPlayerOpen(true); }}
-            aria-label="Expand player"
-            title="Expand fullscreen"
-          >
+          <button type="button" className="icon-btn" onClick={() => { closeMiniPlayer(); ui.setFullPlayerOpen(true); }} aria-label="Expand player" title="Expand fullscreen">
             <Maximize2 size={13} />
           </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={(e) => { e.stopPropagation(); collapseOrClose(); }}
-            aria-label={docked && expanded ? 'Collapse mini-player' : 'Close mini-player'}
-            title={docked && expanded ? 'Fold back to the island' : 'Close mini-player'}
-          >
-            {docked && expanded ? <ChevronUp size={14} /> : <X size={14} />}
+          <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); closeGuardRef.current = Date.now(); closeMiniPlayer(); }} aria-label="Close mini-player" title="Close mini-player">
+            <X size={14} />
           </button>
         </div>
       </div>

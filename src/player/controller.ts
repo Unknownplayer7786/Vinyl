@@ -4,7 +4,7 @@ import { AudioEngine } from './audio';
 import { YouTubeEngine, StalePlayback } from './youtube';
 import { ListenTracker } from './listen';
 import { library } from '../state/library';
-import { publishLiveActivity, applyIslandBand } from '../lib/liveActivity';
+import { publishLiveActivity } from '../lib/liveActivity';
 import { toast } from '../state/toast';
 import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search } from '../lib/api';
 import { resolveAudiusStreamUrl, resolveJamendoStreamUrl } from '../lib/openmusic';
@@ -259,10 +259,8 @@ class PlayerController {
         artwork,
       });
       navigator.mediaSession.playbackState = this.state.playing ? 'playing' : 'paused';
-      // The island / notch / lock-screen surface reads the *system* media
-      // session, so the app flag has to follow it exactly — that is what lets
-      // the in-app capsule mirror the OS island and what the tests assert.
-      applyIslandBand();
+      // The island / lock-screen surface reads the *system* media session, so
+      // the app flag follows it exactly — that is what the tests assert.
       publishLiveActivity({
         title: t.title,
         artist: t.artist,

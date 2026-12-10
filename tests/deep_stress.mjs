@@ -692,94 +692,72 @@ for (const [label, dev] of [['iPhone 13', devices['iPhone 13']], ['Pixel 7', dev
 }
 
 /* ================================================================= */
-/* 6. Island                                                         */
+/* 6. Background playback (the in-page island is gone)                */
 /* ================================================================= */
-group('6. Island — auto-open, expand, drag, close, app switch');
+group('6. Background playback — no in-page widget, OS media controls only');
 {
   const { ctx, page, errors } = await newPage(devices['iPhone 13']);
   await startTrack(page, 0);
+  await page.waitForTimeout(900);
 
-  await check('Playback raises the island (one click = record + widget)', async () => {
+  await check('Playback does NOT raise an in-page widget', async () => {
     const present = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
-    assert(present, 'the island did not appear when playback started');
-    const box = await page.locator('.floating-pip').boundingBox();
-    assert(box && box.y >= 0 && box.y + box.height <= (await page.evaluate(() => window.innerHeight)) + 1, 'the island is off-screen');
-    return `island at y=${Math.round(box.y)}`;
+    assert(!present, 'an in-page mini-player appeared on play (the island must not come back on its own)');
+    return 'no widget on play';
   });
 
-  await check('Collapse → tap → expand, and controls inside work', async () => {
-    const width = () => page.evaluate(() => Math.round(document.querySelector('.floating-pip')?.getBoundingClientRect().width || 0));
-    const isCapsule = async () => (await page.evaluate(() => document.querySelector('.floating-pip')?.dataset.expanded)) === 'false';
-    // Raised by playback it docks as a capsule; a tap opens the widget.
-    if (await isCapsule()) {
-      const w = await width();
-      assert(w <= 220, `docked capsule is ${w}px`);
-      await page.locator('.floating-pip').click();
-      await page.waitForTimeout(500);
-      assert((await width()) > 260, 'a tap on the capsule did not expand the widget');
-    }
-    const collapse = page.locator('.floating-pip button[aria-label="Collapse mini-player"]');
-    if (await collapse.count()) {
-      await collapse.first().click();
-      await page.waitForTimeout(500);
-      const w = await width();
-      assert(w <= 220, `collapsed capsule is ${w}px`);
-      assert(await isCapsule(), 'the capsule did not report the collapsed state');
-      await page.locator('.floating-pip').click();
-      await page.waitForTimeout(500);
-      const w2 = await width();
-      assert(w2 > 260, `tap did not expand the widget (${w2}px)`);
-    }
-    const play = page.locator('.floating-pip button[aria-label="Play"], .floating-pip button[aria-label="Pause"]').first();
-    await play.click();
-    await page.waitForTimeout(450);
-    const stateOf = () => page.evaluate(() => window.__YT.decks.some((d) => d.state === 1));
-    const s1 = await stateOf();
-    await play.click();
-    await page.waitForTimeout(450);
-    assert(s1 !== (await stateOf()), 'the island play button did not reach the engine');
-    return 'expand ⇄ collapse · transport works';
+  await check('The OS media surface carries the track (lock screen / island)', async () => {
+    const meta = await page.evaluate(() => ({
+      state: navigator.mediaSession?.playbackState || null,
+      title: navigator.mediaSession?.metadata?.title || null,
+      live: document.documentElement.dataset.liveActivity || null,
+    }));
+    assert(meta.state === 'playing', `mediaSession playbackState is ${meta.state}`);
+    assert(meta.title, 'mediaSession has no title — the lock screen would show nothing');
+    assert(meta.live === 'playing', `live-activity flag is ${meta.live}`);
+    return `${meta.title} · playing`;
   });
 
-  await check('Drag moves it and keeps it inside the viewport', async () => {
-    const box = await page.locator('.floating-pip').boundingBox();
-    await page.mouse.move(box.x + 20, box.y + 18);
-    await page.mouse.down();
-    await page.mouse.move(box.x - 60, box.y - 120, { steps: 8 });
-    await page.mouse.up();
-    await page.waitForTimeout(400);
-    const after = await page.evaluate(() => {
-      const el = document.querySelector('.floating-pip');
-      const r = el.getBoundingClientRect();
-      return { x: Math.round(r.x), y: Math.round(r.y), inside: r.x >= -1 && r.y >= -1 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1 };
-    });
-    assert(after.inside, `dragging pushed the island off-screen (${JSON.stringify(after)})`);
-    return `dragged to ${after.x},${after.y} · still inside`;
-  });
-
-  await check('App switch never leaves a ghost and never loses a real one', async () => {
+  await check('Minimising keeps playing and shows no widget', async () => {
     const hide = () => page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
     const show = () => page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
-    const before = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
-    await hide(); await page.waitForTimeout(1000);
-    await show(); await page.waitForTimeout(1200);
-    const after = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
-    assert(before === after, `surface state flipped across the app switch (before=${before}, after=${after})`);
-    return `state preserved (${after ? 'open' : 'closed'})`;
+    await hide(); await page.waitForTimeout(1200);
+    const hidden = await page.evaluate(() => ({ playing: window.__YT?.decks?.some((d) => d.state === 1) ?? null, pip: document.querySelectorAll('.floating-pip').length }));
+    assert(hidden.pip === 0, 'a widget was drawn while the app was minimised');
+    await show(); await page.waitForTimeout(1000);
+    const back = await page.evaluate(() => ({ playing: window.__YT?.decks?.some((d) => d.state === 1) ?? null, pip: document.querySelectorAll('.floating-pip').length }));
+    assert(back.pip === 0, 'the widget appeared on returning to the app');
+    assert(hidden.playing !== false && back.playing !== false, 'audio stopped across the app switch');
+    return 'audio survives minimise/restore · no ghost widget';
   });
 
-  await check('Closing the island is always possible and sticks', async () => {
-    if (!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip'))))) {
-      await page.locator('.pb-right button[aria-label="Mini player"]').first().click();
-      await page.waitForTimeout(700);
-    }
+  await check('Asking for the mini player gives a closable pill', async () => {
+    await page.locator('.pb-right button[aria-label="Mini player"]').first().click();
+    await page.waitForTimeout(1400);
+    const present = await page.evaluate(() => Boolean(document.querySelector('.floating-pip')));
+    if (!present) return 'OS picture-in-picture taken instead (no in-page surface)';
+    const box = await page.locator('.floating-pip').boundingBox();
+    const vh = await page.evaluate(() => window.innerHeight);
+    assert(box && box.height < vh * 0.3, `the pill is ${Math.round(box?.height)}px tall on a ${vh}px screen`);
     await closeSurfaces(page);
-    await page.waitForTimeout(400);
-    assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'the island could not be closed');
+    await page.waitForTimeout(800);
+    assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'the pill could not be closed');
     await page.waitForTimeout(900);
-    assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'the island came back on its own after closing');
+    assert(!(await page.evaluate(() => Boolean(document.querySelector('.floating-pip')))), 'the pill came back on its own after closing');
+    return 'opens on request, closes and stays closed';
+  });
+
+  await check('No island CSS or capsule markup ships', async () => {
+    const leftovers = await page.evaluate(() => ({
+      capsuleRule: [...document.styleSheets].some((sheet) => {
+        try { return [...sheet.cssRules].some((r) => /notch-island|fpip-capsule/.test(r.cssText || '')); } catch { return false; }
+      }),
+      nodes: document.querySelectorAll('.notch-island, .fpip-capsule-x, .fpip-capsule-title').length,
+    }));
+    assert(!leftovers.capsuleRule, 'island CSS is still in the shipped stylesheet');
+    assert(leftovers.nodes === 0, `${leftovers.nodes} capsule node(s) still render`);
     assert(errors.length === 0, errors.slice(0, 2).join(' | '));
-    return 'closes and stays closed · 0 errors';
+    return 'no island rules, no capsule nodes, 0 errors';
   });
   await ctx.close();
 }
@@ -1110,37 +1088,33 @@ group('11. iPhone+Chrome — rotation, tonearm, island, live activity');
     return `engaged ${playing.deg}° → lifted ${paused.deg}° → back ${resumed.deg}°`;
   });
 
-  await check('Island is a capsule that expands on tap, closes and stays closed', async () => {
-    await page.waitForTimeout(400);
-    if (!(await page.locator('.floating-pip').count())) {
-      // No surface up (the track ended or was closed): raise it with the bar
-      // button, which opens the full widget on purpose, then fold it back.
-      await page.locator('.pb-right button[aria-label="Mini player"]').first().click();
-      await page.waitForTimeout(900);
-      const collapse = page.locator('.floating-pip button[aria-label="Collapse mini-player"]');
-      if (await collapse.count()) { await collapse.first().click(); await page.waitForTimeout(500); }
-    }
-    const state = () => page.evaluate(() => {
-      const el = document.querySelector('.floating-pip');
-      const r = el?.getBoundingClientRect();
-      return el ? { expanded: el.dataset.expanded, w: Math.round(r.width), h: Math.round(r.height) } : null;
-    });
-    const capped = await state();
-    assert(capped, 'no island at all');
-    assert(capped.expanded === 'false', 'the island opens itself instead of staying a capsule');
-    assert(capped.w <= 220, `the capsule is ${capped.w}px wide`);
-    await page.locator('.floating-pip').click();
+  await check('iPhone: playback draws no in-page island (OS media surface only)', async () => {
     await page.waitForTimeout(500);
-    const big = await state();
-    assert(big && big.w > 260, 'a tap on the capsule did not expand it');
-    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
-    await page.waitForTimeout(400);
-    await page.locator('.fpip-capsule-x').click();
-    await page.waitForTimeout(600);
-    assert(!(await page.locator('.floating-pip').count()), 'the capsule × did not close the island');
-    await page.waitForTimeout(1500);
-    assert(!(await page.locator('.floating-pip').count()), 'the island came back after being closed');
-    return `capsule ${capped.w}px → expanded ${big.w}px → closed, stays closed`;
+    const state = await page.evaluate(() => ({
+      pip: document.querySelectorAll('.floating-pip').length,
+      capsule: document.querySelectorAll('.notch-island, .fpip-capsule-x').length,
+      askBtn: Boolean(document.querySelector('.pb-right button[aria-label="Mini player"]')),
+    }));
+    assert(state.pip === 0, 'an in-page island appeared on an iPhone — it must not');
+    assert(state.capsule === 0, 'capsule markup is still rendered');
+    assert(state.askBtn, 'there is no way to ask for the mini player any more');
+    // …and asking for it gives a normal, closable pill (or the OS window).
+    await page.locator('.pb-right button[aria-label="Mini player"]').first().click();
+    await page.waitForTimeout(1400);
+    if (await page.locator('.floating-pip').count()) {
+      const geo = await page.evaluate(() => {
+        const r = document.querySelector('.floating-pip').getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height), vh: innerHeight };
+      });
+      assert(geo.h < geo.vh * 0.3, `the pill is ${geo.h}px tall on a ${geo.vh}px screen`);
+      await page.locator('.floating-pip button[aria-label="Close mini-player"]').click();
+      await page.waitForTimeout(900);
+      assert(!(await page.locator('.floating-pip').count()), 'the pill could not be closed');
+      await page.waitForTimeout(1200);
+      assert(!(await page.locator('.floating-pip').count()), 'the pill came back after being closed');
+      return `no island · explicit pill ${geo.w}x${geo.h} · closes and stays closed`;
+    }
+    return 'no island · OS picture-in-picture window taken instead';
   });
 
   await check('Live activity mirrors playback on the OS media surface', async () => {
@@ -1194,43 +1168,31 @@ group('12. Notchless phone — flat-top dock, no island pretence');
   const { ctx, page, errors } = await newPage(REALME);
   await startTrack(page, 0);
 
-  await check('A notchless phone docks the capsule under its top bar, not on the player bar', async () => {
-    const geo = await page.evaluate(() => {
-      const el = document.querySelector('.floating-pip');
-      const r = el?.getBoundingClientRect();
-      const top = document.querySelector('.topbar')?.getBoundingClientRect();
-      const bar = document.querySelector('.player-bar')?.getBoundingClientRect();
-      return el ? {
-        dock: document.documentElement.dataset.island,
-        y: Math.round(r.y), bottom: Math.round(r.bottom), h: Math.round(r.height), w: Math.round(r.width),
-        topbarBottom: top ? Math.round(top.bottom) : 0,
-        barTop: bar ? Math.round(bar.top) : 0,
-        selfHit: Boolean(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.floating-pip')),
-      } : null;
-    });
-    assert(geo, 'no capsule appeared on a notchless phone');
-    assert(geo.dock === 'flat', `dock mode is "${geo.dock}" on a phone with no notch`);
-    assert(geo.y >= geo.topbarBottom - 1, 'the capsule covers the top bar');
-    assert(geo.bottom <= geo.barTop - 2, `the capsule sits on the player bar (${geo.bottom} vs ${geo.barTop})`);
-    assert(geo.selfHit, 'the capsule is not hit-testable where it is drawn');
-    return `flat dock · capsule ${geo.w}x${geo.h} at y=${geo.y} (top bar ends ${geo.topbarBottom}, player bar starts ${geo.barTop})`;
+  await check('A notchless phone gets no docked capsule at all', async () => {
+    const state = await page.evaluate(() => ({
+      pip: document.querySelectorAll('.floating-pip').length,
+      capsule: document.querySelectorAll('.notch-island, .fpip-capsule-x').length,
+      dock: document.documentElement.dataset.island || null,
+    }));
+    assert(state.pip === 0, 'a capsule appeared on a notchless phone');
+    assert(state.capsule === 0, 'capsule markup is still rendered');
+    return `no capsule · dock attribute ${state.dock ? `"${state.dock}"` : 'not set'}`;
   });
 
-  await check('Capsule expands, collapses and closes on a notchless phone', async () => {
-    const w = () => page.evaluate(() => Math.round(document.querySelector('.floating-pip')?.getBoundingClientRect().width || 0));
-    assert((await w()) <= 220, 'the capsule is not collapsed to start with');
-    await page.locator('.floating-pip').click();
-    await page.waitForTimeout(500);
-    assert((await w()) > 260, 'a tap did not expand it');
-    await page.locator('.floating-pip button[aria-label="Collapse mini-player"]').click();
-    await page.waitForTimeout(400);
-    await page.locator('.fpip-capsule-x').click();
-    await page.waitForTimeout(600);
-    assert(!(await page.locator('.floating-pip').count()), 'the capsule could not be closed');
+  await check('Asking for the mini player on a notchless phone gives a closable pill', async () => {
+    await page.locator('.pb-right button[aria-label="Mini player"]').first().click();
+    await page.waitForTimeout(1400);
+    if (!(await page.locator('.floating-pip').count())) return 'OS picture-in-picture window taken instead';
+    const box = await page.locator('.floating-pip').boundingBox();
+    const vh = await page.evaluate(() => innerHeight);
+    assert(box && box.height < vh * 0.3, `the pill is ${Math.round(box?.height)}px tall`);
+    await page.locator('.floating-pip button[aria-label="Close mini-player"]').click();
+    await page.waitForTimeout(800);
+    assert(!(await page.locator('.floating-pip').count()), 'the pill could not be closed');
     await page.waitForTimeout(1200);
-    assert(!(await page.locator('.floating-pip').count()), 'the capsule came back after closing');
+    assert(!(await page.locator('.floating-pip').count()), 'the pill came back after closing');
     assert(errors.length === 0, errors.slice(0, 2).join(' | '));
-    return 'expand → collapse → close · stays closed · 0 errors';
+    return 'opens on request · closes and stays closed · 0 errors';
   });
 
   await check('The notification shade still gets a live now-playing session', async () => {

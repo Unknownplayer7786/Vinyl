@@ -22,6 +22,7 @@ Vinyl is a web reimagining of the [YumaPlayer](https://github.com/MuwMx/YumaPlay
 - **Release radar & auto-sync** — follow artists and mirror remote playlists; a background engine periodically checks for new uploads and new playlist tracks, surfaces them in a **New drops** feed with unread badges, and can notify you. Runs entirely in your browser — no server, no login.
 - **Search** — songs, albums, artists, playlists and videos via public Piped / Invidious instances, with suggestions and search history.
 - **Player** — dual-deck crossfade, gapless-ish playback, shuffle, repeat, automix, queue management (drag to reorder), sleep timer, Media Session / lock-screen controls, keyboard shortcuts.
+- **Background playback** — audio keeps playing when you leave the app or minimise the window, and the **system** media controls (lock screen, notification shade, iOS Dynamic Island live activity, hardware keys) drive it through the Media Session API. There is deliberately **no** in-app island/capsule widget: playback draws nothing over your screen, and the optional mini-player is one plain pill you can always close or drag away.
 - **Audio lab** — 5-band Web Audio equalizer with presets, loudness normalization, tempo & pitch, preserve-pitch toggle.
 - **Lyrics** — synced karaoke lyrics from LRCLIB, plain-text fallback, optional translation and Japanese romanization, shareable lyrics cards.
 - **SponsorBlock** — skip non-music segments in YouTube videos.
@@ -83,7 +84,7 @@ You can toggle **Lossless FLAC (Hi-Res)** in the **Audio Lab** or **Settings →
 
 ```bash
 npx tsc -b --noEmit            # strict type + zero-unused check
-npx vitest run                 # 264 unit tests
+npx vitest run                 # 260 unit tests
 node tests/full_audit.mjs      # 66 functional checks, every route and control
 node tests/regression_bugs.mjs # 35 checks: direct audio, play ownership, sync, Edge/touch sheet
 node tests/e2e.mjs             # playback, lyrics, queue, search, settings

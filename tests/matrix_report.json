@@ -1,0 +1,64 @@
+{
+  "base": "http://localhost:4173",
+  "engines": [
+    "Firefox"
+  ],
+  "devices": [
+    "iphone13-safari"
+  ],
+  "cells": [
+    "route /",
+    "route /search",
+    "route /foryou",
+    "route /library",
+    "route /stats",
+    "route /settings",
+    "route /account",
+    "route /about",
+    "route /history",
+    "route /downloads",
+    "route /local",
+    "route /playlist/playlist%3Amatrix",
+    "route /album/PLmatrix0",
+    "route /artist/UCmatrix0",
+    "player transport (all controls, both directions)",
+    "navigation, tabs and chips",
+    "context menu — every action",
+    "command palette",
+    "full player — tabs, EQ, queue, lyrics",
+    "floating mini player",
+    "touch: long press opens the menu, tap still plays",
+    "touch: command palette reachable without a keyboard",
+    "touch: primary tap targets are at least 40px",
+    "floating surfaces never cover the screen",
+    "modals — create playlist, listen together, import",
+    "settings — every control",
+    "search flow",
+    "library tabs content",
+    "theme, motion and perf tier apply live",
+    "offline resilience",
+    "reflow across viewports"
+  ],
+  "rounds": 1,
+  "pass": 2,
+  "total": 2,
+  "failures": [],
+  "history": [
+    {
+      "pair": "Firefox × iphone13-safari",
+      "cell": "floating mini player",
+      "status": "PASS",
+      "info": "OS picture-in-picture window opens and closes (5 node(s) inside)",
+      "ms": 3302,
+      "round": 1
+    },
+    {
+      "pair": "Firefox × iphone13-safari",
+      "cell": "floating surfaces never cover the screen",
+      "status": "PASS",
+      "info": "mini-player stays a closable widget, no closed surface leaks",
+      "ms": 5571,
+      "round": 1
+    }
+  ]
+}

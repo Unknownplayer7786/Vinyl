@@ -372,9 +372,9 @@ describe('quality-first streaming', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* 10. Platform-capability, island and mini-player lifecycle contracts */
+/* 10. Platform-capability and mini-player lifecycle contracts */
 /* ------------------------------------------------------------------ */
-describe('platform capability + island contracts', () => {
+describe('platform capability + mini-player contracts', () => {
   const css = src('src/styles/global.css');
   const perf = src('src/lib/perf.ts');
   const pip = src('src/lib/pip.ts');
@@ -419,31 +419,48 @@ describe('platform capability + island contracts', () => {
     expect(bar).toContain('pb-mobile-play');
   });
 
-  it('docks the island as a capsule, opens it on tap, and always closes', () => {
-    // Playback raises it collapsed (the Dynamic-Island form); a manual open via
-    // the bar button still shows the full widget.
-    expect(island).toContain("const [expanded, setExpanded] = useState(false);");
-    expect(island).toContain("const auto = Boolean((e as CustomEvent).detail?.auto);");
-    expect(island).toContain("setExpanded(!auto);");
-    expect(island).toContain("if (!d.moved && docked && !expanded && !recentlyClosed()) setExpanded(true);");
-    expect(island).toContain("vinyl:mini-player-opened");
-    expect(css).toContain('.floating-pip.notch-island .fpip-capsule-title');
-    // The capsule carries its own dismiss, and a close is never undone by the
-    // container's tap-to-expand handler (the "mini-player won't close" bug).
-    expect(island).toContain('fpip-capsule-x');
+  it('never re-introduces the docked Dynamic-Island capsule', () => {
+    // Batch 11 removed the in-page island for good: it stranded the mini-player
+    // (it could not be closed once the app was maximised). Guard the removal so
+    // a future edit cannot quietly bring the capsule back.
+    expect(css).not.toContain('notch-island');
+    expect(css).not.toContain('fpip-capsule');
+    expect(css).not.toContain('--island-w');
+    expect(css).not.toContain('--island-h');
+    expect(css).not.toContain('@keyframes notch-drop');
+    expect(css).not.toContain('@keyframes island-rise');
+    expect(island).not.toContain('expanded');
+    expect(island).not.toContain('isIsland');
+    expect(island).not.toContain('is-expanded');
+    expect(css).not.toContain('is-expanded');
+    expect(island).not.toContain('vinyl:mini-player-opened');
+    expect(island).toContain('className="floating-pip"');
+    expect(island).toContain('aria-label="Close mini-player"');
     expect(island).toContain('closeGuardRef.current = Date.now();');
-    expect(css).toContain('.floating-pip.notch-island:not(.is-expanded) .fpip-capsule-x');
   });
 
-  it('lifts the tonearm when paused and docks in the OS island band', () => {
+  it('draws an in-page pill only when the user asks for it', () => {
+    // Playback itself never mounts a widget: only the explicit chain does, and
+    // it marks the state as `dragged` so the container renders the pill.
+    expect(pip).toContain("setMiniState({ open: true, mode: 'floating', notchStyle: false, dragged: true });");
+    expect(pip).toContain('dragged?: boolean;');
+    expect(pip).not.toContain('syncIslandOnPlay');
+    expect(island).toContain("mini.mode === 'floating' && Boolean(mini.dragged)");
+  });
+
+  it('lifts the tonearm when paused and keeps the OS media surface live', () => {
     const tt = src('src/components/VinylTurntable.tsx');
     expect(tt).toContain("const armState = !track ? 'parked' : playing || loading ? 'engaged' : 'paused';");
     expect(tt).toContain('data-arm-state={armState}');
     const la = src('src/lib/liveActivity.ts');
     expect(la).toContain('export function publishLiveActivity');
-    expect(la).toContain('export function applyIslandBand');
+    // The band probe went with the capsule: nothing docks in the island now.
+    expect(la).not.toContain('applyIslandBand');
+    expect(la).not.toContain('islandDock');
     expect(la).toContain("root.dataset.liveActivity");
-    expect(css).toContain('html[data-island="notch"] .floating-pip.notch-island');
+    // The OS surface is what carries playback now — no app-drawn island.
+    expect(src('src/player/controller.ts')).toContain('navigator.mediaSession');
+    expect(css).not.toContain('notch-island');
   });
 
   it('bounds every loading spinner with a watchdog', () => {
@@ -453,7 +470,7 @@ describe('platform capability + island contracts', () => {
     expect(ctl).toContain('this.trackLoading(patch)');
   });
 
-  it('closes an auto-opened island when the app comes back', () => {
+  it('closes an auto-opened mini-player when the app comes back', () => {
     expect(pip).toContain('let autoOpenedFloating = false;');
     expect(pip).toContain('if (miniState.open && autoOpenedFloating && !manualMiniBeforeHide) {');
     expect(pip).toContain("new CustomEvent('vinyl:mini-player-reinit')");

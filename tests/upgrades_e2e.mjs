@@ -625,7 +625,7 @@ console.log('\n── 5. FullPlayer top-area pull-down & Mini-Player placement (
     return 'header pull-down minimised the sheet (progress 1 → 0)';
   });
 
-  await check('Mini player lives only in PlayerBar and auto-minimises on hide (#2)', async () => {
+  await check('Mini player lives only in PlayerBar and never spawns a widget on hide (#2)', async () => {
     assert(await page.locator('.pb-right button[aria-label="Mini player"]').isVisible(), 'PlayerBar mini player missing');
     assert(await page.locator('.topbar-right button[aria-label="Mini-Player"]').count() === 0, 'Topbar mini player must be gone');
     assert(await page.locator('.sidebar-nav button:has-text("Mini-Player")').count() === 0, 'Sidebar mini player must be gone');
@@ -645,12 +645,24 @@ console.log('\n── 5. FullPlayer top-area pull-down & Mini-Player placement (
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await page.waitForTimeout(1500);
-    const domPip = await page.locator('.floating-pip').count();
-    const anyPip = await page.locator('.floating-pip, #__mock_pip_iframe, #__mock_pip_iframe').count();
-    // Desktop Chrome exposes Document PiP, so auto-minimize legitimately routes
-    // the player into the OS window rather than the in-page island.
-    assert(domPip + anyPip > 0, 'auto mini-player should activate when the tab is hidden');
-    return domPip ? 'in-page notch/PiP opened on hide' : 'auto-minimize routed to Picture-in-Picture on hide';
+    // Batch 11: hiding the app must never mount an in-page surface (that widget
+    // was what made the mini-player impossible to close when maximised). Audio
+    // has to keep running and the OS media session has to stay live instead.
+    const hidden = await page.evaluate(() => ({
+      pip: document.querySelectorAll('.floating-pip').length,
+      playing: Array.from(document.querySelectorAll('audio')).some((a) => !a.paused),
+      session: navigator.mediaSession?.playbackState || null,
+    }));
+    assert(hidden.pip === 0, 'hiding the tab mounted an in-page mini-player widget');
+    assert(hidden.playing, 'audio stopped when the tab was hidden — background playback broke');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForTimeout(900);
+    assert((await page.locator('.floating-pip').count()) === 0, 'an in-page widget appeared on returning to the tab');
+    return `0 widgets · audio keeps playing (mediaSession=${hidden.session || 'n/a'})`;
   });
 
   assert(errs.length === 0, `page errors: ${errs.slice(0, 2).join(' | ')}`);

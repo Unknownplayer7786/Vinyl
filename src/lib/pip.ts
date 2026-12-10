@@ -4,12 +4,15 @@ import { library } from '../state/library';
 import { fetchLyrics, activeLineIndex } from './lyrics';
 import { formatTime } from './format';
 import { toast } from '../state/toast';
-import { deviceClass } from './perf';
 
 export interface MiniPlayerState {
   open: boolean;
   mode: 'idle' | 'doc-pip' | 'video-pip' | 'floating';
+  /** Legacy flag kept for stored code paths; the docked island no longer exists. */
   notchStyle?: boolean;
+  /** True only after the user deliberately dragged the pill out. An automatic
+   *  open never draws an in-page widget any more (see toggleMiniPlayer). */
+  dragged?: boolean;
 }
 
 let docPipWin: Window | null = null;
@@ -32,7 +35,7 @@ const pausedByUserRef = { current: false };
  *  flag blocked every later auto-open. This interval is the source of truth. */
 let pipWatchTimer: any = null;
 
-let miniState: MiniPlayerState = { open: false, mode: 'idle', notchStyle: false };
+let miniState: MiniPlayerState = { open: false, mode: 'idle', notchStyle: false, dragged: false };
 const miniListeners = new Set<() => void>();
 
 function setMiniState(patch: Partial<MiniPlayerState>) {
@@ -122,7 +125,7 @@ export function closeMiniPlayer() {
     fallbackVideo = null;
   }
   if (miniState.open || miniState.mode !== 'idle') {
-    setMiniState({ open: false, mode: 'idle', notchStyle: false });
+    setMiniState({ open: false, mode: 'idle', notchStyle: false, dragged: false });
   }
 }
 
@@ -340,7 +343,7 @@ async function openDocPipWindow(): Promise<boolean> {
       unsubPip?.();
       unsubPip = null;
       docPipWin = null;
-      setMiniState({ open: false, mode: 'idle', notchStyle: false });
+      setMiniState({ open: false, mode: 'idle', notchStyle: false, dragged: false });
     };
     pipWin.addEventListener('pagehide', teardown);
     pipWin.addEventListener('unload', teardown);
@@ -425,27 +428,22 @@ export async function toggleMiniPlayer(silent = false): Promise<void> {
     return;
   }
 
-  // Any screen that is *not* a phone gets a real floating window: the OS
-  // Document Picture-in-Picture on Chrome/Edge/Brave, the canvas video PiP on
-  // Safari (macOS included) — and the in-page widget as the last resort. Phones
-  // use the island, which is already always-on-top inside the app.
-  const isTouchPhone = typeof window !== 'undefined' && window.innerWidth <= 900 && deviceClass() !== 'desktop';
+  // A real OS window first — that is the "keep playing while the app is
+  // minimised" surface, and it is also the Dynamic Island / lock-screen control
+  // on iOS: the Media Session metadata + action handlers publish themselves from
+  // the player, so the OS draws the island, not us.
+  if (await openDocPipWindow()) return;
+  if (await openVideoPip()) return;
 
-  if (!isTouchPhone) {
-    if (await openDocPipWindow()) return;
-    if (await openVideoPip()) return;
-  }
-
-  // Universal in-page Dynamic-Island Notch / draggable floating mini-player.
-  // It docks expanded, so the single click that opened it already shows the
-  // widget (on phones, where no OS window is available).
-  setMiniState({ open: true, mode: 'floating', notchStyle: isTouchPhone });
-  autoOpenedFloating = silent;
+  // Last resort, and only when the user asks for it: an in-page pill they can
+  // drag. The docked Dynamic-Island capsule is gone — it tangled with closing
+  // the mini-player once the app was maximised, and the real island is the OS's
+  // job (Media Session), not ours.
+  setMiniState({ open: true, mode: 'floating', notchStyle: false, dragged: true });
+  autoOpenedFloating = false;
   pausedByUserRef.current = false;
   try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-opened', { detail: { auto: false } })); } catch { /* ignore */ }
-  if (!silent) {
-    toast(isTouchPhone ? 'Notch Mini-Player active — tap it to open' : 'Mini-Player pinned — drag anywhere on screen', 'info');
-  }
+  if (!silent) toast('Mini-player pinned — drag it anywhere on screen', 'info');
 }
 
 /**
@@ -498,7 +496,11 @@ export function initAutoMiniPlayer(): () => void {
     if (!snap.current || !snap.playing) return;
     reconcileMiniState('auto');
     if (isMiniPlayerOpen()) return;
-    void toggleMiniPlayer(true);
+    // Background playback needs no in-app widget: the audio keeps playing and
+    // the OS media surface (lock screen / Dynamic Island / notification) owns the
+    // controls. Opening a pill here is what used to leave a panel sitting over
+    // the player bar on the way back to the tab.
+    void openDocPipWindow().then((ok) => { if (!ok) void openVideoPip(); });
   };
 
   const onVisibility = () => {
@@ -538,27 +540,10 @@ export function initAutoMiniPlayer(): () => void {
     triggerAutoMini();
   };
 
-  // A track starting is the one moment a mini-player is genuinely useful: the
-  // island appears so the record and the widget are available after a single
-  // click on Play. `playerPausedByUser` keeps it from popping back after the
-  // user explicitly paused or closed it.
-  let islandForTrack = '';
-  const syncIslandOnPlay = () => {
-    const s = library.getSnapshot().settings;
-    const snap = player.getSnapshot();
-    const id = snap.current?.id || '';
-    if (!s.autoMiniPlayer || !id || !snap.playing) return;
-    // One island per track: the record and the widget are one click away, and a
-    // pause/resume never resurrects a surface the user closed.
-    if (id === islandForTrack) return;
-    if (deviceClass() !== 'phone' || isMiniPlayerOpen() || miniState.open) { islandForTrack = id; return; }
-    // Never surprise the user while the full player is open.
-    if (document.querySelector('.full-player.open')) { islandForTrack = id; return; }
-    islandForTrack = id;
-    setMiniState({ open: true, mode: 'floating', notchStyle: true });
-    try { window.dispatchEvent(new CustomEvent('vinyl:mini-player-opened', { detail: { auto: true } })); } catch { /* ignore */ }
-  };
-  const uPlayer = player.subscribe(() => { syncAutoArmVideo(); syncIslandOnPlay(); });
+  // No island is drawn when a track starts any more: playback continues in the
+  // background and the OS owns the live controls. This only keeps the hidden
+  // canvas deck armed so a system-initiated Picture-in-Picture has a picture.
+  const uPlayer = player.subscribe(() => { syncAutoArmVideo(); });
   const uLib = library.subscribe(() => {
     syncAutoArmVideo();
     if (!library.getSnapshot().settings.autoMiniPlayer && miniState.open && miniState.mode === 'floating') {

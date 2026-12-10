@@ -28,8 +28,11 @@ html[data-platform="ios"] .fp-vinyl-label { animation: none !important; }
 /* PLAYER BAR: play button on the centre line */
 margin-left: calc(var(--pb-play-w, 44px) / -2);
 
-/* ISLAND: docked capsule */
-.floating-pip.notch-island .fpip-capsule-title
+/* MINI-PLAYER: one plain pill (the docked Dynamic-Island capsule is gone) */
+.floating-pip {
+.fpip-top {
+.fpip-meta { flex: 1; min-width: 0; }
+.fpip-btns { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 
 /* SLEEVE ROTATION: explicit from/to keyframes */
 @keyframes hero-sleeve-turn {
@@ -41,13 +44,10 @@ html[data-display="standalone"] .topbar {
 html[data-platform="ios"] .hero-spinner {
   animation: hero-sleeve-turn 7.5s linear infinite !important;
 
-/* --- live activity + island band (Dynamic Island / notch) --- */
-/* The docked capsule sits inside the OS island band measured from the real
-   safe-area inset, instead of floating 8px under the toolbar. */
-html[data-island="notch"] .floating-pip.notch-island { top: max(0px, calc(var(--island-band, 34px) - 30px)); border-radius: 999px; }
-html[data-island="notch"] .floating-pip.notch-island.is-expanded { top: calc(var(--island-band, 34px) + 6px); border-radius: 20px; }
-html[data-live-activity="playing"] .floating-pip.notch-island { box-shadow: 0 12px 30px -8px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.16); }
-/* Dismiss on the collapsed capsule: the island form needs its own close. */
-.fpip-capsule-x { display: none; width: 22px; height: 22px; border-radius: 50%; }
-.floating-pip.notch-island:not(.is-expanded) .fpip-capsule-x { display: inline-flex; }
-.floating-pip.notch-island.is-expanded .fpip-capsule-x { display: none; }
+/* --- live activity: OS media surface only ---
+   There is deliberately NO app-drawn island any more. Playback publishes to
+   navigator.mediaSession (lock screen / Dynamic Island / notification shade)
+   and draws nothing in the page, so the mini-player can always be closed. */
+/* The pill still shows the now-playing wave / progress it always had. */
+.fpip-wave.live i {
+.floating-pip {
