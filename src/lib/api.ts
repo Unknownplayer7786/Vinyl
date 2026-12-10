@@ -10,6 +10,7 @@ import {
   matchLosslessTrack,
 } from './lossless';
 import { networkMonitor } from './network';
+import { streamSession, retryAfterMs, ttlForUrl } from './streamSession';
 
 export interface ApiContext {
   preferLossless: boolean;
@@ -62,7 +63,15 @@ async function fetchJSON(url: string, timeout = 4800, parentSignal?: AbortSignal
   const t0 = Date.now();
   try {
     const res = await fetch(proxied(url), { signal: controller.signal, headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      // 429 / 503 mean "slow down", not "broken": the sourcing session tracks
+      // them separately so a rate-limited provider is given room instead of
+      // being skipped for the whole cooldown.
+      const err = new Error(`HTTP ${res.status}`) as Error & { status?: number; retryAfter?: number };
+      err.status = res.status;
+      if (res.status === 429 || res.status === 503) err.retryAfter = retryAfterMs(res.headers.get('retry-after'));
+      throw err;
+    }
     const text = await res.text();
     let parsed: any;
     try { parsed = JSON.parse(text); } catch { throw new Error('Invalid JSON'); }
@@ -101,6 +110,28 @@ function noteFailure(base: string) {
   instanceHealth.set(base, h);
 }
 function noteSuccess(base: string) { instanceHealth.delete(base); }
+
+/**
+ * Classify a thrown sourcing error into the stream session, so a 429 is never
+ * confused with a dead host. `source` is the tier host (Yuma's per-source
+ * bucket). Returns the health key so the legacy cooldown bookkeeping still
+ * behaves exactly as before for genuine failures.
+ */
+function classifySourceError(source: string, e: unknown): 'ratelimited' | 'failed' {
+  const err = e as { status?: number; retryAfter?: number; message?: string } | null;
+  const isAbort = /abort/i.test(String(err?.message || ''));
+  if (err?.status === 429 || err?.status === 503) {
+    streamSession.reportRateLimited(source, err.retryAfter);
+    return 'ratelimited';
+  }
+  if (!isAbort) streamSession.reportFailure(source);
+  return 'failed';
+}
+
+/** True when the source should be skipped outright (circuit-broken / backing off). */
+function sourceUsable(source: string): boolean {
+  return streamSession.canTry(source);
+}
 export function resetInstanceHealth() { instanceHealth.clear(); }
 
 async function tryInstances<T>(
@@ -532,19 +563,28 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   if (!q) return null;
   const qTier = ctx.losslessQuality === 'hires' ? 'hires' : 'lossless';
   const key = `lossless:${q}:${track.duration || 0}:${qTier}:${ctx.customProxy ? 'p' : 'd'}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+  // Expiry-aware cache: a signed URL that is about to expire is not reused, and
+  // a song the catalogue confirmed it does not have is not re-queried for half
+  // an hour (the playlist-swipe case that used to re-race every dead tier).
+  const hit = streamSession.recall<ResolvedStream>(key);
+  if (hit) return hit;
+  if (streamSession.isKnownMiss(`lossless:${q}`)) return null;
 
   const bases = ctx.losslessInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
   if (!bases.length) return null;
-  const ready = bases.filter((b) => available(`lossless:${b}`));
-  const pool = ready.length ? ready : bases;
+  const ready = bases.filter((b) => available(`lossless:${b}`) && sourceUsable(`lossless:${b}`));
+  if (!ready.length) return null;
+  const pool = ready;
   // Best mirror first: whichever answered most recently keeps its warm TLS
   // session and catalogue cache, so repeat plays resolve in one round trip.
   const best = bestLosslessBase;
   if (best && pool.includes(best)) {
     pool.sort((a, b) => (a === best ? -1 : b === best ? 1 : 0));
   }
+  // A mirror that was rate-limited recently keeps its place but loses priority:
+  // the healthy one is asked first, and the penalised one is still tried when it
+  // is the only option (the race never loses a tier).
+  pool.sort((a, b) => streamSession.weight(`lossless:${b}`) - streamSession.weight(`lossless:${a}`));
   const groupAbort = new AbortController();
   const timers: ReturnType<typeof setTimeout>[] = [];
   let found: ResolvedStream | null = null;
@@ -566,6 +606,17 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
                   const rawUrl = `${base}/track/${encodeURIComponent(matched.id)}`;
                   const finalUrl = proxied(rawUrl);
                   groupAbort.abort();
+                  streamSession.reportSuccess(`lossless:${base}`);
+                  streamSession.clearMiss(`lossless:${q}`);
+                  streamSession.remember(key, {
+                    url: finalUrl,
+                    mime: 'audio/flac',
+                    bitrate: 1411000,
+                    source: 'FLAC',
+                    label: 'FLAC · Lossless',
+                    corsSafe: Boolean(ctx.customProxy.trim()),
+                    tier: 'lossless',
+                  } satisfies ResolvedStream, ttlForUrl(rawUrl));
                   resolve({
                     url: finalUrl,
                     mime: 'audio/flac',
@@ -600,7 +651,7 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
                 }
                 const finalUrl = proxied(rawUrl.replace(/^http:\/\//i, 'https://'));
                 groupAbort.abort();
-                resolve({
+                const resolvedLossless: ResolvedStream = {
                   url: finalUrl,
                   mime: 'audio/flac',
                   bitrate: Number(st?.bitrate) || (qTier === 'hires' ? 2304000 : 1050000),
@@ -608,12 +659,22 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
                   label: formatLosslessLabel(st),
                   corsSafe: isLosslessCorsSafe(finalUrl, base, ctx.customProxy),
                   tier: 'lossless',
-                });
+                };
+                streamSession.reportSuccess(`lossless:${base}`);
+                streamSession.clearMiss(`lossless:${q}`);
+                streamSession.remember(key, resolvedLossless, ttlForUrl(rawUrl));
+                resolve(resolvedLossless);
               } catch (e: any) {
                 const msg = String(e?.message || '');
-                if (!groupAbort.signal.aborted && !/No lossless match|Unplayable/.test(msg)) {
+                const definitiveMiss = /No lossless match/.test(msg);
+                if (!groupAbort.signal.aborted && !definitiveMiss && !/Unplayable/.test(msg)) {
                   noteFailure(`lossless:${base}`);
+                  classifySourceError(`lossless:${base}`, e);
                 }
+                // "The catalogue does not have this recording" is a fact, not a
+                // failure: remember it so the next play of the same song skips
+                // straight to JioSaavn instead of re-racing a dead query.
+                if (definitiveMiss && !groupAbort.signal.aborted) streamSession.noteMiss(`lossless:${q}`);
                 reject(e);
               }
             };
@@ -637,7 +698,6 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
     const host = /^(https?:\/\/[^/]+)/i.exec(found.url)?.[1];
     if (host) bestLosslessBase = /monochrome\.st$/i.test(host) ? host : (mirroredBase.get(track.id) || host);
   }
-  cache.set(key, { at: Date.now(), data: found });
   return found;
 }
 
@@ -663,12 +723,16 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
   const q = buildSaavnQuery(track);
   if (!q) return null;
   const key = `saavn:${q}:${track.duration || 0}:${preferCompact ? 'compact' : 'hi'}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+  const hit = streamSession.recall<ResolvedStream>(key);
+  if (hit) return hit;
+  // A confirmed catalogue miss is remembered, so a queue of unavailable songs
+  // does not re-query every mirror on every skip.
+  if (streamSession.isKnownMiss(`saavn:${q}`)) return null;
 
   const bases = ctx.saavnInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
-  const ready = bases.filter((b) => available(`saavn:${b}`));
-  const pool = ready.length ? ready : bases;
+  const ready = bases.filter((b) => available(`saavn:${b}`) && sourceUsable(`saavn:${b}`));
+  if (!ready.length) return null;
+  const pool = ready;
   const groupAbort = new AbortController();
   const timers: ReturnType<typeof setTimeout>[] = [];
   let found: ResolvedStream | null = null;
@@ -687,11 +751,17 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
                 const matched = matchSaavnSong(track, items, preferCompact);
                 if (!matched) throw new Error('No Saavn match');
                 groupAbort.abort();
+                streamSession.reportSuccess(`saavn:${base}`);
+                streamSession.clearMiss(`saavn:${q}`);
+                streamSession.remember(key, matched, ttlForUrl(matched.url));
                 resolve(matched);
               } catch (e: any) {
-                if (!groupAbort.signal.aborted && !/No Saavn match/.test(String(e?.message || ''))) {
+                const definitiveMiss = /No Saavn match/.test(String(e?.message || ''));
+                if (!groupAbort.signal.aborted && !definitiveMiss) {
                   noteFailure(`saavn:${base}`);
+                  classifySourceError(`saavn:${base}`, e);
                 }
+                if (definitiveMiss && !groupAbort.signal.aborted) streamSession.noteMiss(`saavn:${q}`);
                 reject(e);
               }
             };
@@ -708,15 +778,14 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
     groupAbort.abort();
   }
 
-  cache.set(key, { at: Date.now(), data: found });
   return found;
 }
 
 export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
   if (!videoId) return null;
   const key = `stream:${videoId}:${ctx.lowDataMode ? 'low' : 'hi'}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+  const hit = streamSession.recall<ResolvedStream>(key);
+  if (hit) return hit;
   const timeout = ctx.customProxy ? 4000 : 1800;
   const nonCorsInvidious = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
   const attempts: Promise<ResolvedStream>[] = [];
@@ -728,14 +797,16 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   };
   for (const rawBase of ctx.pipedInstances) {
     const base = rawBase.replace(/\/$/, '');
-    if (!base || (!ctx.customProxy && !available(`stream:${base}`))) continue;
+    if (!base || (!ctx.customProxy && (!available(`stream:${base}`) || !sourceUsable(`stream:${base}`)))) continue;
     attempts.push((async () => {
       let data: any;
       try {
         data = await fetchJSON(`${base}/streams/${videoId}`, timeout);
         noteSuccess(`stream:${base}`);
+        streamSession.reportSuccess(`stream:${base}`);
       } catch (e) {
         noteFailure(`stream:${base}`);
+        classifySourceError(`stream:${base}`, e);
         throw e;
       }
       const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4'));
@@ -772,7 +843,9 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   if (attempts.length) {
     try { result = await Promise.any(attempts); } catch { result = null; }
   }
-  cache.set(key, { at: Date.now(), data: result });
+  // Only a real answer is cached; a null result is not, so the next tap retries
+  // instead of replaying a transient failure for five minutes.
+  if (result) streamSession.remember(key, result, ttlForUrl(result.url));
   return result;
 }
 
@@ -1047,6 +1120,21 @@ async function resolveDirectAudioInternal(
   return ytStream ? { ...ytStream, corsSafe: true, tier: 'piped' } : null;
 }
 
+/**
+ * Forget a *resolved URL* (not the track) after the deck rejected it mid-play.
+ *
+ * This is the mid-song half of Yuma's `expiresAtMs` idea: when a signed FLAC /
+ * JioSaavn URL 403s or its socket dies, the next attempt must not hand the same
+ * dead URL straight back out of the cache. A new URL is fetched from the same
+ * tier, so playback continues on FLAC instead of being demoted to a worse
+ * source for the rest of the song — and on the next play the failure surfaces
+ * immediately, which is what lets the controller escalate instead of looping.
+ */
+export function invalidateStreamUrl(url: string): void {
+  if (!url) return;
+  streamSession.forgetUrl(url);
+}
+
 export async function resolveDirectAudio(
   track: Track,
   videoIdOverride?: string,
@@ -1099,6 +1187,9 @@ export function warmStreamHosts(): void {
 export function clearApiCache() {
   cache.clear();
   prewarmedStreams.clear();
+  // Reset the sourcing session too: breakers, 429 backoffs and miss memory all
+  // belong to the user's "reset sources" action in Settings.
+  streamSession.reset();
   startupCalib.calibrated = false;
   startupCalib.losslessFast = true;
   resetInstanceHealth();

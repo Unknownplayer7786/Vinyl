@@ -234,10 +234,24 @@ const parked = (el) => {
   return false;
 };
 
-const withTimeout = (promise, ms, name) => Promise.race([
-  promise,
-  new Promise((_, reject) => setTimeout(() => reject(new Error(`${name}: exceeded ${ms}ms`)), ms)),
-]);
+/**
+ * Per-cell watchdog.
+ *
+ * A cell that hangs must not wedge the run. The timer is `unref`'d so it can
+ * never keep the process alive on its own (that was happening: the script
+ * finished its work and then sat on a pending 90 s timer forever, which looked
+ * exactly like a hung engine). `--cellTimeout=0` disables the watchdog for
+ * debugging.
+ */
+const withTimeout = (promise, ms, name) => {
+  if (!ms) return promise;
+  let timer = null;
+  const guard = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${name}: exceeded ${ms}ms`)), ms);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([promise, guard]).finally(() => { if (timer) clearTimeout(timer); });
+};
 
 /* ------------------------------------------------------------------ */
 /* Element audit                                                      */

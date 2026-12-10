@@ -6,7 +6,7 @@ import { ListenTracker } from './listen';
 import { library } from '../state/library';
 import { publishLiveActivity } from '../lib/liveActivity';
 import { toast } from '../state/toast';
-import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search } from '../lib/api';
+import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search, invalidateStreamUrl } from '../lib/api';
 import { resolveAudiusStreamUrl, resolveJamendoStreamUrl } from '../lib/openmusic';
 import { resolveMediaServerStream } from '../lib/mediaserver';
 import { fileUrl, getFile, putFile } from '../lib/storage';
@@ -702,6 +702,13 @@ class PlayerController {
       const cached = this.resolvedCache.get(track.id);
       const resumeAt = Math.max(0, Number(e.time) || this.engineTime());
       if (track.source === 'youtube' && (cached?.tier === 'lossless' || cached?.tier === 'saavn')) {
+        // The URL that just died must never be handed back by the sourcing
+        // cache. Dropping it here means the recovery re-resolves a *fresh* URL
+        // from the same tier; if the provider keeps failing, the next attempt
+        // fails fast and the escalation below actually runs (before this, a
+        // cached dead URL came straight back and the song looped on it).
+        invalidateStreamUrl(cached.url);
+        this.resolvedCache.delete(track.id);
         if (cached.tier === 'lossless') {
           networkMonitor.noteFlacStall();
           // Adaptive OFF: a stall is re-buffered on the same FLAC stream instead
