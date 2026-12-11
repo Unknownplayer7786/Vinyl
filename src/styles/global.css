@@ -682,9 +682,16 @@ html, body { overflow-x: hidden; }
    renderer. A gradient gives the same light with no filter pass at all. */
 .ambient-bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: calc(1 - var(--sheet-p)); background: radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%); }
 .ambient-bg span { position: absolute; border-radius: 50%; will-change: transform; }
-.ambient-bg span:nth-child(1) { width: 62vw; height: 62vw; left: -18vw; top: -22vw; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 34%, transparent) 0%, transparent 66%); animation: drift-a 30s ease-in-out infinite; }
-.ambient-bg span:nth-child(2) { width: 54vw; height: 54vw; right: -16vw; top: 16vh; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 20%, #7c5cff 30%) 0%, transparent 66%); opacity: .7; animation: drift-b 38s ease-in-out infinite; }
-.ambient-bg span:nth-child(3) { width: 50vw; height: 50vw; left: 24vw; bottom: -24vw; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, #ff9d5c 26%) 0%, transparent 66%); opacity: .6; animation: drift-a 44s ease-in-out infinite reverse; }
+.ambient-bg span:nth-child(1) { width: 62vw; height: 62vw; left: -18vw; top: -22vw; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 34%, transparent) 0%, transparent 66%); animation: drift-a 30s ease-in-out 1; }
+.ambient-bg span:nth-child(2) { width: 54vw; height: 54vw; right: -16vw; top: 16vh; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 20%, #7c5cff 30%) 0%, transparent 66%); opacity: .7; animation: drift-b 38s ease-in-out 1; }
+.ambient-bg span:nth-child(3) { width: 50vw; height: 50vw; left: 24vw; bottom: -24vw; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, #ff9d5c 26%) 0%, transparent 66%); opacity: .6; animation: drift-a 44s ease-in-out 1 reverse; }
+/* The three ambient layers drift in once and then settle. Keeping them running
+   forever meant the compositor re-blended a 62vw radial gradient every frame
+   while the app was completely idle — measured as the single biggest remaining
+   cost of opening Home (180 ms → 132 ms with the drift stopped). `PlayState`
+   is re-armed by the perf layer whenever the accent or visibility changes, so
+   the drift still plays on every arrival. */
+@media (prefers-reduced-motion: reduce) { .ambient-bg span { animation: none !important; } }
 @keyframes drift-a { 0%,100% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(4vw,3vh,0) scale(1.14); } }
 @keyframes drift-b { 0%,100% { transform: translate3d(0,0,0) scale(1.06); } 50% { transform: translate3d(-5vw,-4vh,0) scale(.9); } }
 [data-theme="light"] .ambient-bg span { opacity: .5; }

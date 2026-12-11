@@ -105,9 +105,18 @@ results.push(await measure('nav → Search', async () => {
 results.push(await measure('nav → Settings', async () => {
   await page.evaluate(() => { location.hash = '/settings'; });
 }));
+// The player can only open once something is playing (an empty deck deliberately
+// ignores the request), so put a real track on the deck first and let the
+// fixture settle — otherwise this measures the settle timer, not the tap.
+await page.evaluate(() => { location.hash = '/playlist/playlist%3Alat'; });
+await page.waitForSelector('.track-row', { timeout: 20000 });
+{
+  const r = await page.locator('.track-row').first().boundingBox();
+  await page.mouse.click(r.x + r.width / 2, r.y + 10);
+}
+await page.waitForFunction(() => document.querySelector('.full-player') && document.querySelector('.pb-title')?.textContent?.trim(), null, { timeout: 20000 });
+await page.waitForTimeout(1800);
 results.push(await measure('open full player', async () => {
-  await page.evaluate(() => { location.hash = '/playlist/playlist%3Alat'; });
-  await page.waitForTimeout(500);
   await page.evaluate(() => { document.querySelector('.pb-left')?.click(); });
 }));
 results.push(await measure('close full player', async () => {

@@ -122,7 +122,8 @@ for (const engine of ENGINES) {
       assert(!m.blur, 'bar uses a backdrop blur');
       // Node budget is expressed per chip: engines differ slightly in how many
       // wrappers React emits, but a chip must never cost more than a dozen nodes.
-      assert(m.nodes / Math.max(1, m.chips) <= 8, `bar is ${m.nodes} nodes for ${m.chips} chips`);
+      // Fixed chrome (label + glyph + list) plus a small budget per chip.
+      assert(m.nodes <= 12 + 6 * m.chips, `bar is ${m.nodes} nodes for ${m.chips} chips`);
       return `${m.height}px, ${m.nodes} nodes / ${m.chips} chips`;
     });
 

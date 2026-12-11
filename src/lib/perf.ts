@@ -321,7 +321,34 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
     });
   }
 
+  /*
+   * Ambient drift is a one-shot arrival now (see global.css): the layers are
+   * permanent compositor layers if they animate forever, and the app was paying
+   * for them while idle. Re-arm the animation whenever the accent changes or the
+   * tab comes back, so the drift still happens on every arrival.
+   */
+  const restartAmbient = () => {
+    const nodes = document.querySelectorAll<HTMLElement>('.ambient-bg span');
+    for (const n of nodes) {
+      n.style.animation = 'none';
+      // Force a reflow once, then hand the animation back to the stylesheet.
+      void n.offsetWidth;
+      n.style.animation = '';
+    }
+  };
+  const onAmbientVisible = () => { if (document.visibilityState === 'visible') restartAmbient(); };
+  // MutationObserver is absent in some embedded/older webviews; the drift then
+  // simply plays once on load, which is the documented behaviour anyway.
+  const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(restartAmbient) : null;
+  if (observer) observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-theme', 'data-accent'] });
+  document.addEventListener('visibilitychange', onAmbientVisible);
+  const ambientCleanup = () => {
+    document.removeEventListener('visibilitychange', onAmbientVisible);
+    observer?.disconnect();
+  };
+
   scrollCleanup = () => {
+    ambientCleanup();
     window.removeEventListener('scroll', onScroll, { capture: true } as any);
     clearTimeout(scrollIdleTimer);
     sampling = false;
