@@ -2731,3 +2731,21 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .todbar-chip, .todbar-shuffle { transition: none; }
 }
+
+/* Placeholder for a code-split route that is still being fetched. Deliberately
+   empty and unanimated: it exists for the frame or two before the chunk lands,
+   so it must not draw attention or cost a compositor layer. */
+.page-loading { min-height: 40vh; }
+
+/* Visible state of the split-route placeholder: a single small ring, centred,
+   no blur, no shadow — the compositor does one rotating transform and nothing
+   else. Hidden entirely on the lite tier, where a static dot is used instead. */
+.page-loading-visible { display: grid; place-items: center; min-height: 40vh; }
+.page-loading-spinner {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: spin .7s linear infinite;
+}
+[data-perf="lite"] .page-loading-spinner { animation: none; border-top-color: var(--accent); opacity: .8; }
+@media (prefers-reduced-motion: reduce) { .page-loading-spinner { animation: none; } }

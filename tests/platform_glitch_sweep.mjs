@@ -21,8 +21,11 @@ const pw = await import(process.env.PW_MODULE || '/tmp/pwlatest/node_modules/pla
 const BASE = process.env.BASE || 'http://localhost:4173';
 const QUICK = process.argv.includes('--quick');
 
-const ENGINES = [['Chromium', pw.chromium], ['Firefox', pw.firefox], ['WebKit', pw.webkit]];
-const DEVICES = [
+const ONLY_ENGINES = (process.env.ENGINES || '').split(',').map((x) => x.trim()).filter(Boolean);
+const ONLY_DEVICES = (process.env.DEVICES || '').split(',').map((x) => x.trim()).filter(Boolean);
+const ALL_ENGINES = [['Chromium', pw.chromium], ['Firefox', pw.firefox], ['WebKit', pw.webkit]];
+const ENGINES = ONLY_ENGINES.length ? ALL_ENGINES.filter(([n]) => ONLY_ENGINES.includes(n)) : ALL_ENGINES;
+const ALL_DEVICES = [
   ['desktop-1440', { viewport: { width: 1440, height: 900 } }],
   ['desktop-1280', { viewport: { width: 1280, height: 800 } }],
   ['iphone13-safari', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 }],
@@ -35,6 +38,7 @@ const DEVICES = [
   ['android-tablet', { viewport: { width: 800, height: 1280 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
   ['phone-landscape', { viewport: { width: 892, height: 412 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
 ];
+const DEVICES = ONLY_DEVICES.length ? ALL_DEVICES.filter(([n]) => ONLY_DEVICES.includes(n)) : ALL_DEVICES;
 
 const IGNORE = /yewtu|nadeko|invidious|piped|saavn|jiosaavn|lrclib|audius|jamendo|youtube|googlevideo|ytimg|CORS|access control|Failed to load|ERR_FAILED|NetworkError|Load failed|net::|NS_ERROR|AbortError|The operation was aborted|play\(\) request/i;
 
@@ -214,7 +218,20 @@ const runCell = async (engineName, launcher, deviceName, device) => {
     // 9. long-session cost: 3 minutes of continuous use
     const SOAK_MIN = QUICK ? 1 : 3;
     const cdp = engineName === 'Chromium' ? await ctx.newCDPSession(page) : null;
+    // A route can still be filling in when a sample is taken (Home fetches its
+    // shelves after mount), and counting nodes mid-fill reads as "growth" when it
+    // is just arrival. Wait for the surface to settle first so the soak measures
+    // leaks, not loading.
+    const settle = async () => {
+      for (let i = 0; i < 12; i++) {
+        const busy = await page.evaluate(() =>
+          document.querySelectorAll('.skeleton, .skeleton-line, .skeleton-card, [aria-busy="true"]').length);
+        if (!busy) return;
+        await page.waitForTimeout(250);
+      }
+    };
     const sample = async () => {
+      await settle();
       let heapMB = null;
       if (cdp) {
         const m = await cdp.send('Performance.getMetrics');

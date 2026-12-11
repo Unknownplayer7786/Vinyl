@@ -17,28 +17,100 @@ import ListenTogetherModal from './components/ListenTogetherModal';
 import FloatingMiniPlayer from './components/FloatingMiniPlayer';
 import SearchBar from './components/SearchBar';
 import Home from './pages/Home';
-import Search from './pages/Search';
-import LibraryPage from './pages/Library';
-import PlaylistPage from './pages/PlaylistPage';
-import AlbumPage from './pages/AlbumPage';
-import ArtistPage from './pages/ArtistPage';
-import Stats from './pages/Stats';
-import Settings from './pages/Settings';
-import LocalFiles from './pages/LocalFiles';
-import Downloads from './pages/Downloads';
-import History from './pages/History';
-import About from './pages/About';
-import ForYou from './pages/ForYou';
-import Account from './pages/Account';
+// Pages are code-split: Home is the only route that must be in the initial
+// bundle. Everything else is fetched the first time it is opened and then cached,
+// which keeps the first paint on a phone from parsing Settings/Stats/Downloads.
+const Search = React.lazy(() => import('./pages/Search'));
+const LibraryPage = React.lazy(() => import('./pages/Library'));
+const PlaylistPage = React.lazy(() => import('./pages/PlaylistPage'));
+const AlbumPage = React.lazy(() => import('./pages/AlbumPage'));
+const ArtistPage = React.lazy(() => import('./pages/ArtistPage'));
+const Stats = React.lazy(() => import('./pages/Stats'));
+const Settings = React.lazy(() => import('./pages/Settings'));
+const LocalFiles = React.lazy(() => import('./pages/LocalFiles'));
+const Downloads = React.lazy(() => import('./pages/Downloads'));
+const History = React.lazy(() => import('./pages/History'));
+const About = React.lazy(() => import('./pages/About'));
+const ForYou = React.lazy(() => import('./pages/ForYou'));
+const Account = React.lazy(() => import('./pages/Account'));
 import { initAutoSync } from './lib/sync';
 import { initCloudSync, useAccount } from './state/account';
 import { initHomeFeed } from './lib/feed';
-import { importLocalFiles } from './lib/metadata';
 import { startListenRoom, getListenRoomSnapshot, useListenRoom } from './lib/listenTogether';
 import { initAutoMiniPlayer } from './lib/pip';
 import StartupSplash from './components/StartupSplash';
 import GlobalContextMenu from './components/GlobalContextMenu';
 import { initAdaptivePerfMonitor, syncPerfMode, deviceClass, applyDisplayModeFlag } from './lib/perf';
+
+/**
+ * Idle prefetch for the split routes.
+ *
+ * Code-splitting keeps the first paint small, but a cached-nav-to-uncached-route
+ * should still be instant. Once the app has painted and the machine looks
+ * healthy, the remaining page chunks are fetched in the background on an idle
+ * callback — biggest first, a couple of seconds apart — so a real dwell on Home
+ * usually means every other route is already warm. On a lite tier or a
+ * data-saver connection nothing is prefetched: first paint matters more than a
+ * slightly faster second page there.
+ */
+
+/**
+ * Suspense fallback for split routes.
+ *
+ * A warm chunk resolves in one frame, so showing a spinner immediately would
+ * flash it on every navigation. This waits 180 ms — long enough that cached
+ * routes show nothing at all — and only then reveals a quiet spinner, so a cold
+ * deep link never looks like a blank page.
+ */
+function RouteFallback() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setShow(true), 180);
+    return () => clearTimeout(id);
+  }, []);
+  if (!show) return <div className="page-loading" aria-busy="true" />;
+  return (
+    <div className="page-loading page-loading-visible" aria-busy="true" role="status" aria-label="Loading page">
+      <span className="page-loading-spinner" aria-hidden="true" />
+    </div>
+  );
+}
+
+const ROUTE_CHUNKS: Array<() => Promise<unknown>> = [
+  () => import('./pages/Search'),
+  () => import('./pages/Library'),
+  () => import('./pages/PlaylistPage'),
+  () => import('./pages/Settings'),
+  () => import('./pages/Stats'),
+  () => import('./pages/ForYou'),
+  () => import('./pages/History'),
+  () => import('./pages/Downloads'),
+  () => import('./pages/AlbumPage'),
+  () => import('./pages/ArtistPage'),
+  () => import('./pages/LocalFiles'),
+  () => import('./pages/Account'),
+  () => import('./pages/About'),
+];
+
+function prefetchRoutes() {
+  if (typeof window === 'undefined') return;
+  const conn = (navigator as never as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (conn?.saveData) return;
+  if (conn?.effectiveType && /2g/.test(conn.effectiveType)) return;
+  if (document.documentElement.dataset.perf === 'lite') return;
+  const idle = typeof requestIdleCallback === 'function'
+    ? (cb: () => void) => requestIdleCallback(cb, { timeout: 3000 })
+    : (cb: () => void) => setTimeout(cb, 1500);
+  let i = 0;
+  const next = () => {
+    if (i >= ROUTE_CHUNKS.length) return;
+    const load = ROUTE_CHUNKS[i++];
+    // A failed prefetch is not an error: the route will fetch it on demand.
+    load().catch(() => {});
+    idle(next);
+  };
+  idle(next);
+}
 import { warmStreamHosts } from './lib/api';
 import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
@@ -93,6 +165,10 @@ export default function App() {
   }, []);
   useEffect(() => initAutoMiniPlayer(), []);
   useEffect(() => initAdaptivePerfMonitor(settings.perfMode), []);
+  useEffect(() => {
+    const id = setTimeout(prefetchRoutes, 2500);
+    return () => clearTimeout(id);
+  }, []);
   useEffect(() => { syncPerfMode(settings.perfMode); }, [settings.perfMode]);
 
   // Auto-join Listen-Together room when invited via `#/?room=XXXXXX`
@@ -201,6 +277,7 @@ export default function App() {
     const onDrop = async (e: DragEvent) => {
       e.preventDefault(); setDragOver(false);
       if (!e.dataTransfer?.files?.length) return;
+      const { importLocalFiles } = await import('./lib/metadata');
       const tracks = await importLocalFiles(e.dataTransfer.files);
       if (tracks.length) { library.addTracks(tracks); toast(`Imported ${tracks.length} local track(s)`, 'success'); player.playTracks(tracks); }
     };
@@ -273,7 +350,12 @@ export default function App() {
           </div>
         </header>
         <main className="content" id="main-content">
-          <div key={route.path} className={pageMotion}>{page}</div>
+          <div key={route.path} className={pageMotion}>
+            {/* A split page shows nothing for a few hundred ms at most on a cold
+                cache. Keeping the previous route's shell in place (rather than a
+                spinner) means a navigation never looks like a stall. */}
+            <React.Suspense fallback={<RouteFallback />}>{page}</React.Suspense>
+          </div>
         </main>
       </div>
       <PlayerBar />

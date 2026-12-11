@@ -97,6 +97,9 @@ await check('A failed Last.fm connect reports inline, right under the input', as
 /* ---------------- Settings ---------------- */
 console.log('\n── 2. Settings: terse rows + live health ──');
 await page.goto(`${BASE}/#/settings`, { waitUntil: 'networkidle' });
+// Settings is a code-split route: wait for the panel itself, not just the load
+// event, or a cold chunk reads as "no rows rendered".
+await page.waitForSelector('.setting-row', { timeout: 15000 });
 
 await check('Basic switches have no essays; complex ones use an info bubble', async () => {
   const rows = await page.locator('.setting-row').count();

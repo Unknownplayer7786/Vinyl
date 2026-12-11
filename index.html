@@ -13,6 +13,15 @@
     <link rel="icon" type="image/svg+xml" href="./vinyl.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <!-- The first play can hit any of these. Warming DNS + TLS while the splash
+         is still on screen removes a handshake from the critical path of "press
+         play". Deliberately only preconnect (no preload): nothing is downloaded
+         until the user actually asks for a stream. -->
+    <link rel="preconnect" href="https://i.ytimg.com" crossorigin />
+    <link rel="dns-prefetch" href="https://i.ytimg.com" />
+    <link rel="preconnect" href="https://www.youtube.com" crossorigin />
+    <link rel="dns-prefetch" href="https://pipedapi.ducks.party" />
+    <link rel="dns-prefetch" href="https://saavn.sumit.co" />
     <title>Vinyl — Open Music Player</title>
   </head>
   <body>

@@ -58,7 +58,12 @@ export default function Artwork({ track, className = '', large = false, style, a
       src={src}
       alt={alt}
       style={style}
-      loading="lazy"
+      /* Above-the-fold art (the hero, the bar, the player) must not be deferred:
+         `lazy` there delays the one image the user is looking at. Below-the-fold
+         shelves keep `lazy` so a 300-tile page never decodes what is off-screen.
+         `fetchpriority` mirrors the same split for the network. */
+      loading={large ? 'eager' : 'lazy'}
+      fetchPriority={large ? 'high' : 'auto'}
       decoding="async"
       onLoad={() => setLoaded(true)}
       onError={() => { setLoaded(false); setStage((s) => Math.min(s + 1, 2)); }}
