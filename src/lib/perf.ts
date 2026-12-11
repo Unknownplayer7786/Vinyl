@@ -249,75 +249,75 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
   window.addEventListener('scroll', onScroll, { capture: true, passive: true });
 
   /*
-   * Continuous health watchdog.
+   * Health watchdog.
    *
-   * The scroll sampler above only runs while the user scrolls, so a page that
-   * *degrades over time* — a PC left playing for fifteen or twenty minutes, a
-   * backgrounded window waking up, a machine whose compositor has fallen behind
-   * on the glass surfaces — never downshifts, because nothing is sampling.
+   * Runs a couple of times per minute instead of every frame — a per-frame
+   * sampler is itself a cost on exactly the machines that cannot afford one —
+   * and gives up once the app has been comfortable for three windows in a row,
+   * so an idle session is completely free.
    *
-   * This samples one moving average of frame time for the whole session and
-   * steps down when it is consistently bad, then steps back up once the machine
-   * is healthy again. It never oscillates: a step needs a sustained bad/good
-   * window, and there is a cooldown between steps.
+   * It only ever steps DOWN automatically. Climbing back is left to a route
+   * change or a reload: this used to step back up after 20 s of good frames,
+   * and on a borderline machine that meant re-styling the whole app every 20 s
+   * forever — which *is* the "everything feels laggy" report.
    */
+  const WINDOW_FRAMES = 240;      // ~4 s at 60 fps
+  const COMFORTABLE_MS = 19;      // 52 fps or better
+  const BAD_MS = 34;              // 29 fps or worse
   let healthLast = 0;
   let healthSum = 0;
   let healthSamples = 0;
-  let lastStepAt = 0;
-  const STEP_COOLDOWN_MS = 20_000;
+  let comfortableStreak = 0;
+  let watchdogRunning = true;
+  let rafBudget = 0;
+
+  const stopWatchdog = () => {
+    watchdogRunning = false;
+    cancelAnimationFrame(watchdogRaf);
+  };
+
   const healthLoop = (now: number) => {
+    if (!watchdogRunning) return;
     if (document.visibilityState === 'hidden') {
-      // A hidden tab is throttled by the browser; its frame time says nothing
-      // about the machine, so pause instead of collecting noise.
-      healthLast = 0;
-      healthSum = 0;
-      healthSamples = 0;
+      healthLast = 0; healthSum = 0; healthSamples = 0;
       watchdogRaf = requestAnimationFrame(healthLoop);
       return;
     }
     if (healthLast > 0) {
       const dt = now - healthLast;
-      // Ignore the pathological deltas a suspended tab produces on wake.
-      if (dt > 0 && dt < 1000) {
-        healthSum += dt;
-        healthSamples++;
-      }
+      if (dt > 0 && dt < 1000) { healthSum += dt; healthSamples++; }
     }
     healthLast = now;
-    if (healthSamples >= 90) {
+    rafBudget++;
+
+    if (healthSamples >= WINDOW_FRAMES) {
       const avg = healthSum / healthSamples;
       healthSum = 0;
       healthSamples = 0;
-      const healed = now - lastStepAt > STEP_COOLDOWN_MS;
-      if (currentMode === 'auto' && healed) {
-        if (avg > 34 && activeTier !== 'lite') {
-          // ~30 fps or worse, sustained: drop a class of visual work.
-          applyTierToDOM(activeTier === 'high' ? 'balanced' : 'lite');
-          lastStepAt = now;
-        } else if (avg < 19 && activeTier !== 'high') {
-          // Comfortably 60 fps again: climb back to the class the hardware
-          // supports, so a transient stall does not leave the UI permanently
-          // plain.
-          const hw = detectHardwarePerfTier();
-          const target = activeTier === 'lite' ? 'balanced' : hw;
-          if (target !== activeTier) applyTierToDOM(target);
-          lastStepAt = now;
+      if (currentMode === 'auto') {
+        if (avg < COMFORTABLE_MS) {
+          comfortableStreak++;
+          // Three comfortable windows (~12 s) with nothing to fix: the app is
+          // healthy, so stop paying for measurement at all.
+          if (comfortableStreak >= 3 && activeTier !== 'lite') { stopWatchdog(); return; }
+        } else {
+          comfortableStreak = 0;
         }
+        if (avg > BAD_MS) {
+          if (activeTier === 'high') applyTierToDOM('balanced');
+          else if (activeTier === 'balanced') { applyTierToDOM('lite'); stopWatchdog(); return; }
+        }
+      } else if (comfortableStreak >= 3) {
+        stopWatchdog(); return;
       }
     }
+    if (rafBudget > 60 * 60 * 4) { stopWatchdog(); return; } // 4 min hard cap
     watchdogRaf = requestAnimationFrame(healthLoop);
   };
   watchdogRaf = requestAnimationFrame(healthLoop);
   if (typeof document !== 'undefined') {
-    // Coming back from a background stall is exactly when the machine needs the
-    // lighter class: reset the window so a stale sample cannot mislead it.
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        healthLast = 0;
-        healthSum = 0;
-        healthSamples = 0;
-      }
+      if (document.visibilityState === 'visible') { healthLast = 0; healthSum = 0; healthSamples = 0; }
     });
   }
 

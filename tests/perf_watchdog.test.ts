@@ -83,14 +83,26 @@ describe('adaptive performance watchdog', () => {
     stop();
   });
 
-  it('climbs back once the machine is healthy again', async () => {
+  it('does not climb back on its own (no perpetual restyling)', async () => {
     const perf = await import('../src/lib/perf');
     const stop = perf.initAdaptivePerfMonitor('auto');
     for (let i = 0; i < 6 && perf.getEffectivePerfTier() !== 'lite'; i++) pump(200, 80);
     expect(perf.getEffectivePerfTier()).toBe('lite');
-    // Now a long stretch of perfect 60 fps (and let the cooldown pass).
-    pump(1200, 16.6);
-    expect(['balanced', 'high']).toContain(perf.getEffectivePerfTier());
+    // A long stretch of perfect frames must not toggle the class back up: an
+    // automatic upshift re-styles the whole app, and on a borderline machine
+    // that repeats forever.
+    pump(4000, 16.6);
+    expect(perf.getEffectivePerfTier()).toBe('lite');
+    stop();
+  });
+
+  it('stops sampling once the app is comfortably healthy', async () => {
+    const perf = await import('../src/lib/perf');
+    const stop = perf.initAdaptivePerfMonitor('auto');
+    pump(1400, 16.6); // ~20 s of perfect frames
+    const before = rafCallbacks.length;
+    pump(30, 16.6);
+    expect(rafCallbacks.length).toBeLessThanOrEqual(before + 1);
     stop();
   });
 

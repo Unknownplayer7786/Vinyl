@@ -38,8 +38,24 @@ export default function FullPlayer() {
   useEffect(() => {
     if (!t?.thumbnail || !settings.dynamicTheme) { setPalette(null); return; }
     let cancelled = false;
-    extractPalette(t.thumbnail).then((p) => { if (!cancelled) setPalette(p); }).catch(() => {});
-    return () => { cancelled = true; };
+    // Palette extraction loads and decodes the cover image and reads it through
+    // a canvas — hundreds of milliseconds on a cold image. Doing that in the
+    // same commit as the sheet mounting made the first open of the player feel
+    // stuck; running it when the browser is idle lets the sheet animate in
+    // immediately and the colours arrive a beat later.
+    const run = () => {
+      extractPalette(t.thumbnail as string)
+        .then((p) => { if (!cancelled) setPalette(p); })
+        .catch(() => {});
+    };
+    const idle = typeof requestIdleCallback === 'function'
+      ? requestIdleCallback(run, { timeout: 400 })
+      : setTimeout(run, 60);
+    return () => {
+      cancelled = true;
+      if (typeof cancelIdleCallback === 'function' && typeof idle === 'number') cancelIdleCallback(idle);
+      else clearTimeout(idle as ReturnType<typeof setTimeout>);
+    };
   }, [t?.id, t?.thumbnail, settings.dynamicTheme]);
 
   const liked = t ? lib.liked.includes(t.id) : false;

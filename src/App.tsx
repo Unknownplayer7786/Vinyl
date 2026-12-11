@@ -125,8 +125,21 @@ export default function App() {
   useEffect(() => {
     if (!settings.dynamicTheme || !snap.current?.thumbnail) { setDynamicAccent(null); return; }
     let cancelled = false;
-    extractAccent(snap.current.thumbnail).then((c) => { if (!cancelled && c) setDynamicAccent(c); }).catch(() => {});
-    return () => { cancelled = true; };
+    // Same reason as the full player: decoding a cover for its accent colour is
+    // not allowed to sit in the commit that a route change is waiting on.
+    const run = () => {
+      extractAccent(snap.current!.thumbnail!)
+        .then((c) => { if (!cancelled && c) setDynamicAccent(c); })
+        .catch(() => {});
+    };
+    const idle = typeof requestIdleCallback === 'function'
+      ? requestIdleCallback(run, { timeout: 400 })
+      : setTimeout(run, 60);
+    return () => {
+      cancelled = true;
+      if (typeof cancelIdleCallback === 'function' && typeof idle === 'number') cancelIdleCallback(idle);
+      else clearTimeout(idle as ReturnType<typeof setTimeout>);
+    };
   }, [snap.current?.id, settings.dynamicTheme]);
 
   useEffect(() => {

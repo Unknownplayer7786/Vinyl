@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { History as HistoryIcon, Trash2, Play } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
 import { player } from '../player/controller';
@@ -6,8 +7,16 @@ import TrackRow from '../components/TrackRow';
 
 export default function History() {
   const lib = useLibrary();
-  const entries = lib.history.map((h) => ({ ...h, track: lib.tracks[h.trackId] })).filter((x) => x.track);
-  const unique = Array.from(new Map(entries.map((e) => [e.track!.id, e])).values());
+  // History can hold a thousand entries; each row is ~20 nodes, so rendering all
+  // of them cost ~4600 nodes and made the whole app (scrolling, hover, route
+  // changes) slower while the page was open. Render a page at a time instead.
+  const PAGE = 60;
+  const [shown, setShown] = useState(PAGE);
+  const entries = useMemo(
+    () => lib.history.map((h) => ({ ...h, track: lib.tracks[h.trackId] })).filter((x) => x.track),
+    [lib.history, lib.tracks],
+  );
+  const unique = useMemo(() => Array.from(new Map(entries.map((e) => [e.track!.id, e])).values()), [entries]);
   return (
     <div>
       <div className="page-header">
@@ -19,12 +28,17 @@ export default function History() {
       </div>
       {entries.length ? (
         <div className="track-list">
-          {entries.slice(0, 200).map((e, i) => (
+          {entries.slice(0, shown).map((e, i) => (
             <div key={`${e.trackId}-${e.at}`} style={{ position: 'relative' }}>
               <TrackRow track={e.track!} index={i} onPlay={() => player.playTrack(e.track!)} />
               <div style={{ position: 'absolute', right: 12, top: -6, fontSize: 10.5, color: 'var(--faint)' }}>{formatRelative(e.at)} · {formatTime(e.seconds)}</div>
             </div>
           ))}
+          {entries.length > shown && (
+            <button className="btn secondary" style={{ margin: '12px auto' }} onClick={() => setShown((n) => n + PAGE)}>
+              Load more ({entries.length - shown} older)
+            </button>
+          )}
         </div>
       ) : <div className="empty"><HistoryIcon size={36} /><div>Nothing here yet. Start listening!</div></div>}
     </div>
