@@ -707,13 +707,22 @@ group('6. Background playback — no in-page widget, OS media controls only');
   });
 
   await check('The OS media surface carries the track (lock screen / island)', async () => {
-    const meta = await page.evaluate(() => ({
-      state: navigator.mediaSession?.playbackState || null,
-      title: navigator.mediaSession?.metadata?.title || null,
-      live: document.documentElement.dataset.liveActivity || null,
-    }));
-    assert(meta.state === 'playing', `mediaSession playbackState is ${meta.state}`);
+    // The deck warms up asynchronously (and a mocked stream can take a beat to
+    // reach `playing`), so poll the surface for a few seconds instead of
+    // sampling once — the assertion is "the OS surface reflects playback", not
+    // "it is populated within 900 ms".
+    let meta = null;
+    for (let i = 0; i < 12; i++) {
+      meta = await page.evaluate(() => ({
+        state: navigator.mediaSession?.playbackState || null,
+        title: navigator.mediaSession?.metadata?.title || null,
+        live: document.documentElement.dataset.liveActivity || null,
+      }));
+      if (meta.state === 'playing' && meta.title && meta.live === 'playing') break;
+      await page.waitForTimeout(500);
+    }
     assert(meta.title, 'mediaSession has no title — the lock screen would show nothing');
+    assert(meta.state === 'playing', `mediaSession playbackState is ${meta.state}`);
     assert(meta.live === 'playing', `live-activity flag is ${meta.live}`);
     return `${meta.title} · playing`;
   });

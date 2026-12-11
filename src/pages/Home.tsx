@@ -15,6 +15,7 @@ import SuggestionCard, { SuggestionSkeleton } from '../components/SuggestionCard
 import { useHomeFeed, refreshHomeFeed, type ArtistSpotlight } from '../lib/feed';
 import { hasTasteSignal, buildTasteProfile, frequentArtists } from '../lib/taste';
 import { toast } from '../state/toast';
+import TimeOfDayBar from '../components/TimeOfDayBar';
 
 function CardSkeletons({ n = 6 }: { n?: number }) {
   return (
@@ -309,6 +310,9 @@ export default function Home() {
           </div>
         </div>
       </div>
+
+      {/* Time-of-day strip: one line, sits between hero and the shelves. */}
+      {lib.settings.timeOfDayBar !== false && lib.settings.personalization !== false && <TimeOfDayBar />}
 
       {/* Made for you — only once real taste exists (item #8). */}
       {showMixes && sug.suggestions.length > 0 && (

@@ -187,6 +187,8 @@ export interface Settings {
   marquee: boolean;
   // Taste mapping / personalization (single-user, local only)
   personalization: boolean;
+  /** Time-of-day genre bar on Home. Off hides it everywhere. */
+  timeOfDayBar: boolean;
   tasteHalfLifeDays: number;
   discoveryIntensity: number; // 0..1 how much to favor new artists
   mixRefreshMinutes: number;

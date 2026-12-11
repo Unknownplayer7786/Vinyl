@@ -73,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hidePlayerThumbnail: false,
   marquee: true,
   personalization: true,
+  timeOfDayBar: true,
   tasteHalfLifeDays: 21,
   discoveryIntensity: 0.5,
   mixRefreshMinutes: 1,

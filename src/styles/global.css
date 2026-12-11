@@ -2643,3 +2643,84 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .hero-spinner { animation: none !important; }
 }
+
+/* ------------------------------------------------------------------ */
+/* TIME-OF-DAY BAR                                                     */
+/* ------------------------------------------------------------------ */
+/* One thin line between the hero and the first shelf. Deliberately not a
+   card: no backdrop-filter, no images, no per-chip shadows — it is the first
+   thing under the hero on the heaviest page, so it stays a plain flex row of
+   text pills that cost one style pass and nothing per frame. */
+.todbar {
+  display: flex; align-items: center; gap: 12px;
+  min-height: 34px; margin: 2px 0 14px;
+  padding: 0 2px;
+  overflow: hidden;
+}
+.todbar-when {
+  display: inline-flex; align-items: center; gap: 6px;
+  flex: 0 0 auto;
+  font-size: 12.5px; color: var(--muted);
+  white-space: nowrap;
+}
+.todbar-when b { color: var(--text); font-weight: 600; }
+.todbar-hint { color: var(--faint); }
+.todbar-chips {
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -ms-overflow-style: none;
+  /* Horizontal strip only: no wrapping, so the bar can never grow a second row. */
+  flex-wrap: nowrap;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+.todbar-chips::-webkit-scrollbar { display: none; }
+.todbar-chip-wrap { display: inline-flex; align-items: center; flex: 0 0 auto; scroll-snap-align: start; }
+.todbar-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 27px; padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text); font-size: 12.5px; font-weight: 550;
+  line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background .13s ease, border-color .13s ease, color .13s ease;
+}
+.todbar-chip:hover { background: var(--surface2); border-color: color-mix(in srgb, hsl(var(--chip-hue, 260) 70% 60%) 45%, var(--border)); }
+.todbar-chip:active { transform: none; }
+.todbar-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: hsl(var(--chip-hue, 260) 72% 58%);
+  flex: 0 0 auto;
+}
+.todbar-shuffle {
+  display: inline-grid; place-items: center;
+  /* 26px hit area (the accessibility floor this app enforces for every
+     control) with a negative margin so the bar stays visually dense. */
+  width: 26px; height: 26px; margin-left: -4px; margin-right: -4px;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--faint);
+  cursor: pointer; opacity: 0;
+  transition: opacity .12s ease, color .12s ease;
+}
+.todbar-chip-wrap:hover .todbar-shuffle,
+.todbar-shuffle:focus-visible { opacity: 1; }
+.todbar-shuffle:hover { color: var(--accent); }
+@media (hover: none) { .todbar-shuffle { display: none; } }
+
+/* Narrow phones keep the hour label and drop to a scrollable chip strip. */
+@media (max-width: 560px) {
+  .todbar { gap: 8px; margin-bottom: 12px; }
+  .todbar-when { font-size: 12px; }
+  .todbar-chip { height: 26px; padding: 0 9px; font-size: 12px; }
+}
+@media (max-width: 380px) {
+  .todbar-hint { display: none; }
+}
+
+/* Never animate or blur on the lite tier / reduced motion. */
+[data-perf="lite"] .todbar-chip,
+[data-perf="lite"] .todbar-shuffle { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .todbar-chip, .todbar-shuffle { transition: none; }
+}

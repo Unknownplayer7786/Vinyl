@@ -201,6 +201,7 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Sparkles size={17} /> Personalization</h3>
         <Row label="Taste mapping" info="Learns artists, genres, energy and listening habits locally. Nothing leaves this device."><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
+        <Row label="Time-of-day bar" info="A one-line strip on Home that suggests genres for the current hour. It reads your listening at that hour and gets sharper the more you play."><Toggle checked={s.timeOfDayBar !== false} onChange={(v) => set({ timeOfDayBar: v })} /></Row>
         <Row label="Taste memory" info="Half-life: how fast old listening fades. Your profile never resets on its own — it keeps decaying and re-learning every session."><Range value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
         <Row label="Discovery intensity" info="How much discovery mixes reach for artists you have not played yet. Personal mixes always stay inside your artists."><Range value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
         <Row label="Mix refresh speed" info="How quickly Home, For You and spotlights rebuild after you play, like or sync something new.">
