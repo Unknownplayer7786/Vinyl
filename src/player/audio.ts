@@ -87,7 +87,25 @@ export class AudioEngine {
   private listeners = new Set<(e: AudioEvent) => void>();
   private fadeTimer: any = null;
   private fadeInterval: any = null;
+  /**
+   * Blob URLs handed to the media element. A decoded AAC track is replaced by a
+   * full-length WAV blob (tens of MB for a 4-minute song), so these must be
+   * revoked when they fall out of use — keeping every one for the session was a
+   * steady memory climb on browsers without native AAC (Firefox on Windows and
+   * Linux), which is exactly the "PC gets slow after a while" report.
+   */
   private objectUrls: string[] = [];
+  private static readonly MAX_OBJECT_URLS = 3;
+
+  private trackObjectUrl(url: string) {
+    this.objectUrls.push(url);
+    while (this.objectUrls.length > AudioEngine.MAX_OBJECT_URLS) {
+      const old = this.objectUrls.shift();
+      if (old && old !== this.currentDeck?.url) {
+        try { URL.revokeObjectURL(old); } catch { /* ignore */ }
+      }
+    }
+  }
   private expectPlaying = false;
   private lastBgTransitionAt = 0;
   private rmsScratch: Float32Array<ArrayBuffer> | null = null;
@@ -125,6 +143,15 @@ export class AudioEngine {
     document.addEventListener('visibilitychange', onBgChange);
     window.addEventListener('pagehide', onBgChange);
     window.addEventListener('pageshow', onBgChange);
+    // Release every transcoded blob when the page goes away. A bfcache restore
+    // re-creates them on demand, so nothing is lost — and a reload of a long
+    // session no longer starts with the previous session's decoded audio pinned.
+    window.addEventListener('pagehide', () => {
+      for (const u of this.objectUrls) {
+        if (u !== this.currentDeck?.url) { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }
+      }
+      this.objectUrls = this.objectUrls.filter((u) => u === this.currentDeck?.url);
+    });
   }
 
   private clearStallWatch(deck: Deck) {
@@ -551,7 +578,7 @@ export class AudioEngine {
         !canPlayMime('audio/mp4; codecs="mp4a.40.2"');
       if (needsWasmAac) {
         playUrl = await transcodeAacToWavUrl(url);
-        this.objectUrls.push(playUrl);
+        this.trackObjectUrl(playUrl);
         playMime = 'audio/wav';
         if (seq !== this.playSeq) {
           URL.revokeObjectURL(playUrl);

@@ -76,7 +76,11 @@ export default function VinylTurntable({ track, playing, loading, duration, time
     let frameSkip = 0;
     const step = (ts: number) => {
       if (stopped) return;
-      if (document.visibilityState === 'hidden') { lastTs = 0; raf = requestAnimationFrame(step); return; }
+      // Hidden tab: stop scheduling entirely. Re-arming rAF every frame while
+      // hidden made the browser drop to its throttled 1 fps path with a pending
+      // callback forever, and on a PC left in the background for a while that
+      // showed up as a stuttering UI when the tab came back.
+      if (document.visibilityState === 'hidden') { lastTs = 0; raf = 0; return; }
       if (lightDevice && (frameSkip = (frameSkip + 1) % 2) === 1) { raf = requestAnimationFrame(step); return; }
       // First frame after (re)start: no delta yet, and iOS pauses rAF while the
       // tab is hidden, so a stale timestamp would jump the platter forward.

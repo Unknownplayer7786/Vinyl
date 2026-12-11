@@ -284,6 +284,27 @@ export function getMirrorHealth() {
 }
 
 /**
+ * Health-check bookkeeping lives here so *every* entry point (the 90 s loop, the
+ * "Check now" button, the boot calibration) reports the same state. It used to
+ * live inside the loop's closure only, which meant a manual check never showed
+ * as running and `lastAt` stayed 0 — the panel sat on "Checking mirrors…"
+ * forever, and the button looked dead.
+ */
+export function setHealthRunning(running: boolean) {
+  if (mirrorSnapshot.running === running) return;
+  mirrorSnapshot = { ...mirrorSnapshot, running };
+  publishMirrors();
+}
+
+export function markHealthChecked(at = Date.now()) {
+  // Only ever move forward. The boot calibration and a loop probe can settle out
+  // of order, and an older completion must not make the panel read "checked 40s
+  // ago" right after a fresh check.
+  mirrorSnapshot = { ...mirrorSnapshot, lastAt: Math.max(at, mirrorSnapshot.lastAt), running: false };
+  publishMirrors();
+}
+
+/**
  * Re-probe every configured mirror on a slow timer and re-arm parked hosts.
  * Runs while the tab is visible (plus once on wake) so a mirror that is alive
  * again is never skipped for ten minutes — which is what used to make a song
@@ -292,26 +313,38 @@ export function getMirrorHealth() {
 export function startHealthLoop(probe: () => Promise<void>, everyMs = 90_000): () => void {
   probeFn = probe;
   if (healthTimer) clearInterval(healthTimer);
-  const tick = () => {
+
+  /** Runs one check through the shared probe. Never overlaps, never while hidden. */
+  const tick = (force = false) => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (!probeFn) return;
     if (mirrorSnapshot.running) return;
-    mirrorSnapshot = { ...mirrorSnapshot, running: true };
-    publishMirrors();
-    void probeFn()
-      .catch(() => undefined)
-      .finally(() => {
-        mirrorSnapshot = { ...mirrorSnapshot, running: false, lastAt: Date.now() };
-        publishMirrors();
-      });
+    // A stale "last checked" is the whole point of a health check: force a fresh
+    // probe when the state is unknown, otherwise respect the caller's cadence.
+    if (!force && Date.now() - mirrorSnapshot.lastAt < everyMs / 2) return;
+    void probeFn().catch(() => undefined);
   };
-  healthTimer = setInterval(tick, everyMs);
-  if (typeof document !== 'undefined') {
+
+  // Probe immediately when we have no reading yet, so the panel is never blank
+  // and a boot-time failure can never leave it stuck on "Checking mirrors…".
+  if (!mirrorSnapshot.lastAt) setTimeout(() => tick(true), 0);
+  healthTimer = setInterval(() => tick(true), everyMs);
+
+  if (typeof document !== 'undefined' && !healthVisibilityBound) {
+    healthVisibilityBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && Date.now() - mirrorSnapshot.lastAt > everyMs / 2) tick();
+      if (document.visibilityState === 'visible') tick(false);
     });
   }
+
   return () => { if (healthTimer) { clearInterval(healthTimer); healthTimer = null; } };
+}
+
+let healthVisibilityBound = false;
+
+/** Read-only diagnostic hook (tests + bug reports): current mirror health state. */
+if (typeof window !== 'undefined') {
+  (window as unknown as { __vinylMirrorHealth?: () => unknown }).__vinylMirrorHealth = () => mirrorSnapshot;
 }
 
 export function useMirrorHealth() {

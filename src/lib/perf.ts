@@ -195,6 +195,8 @@ export function syncPerfMode(mode: PerfMode): EffectivePerfTier {
   return hw;
 }
 
+let watchdogRaf = 0;
+
 export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => void {
   syncPerfMode(initialMode);
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
@@ -245,11 +247,86 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
   };
 
   window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+
+  /*
+   * Continuous health watchdog.
+   *
+   * The scroll sampler above only runs while the user scrolls, so a page that
+   * *degrades over time* — a PC left playing for fifteen or twenty minutes, a
+   * backgrounded window waking up, a machine whose compositor has fallen behind
+   * on the glass surfaces — never downshifts, because nothing is sampling.
+   *
+   * This samples one moving average of frame time for the whole session and
+   * steps down when it is consistently bad, then steps back up once the machine
+   * is healthy again. It never oscillates: a step needs a sustained bad/good
+   * window, and there is a cooldown between steps.
+   */
+  let healthLast = 0;
+  let healthSum = 0;
+  let healthSamples = 0;
+  let lastStepAt = 0;
+  const STEP_COOLDOWN_MS = 20_000;
+  const healthLoop = (now: number) => {
+    if (document.visibilityState === 'hidden') {
+      // A hidden tab is throttled by the browser; its frame time says nothing
+      // about the machine, so pause instead of collecting noise.
+      healthLast = 0;
+      healthSum = 0;
+      healthSamples = 0;
+      watchdogRaf = requestAnimationFrame(healthLoop);
+      return;
+    }
+    if (healthLast > 0) {
+      const dt = now - healthLast;
+      // Ignore the pathological deltas a suspended tab produces on wake.
+      if (dt > 0 && dt < 1000) {
+        healthSum += dt;
+        healthSamples++;
+      }
+    }
+    healthLast = now;
+    if (healthSamples >= 90) {
+      const avg = healthSum / healthSamples;
+      healthSum = 0;
+      healthSamples = 0;
+      const healed = now - lastStepAt > STEP_COOLDOWN_MS;
+      if (currentMode === 'auto' && healed) {
+        if (avg > 34 && activeTier !== 'lite') {
+          // ~30 fps or worse, sustained: drop a class of visual work.
+          applyTierToDOM(activeTier === 'high' ? 'balanced' : 'lite');
+          lastStepAt = now;
+        } else if (avg < 19 && activeTier !== 'high') {
+          // Comfortably 60 fps again: climb back to the class the hardware
+          // supports, so a transient stall does not leave the UI permanently
+          // plain.
+          const hw = detectHardwarePerfTier();
+          const target = activeTier === 'lite' ? 'balanced' : hw;
+          if (target !== activeTier) applyTierToDOM(target);
+          lastStepAt = now;
+        }
+      }
+    }
+    watchdogRaf = requestAnimationFrame(healthLoop);
+  };
+  watchdogRaf = requestAnimationFrame(healthLoop);
+  if (typeof document !== 'undefined') {
+    // Coming back from a background stall is exactly when the machine needs the
+    // lighter class: reset the window so a stale sample cannot mislead it.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        healthLast = 0;
+        healthSum = 0;
+        healthSamples = 0;
+      }
+    });
+  }
+
   scrollCleanup = () => {
     window.removeEventListener('scroll', onScroll, { capture: true } as any);
     clearTimeout(scrollIdleTimer);
     sampling = false;
     cancelAnimationFrame(rafId);
+    cancelAnimationFrame(watchdogRaf);
   };
   return scrollCleanup;
 }

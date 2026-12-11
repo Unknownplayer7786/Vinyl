@@ -217,7 +217,20 @@ class PlayerController {
     } catch { /* unsupported here */ }
   }
 
-  private updateMediaSession() {
+  /**
+   * Media Session / lock-screen publishing.
+   *
+   * This used to run from every poll tick — four times a second, for the whole
+   * session — and allocated a fresh `MediaMetadata` each time. On a PC left
+   * playing for hours that is hundreds of thousands of objects handed to the OS
+   * media bridge plus a `setPositionState` per tick: steady main-thread churn
+   * that shows up as the UI going sluggish and eventually unresponsive.
+   *
+   * Now the expensive part (metadata, artwork map, live-activity payload) is
+   * rebuilt only when the track, its artwork or the play/pause state actually
+   * changes; the cheap position update is throttled to twice a second.
+   */
+  private updateMediaSession(force = false) {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !this.state.current) return;
     const t = this.state.current;
     try {
@@ -252,15 +265,27 @@ class PlayerController {
       } else {
         artwork = localArtwork;
       }
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: t.title,
-        artist: t.artist,
-        album: t.album || 'Vinyl',
-        artwork,
-      });
-      navigator.mediaSession.playbackState = this.state.playing ? 'playing' : 'paused';
+      const playState = this.state.playing ? 'playing' : 'paused';
+      const metaKey = `${t.id}|${t.thumbnail || ''}|${t.title}|${t.artist}|${t.album || ''}|${playState}`;
+      if (force || metaKey !== this.lastMetaKey) {
+        const canReuse =
+          this.lastMetaKey.split('|').slice(0, 5).join('|') === metaKey.split('|').slice(0, 5).join('|') &&
+          navigator.mediaSession.metadata;
+        if (!canReuse) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: t.title,
+            artist: t.artist,
+            album: t.album || 'Vinyl',
+            artwork,
+          });
+        }
+        navigator.mediaSession.playbackState = playState;
+        this.lastMetaKey = metaKey;
+      }
       // The island / lock-screen surface reads the *system* media session, so
       // the app flag follows it exactly — that is what the tests assert.
+      if (force || metaKey !== this.lastLiveKey) {
+        this.lastLiveKey = metaKey;
       publishLiveActivity({
         title: t.title,
         artist: t.artist,
@@ -272,8 +297,11 @@ class PlayerController {
         canNext: true,
         canPrev: true,
       });
+      }
       const dur = this.state.duration || t.duration || 0;
-      if (dur > 0 && typeof navigator.mediaSession.setPositionState === 'function') {
+      const now = Date.now();
+      if (dur > 0 && (force || now - this.lastPositionAt >= 500) && typeof navigator.mediaSession.setPositionState === 'function') {
+        this.lastPositionAt = now;
         const s = library.getSnapshot().settings;
         const rate = Math.max(0.25, Math.min(4, (s.tempo || 1) * (s.pitch || 1)));
         navigator.mediaSession.setPositionState({
@@ -417,7 +445,7 @@ class PlayerController {
         }
         this.set({ loading: false, playing: true, error: null, time: startAt > 0.2 ? startAt : this.state.time });
         this.startPolling();
-        this.updateMediaSession();
+        this.updateMediaSession(true);
         this.prefetchNext();
         if (startAt <= 0.2) this.scrobbleNowPlaying(track);
         this.applySettings();
@@ -1179,10 +1207,16 @@ class PlayerController {
       if (remaining <= 0) { this.pause(); this.set({ sleepRemaining: 0 }); toast('Sleep timer finished', 'info'); }
       else this.set({ sleepRemaining: remaining });
     }
-    if (Math.floor(time) % 2 === 0) this.updateMediaSession();
+    // The position state is throttled inside updateMediaSession; this call keeps
+    // the OS clock fresh without rebuilding metadata.
+    this.updateMediaSession();
   }
 
   private tailSilenceTicks = 0;
+  /** Media-session de-duplication (see updateMediaSession). */
+  private lastMetaKey = '';
+  private lastLiveKey = '';
+  private lastPositionAt = 0;
 
   setSleepTimer(minutes: number, endOfTrack = false) {
     this.set({ sleepRemaining: minutes * 60, sleepEndOfTrack: endOfTrack });

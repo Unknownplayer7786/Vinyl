@@ -955,7 +955,18 @@ export async function calibrateStartupNetwork(maxWaitMs = 950): Promise<StartupC
  * is never skipped while it is actually healthy.
  */
 export async function refreshMirrorHealth(): Promise<void> {
-  const { recordMirrorHealth } = await import('./network');
+  const { recordMirrorHealth, setHealthRunning, markHealthChecked } = await import('./network');
+  // The whole check is bounded (see the gather timeout below), so the panel can
+  // never be left claiming it is "Checking…" after the probes have settled.
+  setHealthRunning(true);
+  try {
+    await runMirrorProbes(recordMirrorHealth);
+  } finally {
+    markHealthChecked();
+  }
+}
+
+async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, rttMs: number, ok: boolean) => void): Promise<void> {
   const probe = async (label: string, key: string, url: string) => {
     const c = new AbortController();
     const timer = setTimeout(() => c.abort(), 3000);
@@ -994,7 +1005,13 @@ export async function refreshMirrorHealth(): Promise<void> {
     const base = raw.replace(/\/$/, '');
     jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/trending?region=${ctx.country || 'US'}`));
   }
-  await Promise.all(jobs);
+  // A mirror that never answers must not hold the whole check (and the
+  // "Checking…" label) open: each probe is already aborted at 3 s, this is the
+  // belt-and-braces deadline for the whole batch.
+  await Promise.race([
+    Promise.all(jobs),
+    new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+  ]);
 }
 
 /**

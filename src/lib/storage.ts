@@ -118,6 +118,8 @@ export function saveSettings(s: Settings): void {
 
 // ---------- IndexedDB blobs with in-memory fallback ----------
 export async function putFile(id: string, blob: Blob): Promise<void> {
+  // A re-imported file must not keep serving the old bytes from the URL cache.
+  revokeFileUrl(id);
   const store = getIdbStore();
   if (store) {
     try {
@@ -144,6 +146,7 @@ export async function getFile(id: string): Promise<Blob | undefined> {
 }
 
 export async function deleteFile(id: string): Promise<void> {
+  revokeFileUrl(id);
   memoryFiles.delete(id);
   const store = getIdbStore();
   if (!store) return;
@@ -167,17 +170,44 @@ export async function listFileIds(): Promise<string[]> {
   }
 }
 
+/**
+ * Cached blob URLs for local files.
+ *
+ * This used to mint a brand-new `blob:` URL on *every* call — and the player
+ * calls it on every play, and the resolver on every track change — so playing
+ * downloaded music for an hour leaked one full copy of each file per play and
+ * the tab was eventually killed by the browser. One URL per file id, revoked
+ * when the file is deleted or the library is cleared.
+ */
+const fileUrls = new Map<string, string>();
+
 export async function fileUrl(id: string): Promise<string | null> {
+  const cached = fileUrls.get(id);
+  if (cached) return cached;
   const blob = await getFile(id);
   if (!blob) return null;
   try {
-    return URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
+    fileUrls.set(id, url);
+    return url;
   } catch {
     return null;
   }
 }
 
+/** Drop the cached URL for one file (called when it is deleted or replaced). */
+export function revokeFileUrl(id: string): void {
+  const url = fileUrls.get(id);
+  if (!url) return;
+  fileUrls.delete(id);
+  try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+}
+
 export async function clearFiles(): Promise<void> {
+  for (const url of fileUrls.values()) {
+    try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+  }
+  fileUrls.clear();
   memoryFiles.clear();
   const ids = await listFileIds();
   await Promise.all(ids.map((id) => deleteFile(id)));
