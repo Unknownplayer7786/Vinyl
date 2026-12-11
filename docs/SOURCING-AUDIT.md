@@ -73,3 +73,21 @@ so they can never be mistaken for one again:
 `src/player/controller.ts` exposes a read-only `window.__vinylPlayerSnapshot()`
 (snapshot only, no mutators) so sourcing tests and bug reports can state which
 tier the player chose without scraping the UI.
+
+## Verification status (batch 12)
+
+| Suite | Scope | Result |
+| --- | --- | --- |
+| `tsc --noEmit` | whole app | clean |
+| `vitest run` | 18 files | **292/292** |
+| `npm run build` | production | `index-DD0yhH37.js` 701.17 kB / gzip 212.24 kB |
+| `sourcing_glitch_hunt` | 7 failure modes × 3 engines × 6 devices | **126/126 — SOURCING_OK** |
+| `live_acceptance` | built app, 3 engines × 4 device profiles | **12/12 each** |
+| `live_acceptance` (deployed URL) | WebKit/Chromium/Firefox × iPhone 13, Pixel 7, desktop | **12/12 each (108 checks)** |
+| `live_sourcing_smoke` | deployed URL, real network, 3 engines | `LIVE_SOURCING_OK` on all three |
+| `matrix_full` | 3 engines × 11 device profiles × 31 cells | Chromium + WebKit 11/11 devices; Firefox 10/11 re-verified (realme-phone 31/31) |
+| `ui_stress_e2e` / `deep_stress` / `platform_stress` | UI + platform | 12/12, 100/100, 43/43 |
+| `features_e2e` / `foryou_e2e` / `regression_bugs` / `e2e` / `upgrades_e2e` / `ios_safari_e2e` / `new_features_e2e` / `responsive_audit` / `adaptive_stress_e2e` | features | all *_OK (adapted 20/20) |
+
+Deployed: `main` at `72402fb`, Pages workflow **success**, live bundle
+`index-DD0yhH37.js` matches the local build byte-for-byte.
