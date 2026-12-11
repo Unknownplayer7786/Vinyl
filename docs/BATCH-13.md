@@ -67,28 +67,16 @@ builds the suites actually need were re-installed (chromium 1148, firefox 1466,
 webkit 2388 for this repo's Playwright 1.49; 1.65 builds remain for the other
 suites).
 
-## Blocked
+## Deployed ✅
 
-The GitHub remote and PAT are **not present in this session** (`git remote -v`
-is empty, `.git/config` has no URL, `~/.git-credentials` does not exist). The
-work is committed locally on `main`:
+- pushed `f7a3e49..9ca4bfa` → `main`; workflow `deploy.yml` dispatched → run
+  **completed / success** for head `9ca4bfa`.
+- live bundle verified: `https://unknownplayer7786.github.io/Vinyl/` serves
+  **`index-CmrDnmX0.js`**, byte-identical to the local build hash.
+- live verification against the deployed site:
+  - `tests/live_acceptance.mjs` → **12/12** (`ACCEPTANCE_OK`)
+  - `tests/time_of_day_bar_e2e.mjs` with `BASE=https://unknownplayer7786.github.io/Vinyl`
+    → **10/10** (`TODBAR_OK`) — the bar works on production, including the
+    Settings toggle and the 360 px phone layout.
 
-| Commit | Content |
-| --- | --- |
-| `ed9099c` | route-change + idle lag fixes |
-| `c60855f` | time-of-day genre bar (feature + tests) |
-| `9734acf` | environment-honest media-surface checks |
-| `275b278` | ambient drift settles; honest latency probe |
-| `edff892` | docs: performance + feature map |
-| `9ec0455` | docs: screenshot |
-
-Live site is still on the previous bundle (`index-DD0yhH37.js`, from `f7a3e49`).
-To ship:
-
-```bash
-git push "https://x-access-token:$PAT@github.com/Unknownplayer7786/Vinyl.git" HEAD:main
-curl -X POST -H "Authorization: Bearer $PAT" -H "Accept: application/vnd.github+json" \
-  https://api.github.com/repos/Unknownplayer7786/Vinyl/actions/workflows/deploy.yml/dispatches \
-  -d '{"ref":"main"}'
-# then verify the live index-*.js hash changed
-```
+Live site is now on this batch; nothing is pending.
