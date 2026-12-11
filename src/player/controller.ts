@@ -1268,6 +1268,19 @@ class PlayerController {
 
 export const player = new PlayerController();
 
+/*
+ * Read-only diagnostic hook. The sourcing tests (tests/sourcing_glitch_hunt.mjs)
+ * need to know which tier the player actually chose; parsing the UI for that is
+ * brittle (the badge is not always painted on a 280 px phone). This exposes only
+ * a snapshot — no mutators — and is a no-op outside a browser.
+ */
+if (typeof window !== 'undefined') {
+  (window as unknown as { __vinylPlayerSnapshot?: () => unknown }).__vinylPlayerSnapshot = () => {
+    const s = player.getSnapshot();
+    return { engine: s.engine, codec: s.codec, playing: s.playing, loading: s.loading, time: s.time, error: s.error };
+  };
+}
+
 export function usePlayer(): PlayerSnapshot {
   return useSyncExternalStore(player.subscribe, player.getSnapshot, player.getSnapshot);
 }

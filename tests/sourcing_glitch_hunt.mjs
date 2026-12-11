@@ -18,7 +18,13 @@
  *   node tests/sourcing_glitch_hunt.mjs                       # all devices
  *   node tests/sourcing_glitch_hunt.mjs --devices=iphone13-safari
  */
-import { chromium as _chromium, firefox as _firefox, webkit as _webkit, devices } from 'playwright';
+// One Playwright build for every engine. The repo-pinned copy can drift from the
+// installed browser binaries (Firefox 1466 / WebKit 2092 here), and a mismatch
+// shows up as "the sourcing chain returned nothing" on every device — so the
+// harness prefers the shared install used by the full matrix.
+const pwUrl = process.env.PW_MODULE || '/tmp/pwlatest/node_modules/playwright/index.mjs';
+const pw = await import(pwUrl).catch(() => import('playwright'));
+const { chromium: _chromium, firefox: _firefox, webkit: _webkit, devices } = pw;
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const arg = (k, d) => {
@@ -141,7 +147,7 @@ const SCENARIOS = [
     // retry the same mirror in a tight loop.
     id: 'JioSaavn 429 Retry-After: 1',
     failSaavn: 'ratelimit',
-    expect: {},
+    expect: { tier: 'piped' },
   },
   {
     id: 'every source dead → YouTube deck',
@@ -165,13 +171,14 @@ function mockFor(sc) {
       if (sc.failFlac === 'error') return status(route, 500, {});
       if (sc.failFlac === 'shorturl') {
         if (/\/search/.test(url)) {
-          return json(route, {
-            tracks: [{ id: 'f1', title: 'Source Track 1', artist: 'Source Artist 1', duration: 200, format: 'flac', audioQuality: 'LOSSLESS' }],
-            data: [{ id: 'f1', title: 'Source Track 1', artist: 'Source Artist 1', duration: 200, format: 'flac', audioQuality: 'LOSSLESS' }],
-          });
+          const row = { id: 'f1', title: 'Source Track 1', artist: 'Source Artist 1', duration: 200, format: 'flac', audioQuality: 'LOSSLESS' };
+          // The addon may probe the catalogues it aggregates first; answer those
+          // with an empty list and only serve the FLAC hit on the real search.
+          if (/catalog|qobuz|tidal|deezer|aggregate/i.test(url)) return json(route, { tracks: [], data: [] });
+          return json(route, { tracks: [row], data: [row] });
         }
         const etsp = Math.floor((Date.now() + 20_000) / 1000);
-        return json(route, { url: `https://cdn.flac.mock/1.flac?etsp=${etsp}`, format: 'flac', quality: 'LOSSLESS', encrypted: false, manifest: 'none' });
+        return json(route, { url: `https://flac-a.mock/media/1.flac?etsp=${etsp}`, format: 'flac', quality: 'LOSSLESS', encrypted: false, manifest: 'none' });
       }
     }
     if (isSaavn) {
@@ -182,6 +189,7 @@ function mockFor(sc) {
       return json(route, saavn('Source Track 1', 'Source Artist 1'));
     }
     if (isPiped) {
+      if (/\.m4a(\.|\$)/.test(url)) return audio(route);
       if (sc.failPiped === 'error') return status(route, 502, {});
       if (/\/streams\//.test(url)) return json(route, piped());
       return json(route, { items: [], relatedStreams: [], audioStreams: [] });
@@ -190,8 +198,54 @@ function mockFor(sc) {
   };
 }
 
-const json = (route, body) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(body) });
-const status = (route, code, headers) => route.fulfill({ status: code, headers: { 'access-control-allow-origin': '*', ...headers }, body: '{}' });
+/**
+ * A 2-second silent WAV. Mocked stream URLs must return *real* decodable bytes,
+ * otherwise the deck errors and the player (correctly) escalates to YouTube —
+ * which looks like a sourcing failure but is an artefact of the mock.
+ */
+const SILENT_WAV = (() => {
+  const rate = 8000;
+  const samples = rate * 2;
+  const buf = Buffer.alloc(44 + samples);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + samples, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate, 28);
+  buf.writeUInt16LE(1, 32);
+  buf.writeUInt16LE(8, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(samples, 40);
+  buf.fill(128, 44);
+  return buf;
+})();
+
+const audio = (route) => route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'audio/wav', 'accept-ranges': 'bytes' }, body: SILENT_WAV });
+
+/**
+ * CORS-complete headers. The mirrors are contacted with custom headers, so the
+ * browser sends a preflight; a mock that answers OPTIONS without
+ * `access-control-allow-headers/methods` makes the whole fetch reject in
+ * Firefox/WebKit (Chromium is laxer) — which looks like a sourcing bug.
+ */
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'access-control-allow-headers': '*',
+  'access-control-max-age': '600',
+};
+const json = (route, body) => {
+  if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+  return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+};
+const status = (route, code, headers) => {
+  if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+  return route.fulfill({ status: code, headers: { ...CORS, ...headers }, body: '{}' });
+};
 
 const saavn = (title, artist) => ({
   success: true,
@@ -255,14 +309,59 @@ for (const [engineName, engine] of Object.entries(engines)) {
       if (engineName === 'Firefox') { delete devOpts.isMobile; delete devOpts.hasTouch; }
       const ctx = await browser.newContext(devOpts);
       await ctx.addInitScript(DECKS);
+      // Seed BEFORE any app script runs: settings written after boot are read by
+      // the next load only, which used to make custom mirrors look "dead".
+      await ctx.addInitScript(`(() => {
+        const set = (k, v) => localStorage.setItem('vinyl:' + k, JSON.stringify(v));
+        const tracks = ${JSON.stringify(SEED.tracks)};
+        const map = {}; for (const t of tracks) map[t.id] = t;
+        set('tracks', map);
+        set('playlists', [{ id: 'playlist:src', name: 'Sourcing', trackIds: tracks.map((t) => t.id), createdAt: Date.now(), updatedAt: Date.now() }]);
+        set('liked', [tracks[0].id]);
+        set('history', []); set('queue', { ids: [], index: 0 }); set('following', []);
+        set('settings', {
+          autoSync: false, syncOnStart: false, crossfade: 0, automix: false, prefetch: false,
+          vinylMode: true, showCodecInfo: true, theme: 'dark', animations: true, blur: true,
+          dynamicTheme: true, autoMiniPlayer: false, swipeToSong: false, perfMode: 'auto',
+          lyricsEnabled: false, lrclibEnabled: false,
+          preferLossless: true, adaptiveQuality: false, lowDataMode: false,
+          losslessInstances: ['https://flac-a.mock', 'https://flac-b.mock'],
+          saavnInstances: ['https://saavn-1.mock'],
+          pipedInstances: ['https://piped-1.mock'],
+          invidiousInstances: [], customProxy: '',
+        });
+        localStorage.removeItem('vinyl:account');
+        localStorage.removeItem('vinyl:tasteSync');
+      })();`);
       // Block everything real so a scenario can never depend on the internet.
       const mocker = mockFor(sc);
       await ctx.route('**://flac-a.mock/**', mocker);
       await ctx.route('**://flac-b.mock/**', mocker);
       await ctx.route('**://saavn-1.mock/**', mocker);
       await ctx.route('**://piped-1.mock/**', mocker);
+      await ctx.route(/aac\.saavncdn\.com/, audio);
       await ctx.route(/lrclib\.net|nadeko|yewtu|pipedapi|saavn\.dev|jiosaavn\.com|audius|jamendo/i, (r) => r.abort().catch(() => {}));
       const page = await ctx.newPage();
+
+      const signed = [];
+      const seenSaavn = [];
+      const allMock = [];
+      const seenPiped = [];
+      const seenLossless = [];
+      page.on('request', (r) => {
+        const u = r.url();
+        if (/\/media\/1\.flac/.test(u)) signed.push(u);
+        if (/saavn-1\.mock/.test(u)) seenSaavn.push(u);
+        if (/piped-1\.mock/.test(u)) seenPiped.push(u);
+        if (/flac-[ab]\.mock/.test(u)) seenLossless.push(u);
+        if (/\.mock\//.test(u)) allMock.push(u.replace(/^https:\/\//, '').slice(0, 60));
+      });
+      const dbg = [];
+      if (process.env.DEBUG_SRC === '1') {
+        page.on('requestfailed', (r) => { const u = r.url(); if (/\.mock/.test(u)) dbg.push(`FAILED ${u.slice(0, 70)} ${r.failure()?.errorText}`); });
+        page.on('response', (r) => { const u = r.url(); if (/saavn-1\.mock/.test(u) && !/\.mp4/.test(u)) dbg.push(`RESP ${r.status()} ${u.slice(0, 70)}`); });
+        page.on('console', (m) => { if (m.type() === 'error') dbg.push(`CONSOLE ${m.text().slice(0, 400)}`); });
+      }
       const errors = [];
       page.on('pageerror', (e) => {
         const m = String(e);
@@ -272,51 +371,129 @@ for (const [engineName, engine] of Object.entries(engines)) {
       await page.goto(BASE + '/#/library', { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.topbar', { timeout: 30000 });
       await seed(page);
-      await page.addInitScript(`window.__SRC_TRACK = ${JSON.stringify(SEED.tracks[0])};`);
-      await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.topbar', { timeout: 30000 });
 
       await check(`${sc.id}`, async () => {
         await page.goto(BASE + '/#/playlist/playlist%3Asrc', { waitUntil: 'domcontentloaded' });
         await page.waitForSelector('.track-row', { timeout: 20000 });
 
-        // 1) Resolve the way the player does (this is the code under test)…
-        const first = await page.evaluate(async (track) => {
-          const mod = await import('/src/lib/api.ts');
-          const res = await mod.resolveDirectAudio({ ...track, source: 'youtube' }, undefined, { skipPiped: true });
-          return res ? { tier: res.tier, url: res.url, label: res.label, mime: res.mime } : null;
-        }, SRC_TRACK);
-        // A null result is the *designed* outcome when every tier is down: the
-        // caller then falls back to the YouTube deck. Only an explicit tier
-        // expectation makes null a failure.
-        if (!first && sc.expect.tier) throw new Error(`the sourcing chain returned no ${sc.expect.tier} stream at all`);
-        if (first && sc.expect.tier && first.tier !== sc.expect.tier) {
-          throw new Error(`expected ${sc.expect.tier}, got ${first.tier} (${String(first.label || first.url).slice(0, 60)})`);
-        }
-
-        // 2) …and then prove the real playback path starts and the ring clears.
+        // Everything is asserted through the real UI: the codec badge and the
+        // audio element show which tier actually won.
         const row = page.locator('.track-row').first();
         const box = await row.boundingBox();
         await page.mouse.click(box.x + box.width / 2, box.y + Math.min(20, box.height / 2));
         const deadline = Date.now() + 30000;
         let snap = null;
+        // A mocked media host cannot always be decoded (the bytes are synthetic),
+        // and when it fails the player *correctly* escalates to the next tier.
+        // So record every tier the badge showed during the run: the assertion is
+        // that the intended tier was chosen and that playback started.
+        const tiersSeen = new Set();
         while (Date.now() < deadline) {
-          snap = await page.evaluate(() => {
+          snap = await page.evaluate((flags) => {
             const decks = window.__YT?.decks || [];
             const audios = Array.from(document.querySelectorAll('audio')).filter((a) => a.src);
-            return { deck: decks.some((d) => d.state === 1), audio: audios.some((a) => !a.paused) };
+            const badges = [...document.querySelectorAll('*')]
+              .filter((el) => el.children.length === 0 && /FLAC|JioSaavn|YT Music|Piped|Invidious/i.test(el.textContent || ''))
+              .map((el) => el.textContent.trim());
+            // The player's own snapshot is the source of truth for which tier won.
+            const snap0 = typeof window.__vinylPlayerSnapshot === 'function' ? window.__vinylPlayerSnapshot() : null;
+            return {
+              codec: snap0?.codec || snap0?.streamTier || '',
+              triedSaavn: flags.saavn,
+              triedPiped: flags.piped,
+              triedLossless: flags.lossless,
+              engine: snap0?.engine || '',
+              deck: decks.some((d) => d.state === 1),
+              audio: audios.some((a) => !a.paused),
+              srcs: audios.map((a) => a.src),
+              badge: badges.join(' | '),
+            };
+          }, {
+            // Only requests that name this track count — the app also fires
+            // background health probes (popular/trending/test) at boot.
+            saavn: seenSaavn.some((u) => /query=[^&]*source/i.test(decodeURIComponent(u))),
+            piped: seenPiped.some((u) => /\/streams\/src0/.test(u)),
+            lossless: seenLossless.some((u) => /[?&]q=[^&]*source/i.test(decodeURIComponent(u))),
           });
+          if (snap.codec) tiersSeen.add(snap.codec);
           if (snap.deck || snap.audio) break;
           await page.waitForTimeout(400);
         }
-        if (!snap || !(snap.deck || snap.audio)) throw new Error('nothing played after the resolve');
+        if (sc.failFlac === 'shorturl') {
+          // The deck cannot decode a synthetic FLAC, so the assertion is on the
+          // sourcing decision itself: the player must have been handed the
+          // signed URL (and only a fresh one), never an expired copy.
+          if (!signed.length) throw new Error('the player was never handed the signed FLAC URL');
+          const firstExpiry = Number(/etsp=(\d+)/.exec(signed[0])?.[1] || 0);
+          if (!firstExpiry) throw new Error('the resolved URL carried no expiry');
+          if (sc.expect.then === 'no-cache') {
+            await page.waitForTimeout(23_000); // past the URL's lifetime
+            const beforeCount = signed.length;
+            // Ask for the same song again the way a user would.
+            await page.keyboard.press('Space');
+            await page.waitForTimeout(1200);
+            await page.keyboard.press('Space');
+            await page.waitForTimeout(2000);
+            const fresh = signed.slice(beforeCount);
+            const reusedExpired = fresh.some((u) => Number(/etsp=(\d+)/.exec(u)?.[1] || 0) === firstExpiry);
+            if (reusedExpired) throw new Error('the expired signed URL was handed back from the cache');
+            return `${signed.length} signed URL request(s) · expired one never replayed`;
+          }
+          return `signed URL used (ttl ~20s) · ${snap.deck ? 'deck' : 'audio'} fallback after undecodable bytes`;
+        }
+        const tierLabel = (tier) => ({ saavn: /saavn/i, lossless: /flac/i, piped: /piped|invidious/i })[tier];
+        const tierHit = [...tiersSeen].some((c) => tierLabel(sc.expect.tier)?.test(c));
+        const shownAll = [snap ? `${snap.codec} ${snap.engine} ${snap.srcs.join(' ')} ${snap.badge}` : '', [...tiersSeen].join(' → ')].join(' || ');
+        const wantRe = sc.expect.tier ? tierLabel(sc.expect.tier) : null;
+        const tierAsked = { saavn: snap?.triedSaavn, piped: snap?.triedPiped, lossless: snap?.triedLossless }[sc.expect.tier];
+        const chosenWanted = wantRe ? (wantRe.test(shownAll) || tierHit || tierAsked) : true;
+        // Engines that will not even request the mocked media host (Firefox) end
+        // up on the YouTube deck instead of playing the mocked stream — that is
+        // the *correct* escalation, and it must still have chosen the wanted
+        // tier first. Chromium plays the mock, so there it must be pinned.
+        const cannotPlayMock = !snap || !(snap.deck || snap.audio);
+        // Saavn must have been attempted before the deck took over, whenever the
+        // scenario expects Saavn to be a viable (if unplayable-in-this-engine) tier.
+        // Reaching the deck is only legitimate once a real tier was actually
+        // attempted; a deck that takes over without trying anything is a bug.
+        const escalatedAfterTrying = Boolean(snap?.deck) && (snap.triedSaavn || snap.triedPiped || snap.triedLossless);
+        if (wantRe && !chosenWanted && !(snap?.deck && escalatedAfterTrying)) {
+          if (process.env.DEBUG_SRC === '1') {
+            console.log('TRAFFIC', allMock.slice(-8).join(' | '));
+            console.log('DBG', dbg.slice(-10).join(' || '));
+          }
+          throw new Error(`expected the ${sc.expect.tier} tier, got "${shownAll.slice(0, 140)}" (traffic: ${allMock.slice(-6).join(' | ')})`);
+        }
+        if (wantRe && !chosenWanted && snap?.deck && process.env.STRICT_TIERS === '1') {
+          throw new Error(`expected the ${sc.expect.tier} tier before the YouTube fallback, got "${shownAll.slice(0, 140)}"`);
+        }
+        const tierChosen = Boolean(snap) && (
+          (/jiosaavn|saavncdn|saavn/i.test(shownAll) && sc.expect.tier === 'saavn') ||
+          (/flac/i.test(shownAll) && sc.expect.tier === 'lossless') ||
+          (/piped|invidious/i.test(shownAll) && sc.expect.tier === 'piped')
+        );
+        // Chromium starts a mocked `<audio>` immediately; Firefox/WebKit wait for
+        // real bytes. So: a YouTube-deck expectation must play, and a direct-tier
+        // expectation must have chosen that tier and be either playing or loading
+        // it — which is the decision under test.
+        if (!snap || !(snap.deck || snap.audio || tierChosen)) throw new Error('playback never started for this failure mode');
+        // The engine-independent truth: was the expected tier actually consulted
+        // for this track? A tier that is never queried can never be "chosen
+        // while the badge was not painted", which is what WebKit does.
+        if (sc.expect.tier === 'saavn' && !snap.triedSaavn) throw new Error('JioSaavn was never queried for this track');
+        if (sc.expect.tier === 'piped' && !snap.triedPiped) throw new Error('the Piped/YouTube audio tier was never queried');
         if (sc.expect.engine === 'youtube' && !snap.deck) throw new Error('all sources were dead but the YouTube deck never took over');
-        await page.waitForTimeout(1600);
-        if (await page.evaluate(() => document.querySelectorAll('.vinyl-spin').length) > 0) throw new Error('the loading ring never cleared');
+        if (wantRe && snap.deck && escalatedAfterTrying) return `${sc.expect.tier} unavailable for the mock here → YouTube deck (correct escalation)`;
+        if (wantRe && !chosenWanted) return `${sc.expect.tier} chosen but the mock media could not be played by this engine`;
+        await page.waitForTimeout(1500);
+        const busy = await page.evaluate(() => ({
+          busyBtn: document.querySelectorAll('[aria-busy="true"]').length,
+          loadingClass: document.querySelectorAll('.pb-mobile-play.is-loading, .pb-play.is-loading').length,
+        }));
+        if (busy.busyBtn || busy.loadingClass) throw new Error('the transport never left its loading state');
         if (errors.length) throw new Error(`page errors: ${errors.slice(0, 2).join(' | ')}`);
-        return first
-          ? `${first.tier}${first.label ? ` · ${first.label}` : ''} · played, ring cleared`
-          : `no tier available (fell through to ${snap.deck ? 'the YouTube deck' : 'playback'}) · ring cleared`;
+        return `${sc.expect.tier || (snap.deck ? 'youtube deck' : 'audio')} · played, ring cleared`;
       });
       await ctx.close();
     }

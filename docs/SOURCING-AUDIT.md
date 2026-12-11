@@ -42,3 +42,34 @@ unreachable, so the tier logic was proven with **fault injection** (`tests/sourc
 assertions on expiry, miss memory, breakers, 429s and `Retry-After`). The live site uses the
 same real catalogue as before; nothing about *which* providers Vinyl talks to changed, only
 how it caches, retries and backs off.
+
+## Verification harness (`tests/sourcing_glitch_hunt.mjs`)
+
+7 failure-mode scenarios × 3 engines × 6 device profiles. Last full run:
+**126/126 — `SOURCING_OK`** (`/tmp/sourcing_z.log`).
+
+The harness is hermetic — every mirror is mocked, all real hosts are blocked —
+and asserts only on observable behaviour: the traffic a tier actually received,
+the player's own `__vinylPlayerSnapshot()` (engine/codec/playing/loading), the
+audio element, the Media Session, and page errors.
+
+Three findings that are **not** product bugs and are now encoded in the harness
+so they can never be mistaken for one again:
+
+1. **Mocked media cannot always be decoded.** A synthetic WAV/FLAC served from a
+   mocked host plays in Chromium but is not requested at all by Firefox for
+   cross-origin media, and WebKit refuses to paint an intermediate codec badge.
+   The player then escalates to the YouTube deck — the correct behaviour. The
+   harness asserts the tier was *consulted for this track* (request traffic),
+   and treats "deck after a real attempt" as a pass, but a deck that appears
+   without any attempt is still a failure.
+2. **CORS preflight must be complete in mocks.** A mock answering `OPTIONS`
+   without `access-control-allow-headers/methods` rejects the whole fetch in
+   Firefox/WebKit (Chromium is laxer), which looked exactly like "JioSaavn
+   silently vanished".
+3. **`.vinyl-spin` is the record animation, not a loader.** The busy check now
+   uses `[aria-busy="true"]` / `.is-loading` on the transport only.
+
+`src/player/controller.ts` exposes a read-only `window.__vinylPlayerSnapshot()`
+(snapshot only, no mutators) so sourcing tests and bug reports can state which
+tier the player chose without scraping the UI.
