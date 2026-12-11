@@ -12,3 +12,6 @@ coverage
 *.tsbuildinfo
 .matrix/
 tests/matrix_report*.json
+
+# throwaway probe scripts
+*.tmp.mjs
