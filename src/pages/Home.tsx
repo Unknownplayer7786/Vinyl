@@ -5,7 +5,7 @@ import { useAccount } from '../state/account';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
 import type { Track } from '../lib/types';
-import { CATEGORIES } from '../lib/categories';
+import MoodGrid from '../components/MoodGrid';
 import Section from '../components/Section';
 import TrackCard from '../components/TrackCard';
 import TrackRow from '../components/TrackRow';
@@ -404,16 +404,13 @@ export default function Home() {
         </div>
       )}
 
-      {/* The same categories the time-of-day bar offers, so the two can never
-          disagree about what exists. */}
-      <Section title="Moods & genres">
-        <div className="mood-grid">
-          {CATEGORIES.map((m) => (
-            <button key={m.id} className="mood-card" onClick={() => navigate(`/search?q=${encodeURIComponent(m.query)}`)}>
-              <span style={{ fontSize: 22 }}>{m.emoji}</span> {m.label}
-            </button>
-          ))}
-        </div>
+      {/* The same 16 categories the time-of-day bar offers, ordered for this
+          time of day; a tile plays a queue, it does not open a search box. */}
+      <Section
+        title="Moods & genres"
+        action={<button className="section-link" onClick={() => navigate('/stats')}>When you listen</button>}
+      >
+        <MoodGrid />
       </Section>
     </div>
   );

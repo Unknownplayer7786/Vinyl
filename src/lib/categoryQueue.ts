@@ -19,7 +19,7 @@
 import type { Track } from './types';
 import { search } from './api';
 import { scoreTrackForTaste, type TasteProfile } from './taste';
-import { categoriesOf } from './timebar';
+import { categoriesOf, trackHourFit, type HourShape } from './timebar';
 import { isChartish, type CategoryChipLike } from './categories';
 
 export interface BuildQueueOpts {
@@ -29,6 +29,12 @@ export interface BuildQueueOpts {
   hideExplicit?: boolean;
   /** Skip anything already played recently — passed by the caller. */
   recentIds?: Set<string>;
+  /** Hour-fit ranking for the library part (see libraryTracksForChip). */
+  shape?: HourShape;
+  hour?: number;
+  /** When given, only these ids count as "the listener's own" for the library
+   *  part — the merged store also holds the feed's catalogue cache. */
+  engaged?: Set<string>;
   /** How many tracks the finished queue should hold. */
   target?: number;
   /** Overall budget for the network top-up. */
@@ -85,19 +91,37 @@ function categoryWeight(t: Track, chipId: string): number {
   return categoriesOf(t).includes(chipId) ? 1 : 0;
 }
 
-export function libraryTracksForChip(opts: { chip: CategoryChipLike; pool: Track[]; profile: TasteProfile; hideExplicit?: boolean; recentIds?: Set<string> }): Track[] {
-  const { chip, pool, profile, hideExplicit, recentIds } = opts;
+export function libraryTracksForChip(opts: {
+  chip: CategoryChipLike;
+  pool: Track[];
+  profile: TasteProfile;
+  hideExplicit?: boolean;
+  recentIds?: Set<string>;
+  /** When given, only engaged tracks can open the queue (see ownership.ts). */
+  engaged?: Set<string>;
+  /** When given, songs the listener actually plays at this hour lead the
+   *  queue — "Chill" at midnight should not open with the Chill track they
+   *  only ever hear at lunch. */
+  shape?: HourShape;
+  hour?: number;
+}): Track[] {
+  const { chip, pool, profile, hideExplicit, recentIds, shape, hour, engaged } = opts;
   const inCategory = pool.filter((t) => (
     t && !t.id.startsWith('idb:')        // a missing local file cannot play
     && !(hideExplicit && t.explicit)
+    && (!engaged || engaged.has(t.id))   // catalogue cache is not ownership
     && categoryWeight(t, chip.id) > 0
   ));
   // Tracks explicitly named after the category come first; inside each group,
   // rank by the listener's own taste so the queue opens with "their" pick.
   const named = inCategory.filter((t) => !isChartish(t));
   const charts = inCategory.filter(isChartish);
+  // Taste decides the base order; the hour can lift a track up to +60%, enough
+  // to overtake a close rival but never to resurrect something the listener
+  // does not like at all.
+  const timeFit = (t: Track) => (shape && hour != null ? trackHourFit(shape, t.id, hour) : 0);
   const rank = (list: Track[]) => list
-    .map((t) => ({ t, s: scoreTrackForTaste(t, profile, { hideExplicit, recentIds }) }))
+    .map((t) => ({ t, s: scoreTrackForTaste(t, profile, { hideExplicit, recentIds }) * (1 + 0.6 * timeFit(t)) }))
     .sort((a, b) => b.s - a.s)
     .map((x) => x.t);
   return [...rank(named), ...rank(charts)];

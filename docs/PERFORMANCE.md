@@ -21,6 +21,16 @@ the perf tier, platform and DOM/CSS size the app settled on.
 - Tap targets: nothing interactive below 26 px (enforced by `tests/deep_stress.mjs`).
 - The time-of-day bar adds one flex row: ~34 px tall, fixed chrome + ≤6 nodes per chip, zero mutations while idle, zero requests of its own.
 
+## Mood grid + hour-fit (the "songs for this mood at this time" pass)
+
+| Change | Why | Cost |
+| --- | --- | --- |
+| `HourShape.byTrack` — 24 smoothed weights per played track | a category queue leads with the songs the listener plays *at this hour*, not just the genre at this hour | one extra 24-float array per played track; built inside the existing cached shape pass |
+| Hour-fit lift in `libraryTracksForChip` (taste × (1 + 0.6·fit)) | enough to overtake a close rival, never enough to resurrect a disliked song | arithmetic at click time |
+| Primary-category weighting in the shape (1.0 vs 0.45) | a lo-fi track that merely *fits* focus must not make Focus the 7am identity | none |
+| `ownership.ts` — one definition of "yours" (played ≥2s / liked / saved / offline / local) shared by bar, grid, Stats | the merged store also holds the feed's catalogue cache; counting it as owned told fresh listeners "9 of yours" about tracks they never chose | one Set build per library change |
+| `moodOrder` — pure ordering for the grid (unit-tested) | the grid and the bar read the same shape, so they cannot disagree | memoised on (pool, engaged, history, hour) |
+
 ## Category bar (why it stopped feeling generic)
 
 Two bugs, both measured rather than guessed:

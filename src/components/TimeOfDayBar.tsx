@@ -8,7 +8,8 @@ import {
   suggestGenres, chipQuery, applyReaction, nextLearned,
   type BarSlot, type CategoryChip, type GenreReactions,
 } from '../lib/timebar';
-import { buildCategoryQueue, libraryTracksForChip } from '../lib/categoryQueue';
+import { playCategory } from '../lib/playCategory';
+import { engagedTrackIds } from '../lib/ownership';
 
 /* Glyphs instead of an icon-pack import: the bar is on the busiest page. */
 const ClockIcon = () => (
@@ -106,11 +107,17 @@ export default function TimeOfDayBar() {
 
   const profile = useTaste();
   const pool = useMemo(() => Object.values(lib.tracks), [lib.tracks]);
+  // Ownership = what the listener chose, not the feed's catalogue cache.
+  const engaged = useMemo(
+    () => engagedTrackIds({ liked: lib.liked, history: lib.history, playlists: lib.playlists, tracks: lib.tracks }),
+    [lib.liked, lib.history, lib.playlists, lib.tracks],
+  );
 
   const suggestion = useMemo(
     () => suggestGenres({
       profile,
       pool,
+      engaged,
       history: lib.history,
       reactions,
       learned,
@@ -118,7 +125,7 @@ export default function TimeOfDayBar() {
       limit: 5,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [profile, pool, lib.history, reactions, learned, hour, bump],
+    [profile, pool, engaged, lib.history, reactions, learned, hour, bump],
   );
 
   useEffect(() => {
@@ -145,52 +152,27 @@ export default function TimeOfDayBar() {
       navigate(`/search?q=${encodeURIComponent(chipQuery(chip.id))}`);
       return;
     }
-    // Start playing from the library immediately — never make a tap wait on the
-    // network. The search top-up streams in behind the first track and appends.
-    const recentIds = new Set(lib.history.slice(0, 40).map((h) => h.trackId));
-    const owned = libraryTracksForChip({ chip, pool, profile, hideExplicit: lib.settings.hideExplicit, recentIds });
-    if (!owned.length) {
-      // Nothing owned: this chip can only lead somewhere. Say so, don't stall.
-      setBusy(chip.id);
-      try {
-        const built = await buildCategoryQueue({ chip, pool, profile, hideExplicit: lib.settings.hideExplicit, recentIds });
-        if (!built.tracks.length) {
-          navigate(`/search?q=${encodeURIComponent(chipQuery(chip.id))}`);
-          return;
-        }
-        react(chip.id, shuffle ? 0.8 : 0.35);
-        player.playTracks(shuffle ? shuffleList(built.tracks) : built.tracks);
-      } finally {
-        setBusy(null);
-      }
-      return;
-    }
-
-    react(chip.id, shuffle ? 0.8 : 0.35);
-    const opening = shuffle ? shuffleList(owned) : owned;
-    player.playTracks(opening);
-    toast(`${chip.label} · ${opening.length} of your tracks`, 'success', {
-      label: 'Shuffle',
-      onClick: () => player.playTracks(shuffleList(opening)),
-    });
-
-    // Top up behind the music (bounded, so a slow network just means a shorter
-    // queue rather than a broken one).
-    void (async () => {
-      const more = await buildCategoryQueue({
-        chip: { ...chip, seeds: chip.seeds },
-        pool: owned,                       // library part already queued
+    setBusy(chip.id);
+    try {
+      await playCategory({
+        chip,
+        pool,
         profile,
+        history: lib.history,
         hideExplicit: lib.settings.hideExplicit,
-        recentIds,
-        target: 15,
+        engaged,
+        shuffle,
+        hour,
+        onPlayed: (sh) => react(chip.id, sh ? 0.8 : 0.35),
+      }, {
+        playTracks: (t) => player.playTracks(t),
+        addToQueue: (t) => player.addToQueue(t),
+        openSearch: (q) => navigate(`/search?q=${encodeURIComponent(q)}`),
+        toast: (msg, kind, action) => toast(msg, kind, action),
       });
-      const fresh = more.tracks.filter((t) => !opening.some((o) => o.id === t.id));
-      if (fresh.length) {
-        player.addToQueue(shuffle ? shuffleList(fresh) : fresh);
-        toast(`+${fresh.length} more ${chip.label}`, 'info');
-      }
-    })();
+    } finally {
+      setBusy(null);
+    }
   };
 
   const dismissChip = (chip: CategoryChip) => {
@@ -287,15 +269,4 @@ function queueTitle(label: string, depth: number): string {
   if (!depth) return `Find ${label} music`;
   const article = /^[aeiou]/i.test(label) ? 'an' : 'a';
   return `Play ${article} ${label} queue — ${depth} of your tracks to start`;
-}
-
-/** Fisher-Yates, but keep the strongest opening track first so a shuffle still
- *  starts with something that fits. */
-function shuffleList(tracks: ReturnType<typeof libraryTracksForChip>) {
-  const rest = tracks.slice(1);
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [rest[i], rest[j]] = [rest[j], rest[i]];
-  }
-  return [...tracks.slice(0, 1), ...rest];
 }

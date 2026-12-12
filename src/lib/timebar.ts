@@ -110,6 +110,10 @@ export function chipQuery(id: string): string {
 export interface HourShape {
   /** category id → 24 smoothed weights */
   byGenre: Map<string, number[]>;
+  /** track id → 24 smoothed weights: *when* each song is actually played, so a
+   *  category queue can lead with the songs that belong to this hour. Only
+   *  tracks with history appear; unknown tracks score 0. */
+  byTrack: Map<string, number[]>;
   /** total evidence per hour, decayed */
   evidence: number[];
   /** weighted average category energy per hour, 0..1 (-1 = no evidence) */
@@ -138,6 +142,7 @@ export function categoriesOf(t: Track): string[] {
 
 export function buildHourShape(history: HistoryEntry[], tracks: Record<string, Track>, now = Date.now()): HourShape {
   const byGenre = new Map<string, number[]>();
+  const byTrack = new Map<string, number[]>();
   const evidence = new Array(24).fill(0);
   const energySum = new Array(24).fill(0);
   const energyWeight = new Array(24).fill(0);
@@ -157,6 +162,9 @@ export function buildHourShape(history: HistoryEntry[], tracks: Record<string, T
     if (weight <= 0) continue;
     plays++;
     evidence[hour] += weight;
+    let tArr = byTrack.get(t.id);
+    if (!tArr) { tArr = new Array(24).fill(0); byTrack.set(t.id, tArr); }
+    tArr[hour] += weight;
     const cats = categoriesOf(t);
     if (!h.skipped && cats.length) {
       let eSum = 0;
@@ -183,20 +191,19 @@ export function buildHourShape(history: HistoryEntry[], tracks: Record<string, T
     evidence[hour] += weight;
     const share = weight / source.length;
     for (const p of source) {
-      for (const id of p.cats) {
-        let arr = byGenre.get(id);
-        if (!arr) { arr = new Array(24).fill(0); byGenre.set(id, arr); }
-        arr[hour] += share * p.weight * 0.5;
-      }
+      const id = p.cats[0];
+      let arr = byGenre.get(id);
+      if (!arr) { arr = new Array(24).fill(0); byGenre.set(id, arr); }
+      arr[hour] += share * p.weight * 0.5;
     }
   }
 
   for (const p of placed) {
-    for (const id of p.cats) {
+    p.cats.forEach((id, i) => {
       let arr = byGenre.get(id);
       if (!arr) { arr = new Array(24).fill(0); byGenre.set(id, arr); }
-      arr[p.hour] += p.weight;
-    }
+      arr[p.hour] += p.weight * (i === 0 ? 1 : 0.45);
+    });
   }
 
   const smooth = (arr: number[]) => {
@@ -212,10 +219,11 @@ export function buildHourShape(history: HistoryEntry[], tracks: Record<string, T
   };
 
   for (const [id, arr] of byGenre) byGenre.set(id, smooth(arr));
+  for (const [id, arr] of byTrack) byTrack.set(id, smooth(arr));
   const sEnergySum = smooth(energySum);
   const sEnergyWeight = smooth(energyWeight);
   const energy = sEnergySum.map((v, h) => (sEnergyWeight[h] > 0.0001 ? v / sEnergyWeight[h] : -1));
-  return { byGenre, evidence: smooth(evidence), energy, plays };
+  return { byGenre, byTrack, evidence: smooth(evidence), energy, plays };
 }
 
 /** The hour shape only changes when history does, not when the clock ticks —
@@ -229,6 +237,19 @@ export function hourShapeCached(history: HistoryEntry[], tracks: Record<string, 
   const shape = buildHourShape(history, tracks, now);
   shapeCache = { key, shape };
   return shape;
+}
+
+/** 0..1 — how strongly this track belongs to `hour`, from the listener's own
+ *  history. 0 when the track was never played; 1 at its personal peak hour.
+ *  Smoothing is already baked into the shape, so a 9pm song still scores ~0.7
+ *  at 10pm rather than falling off a cliff. */
+export function trackHourFit(shape: HourShape | null | undefined, trackId: string, hour: number): number {
+  const arr = shape?.byTrack.get(trackId);
+  if (!arr) return 0;
+  let peak = 0;
+  for (let h = 0; h < 24; h++) if (arr[h] > peak) peak = arr[h];
+  if (peak <= 0) return 0;
+  return arr[((hour % 24) + 24) % 24] / peak;
 }
 
 /** Pick the best offset (-2..+2 h) for the current hour, so a routine that
@@ -289,6 +310,10 @@ export interface SuggestInput {
   profile: TasteProfile;
   /** Playable pool (library tracks) — what a chip can actually play. */
   pool?: Track[];
+  /** Ids the listener genuinely engaged with. When given, ONLY these count as
+   *  owned — the merged store also holds the feed's catalogue cache, and a
+   *  cached chart track the listener never chose must not count as theirs. */
+  engaged?: Set<string>;
   /** Raw history, for the hour-of-day shape and recency. */
   history?: HistoryEntry[];
   /** Reaction store from previous sessions. */
@@ -327,8 +352,10 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
 
   // --- 1. Which categories can this listener actually play right now?
   const owned = new Map<string, Track[]>();
+  const engaged = input.engaged;
   for (const t of pool) {
     if (!t || t.id.startsWith('idb:')) continue; // a missing local file cannot be played back
+    if (engaged && !engaged.has(t.id)) continue; // catalogue cache is not ownership
     for (const id of categoriesOf(t)) {
       const list = owned.get(id);
       if (list) list.push(t); else owned.set(id, [t]);
@@ -483,7 +510,7 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
 /** Seed queries for a chip: up to three chart/album searches built from the
  *  listener's own tracks in that category, then the genre query. Chartish
  *  tracks come first because they return a whole queue, not one song. */
-function chipSeeds(cat: CategoryDef, tracks: Track[]): string[] {
+export function chipSeeds(cat: CategoryDef, tracks: Track[]): string[] {
   const out: string[] = [];
   const add = (q: string) => {
     const k = q.toLowerCase();
@@ -532,7 +559,7 @@ function slotToProfileSlot(s: BarSlot) {
   return 'night' as const;
 }
 
-function fmtHour(h: number): string {
+export function fmtHour(h: number): string {
   const suffix = h < 12 ? 'am' : 'pm';
   const base = h % 12 === 0 ? 12 : h % 12;
   return `${base}${suffix}`;
@@ -572,11 +599,15 @@ export function categoryWhen(opts: {
   pool: Track[];
   history: HistoryEntry[];
   now?: number;
+  engaged?: Set<string>;
 }): CategoryWhenRow[] {
   const now = opts.now ?? Date.now();
   const pool = opts.pool || [];
   const owned = new Map<string, number>();
-  for (const t of pool) for (const id of categoriesOf(t)) owned.set(id, (owned.get(id) || 0) + 1);
+  for (const t of pool) {
+    if (opts.engaged && !opts.engaged.has(t.id)) continue;
+    for (const id of categoriesOf(t)) owned.set(id, (owned.get(id) || 0) + 1);
+  }
   const shape = opts.history?.length ? hourShapeCached(opts.history, trackMap(pool), now) : null;
   const totalByCat = new Map<string, number>();
 
@@ -614,6 +645,65 @@ export function categoryWhen(opts: {
     });
   }
   rows.sort((a, b) => (totalByCat.get(b.id) || 0) - (totalByCat.get(a.id) || 0) || b.depth - a.depth);
+  return rows;
+}
+
+/* ------------------------- mood grid ordering ----------------------------- */
+
+export interface MoodOrderRow {
+  id: string;
+  /** Library tracks that can play for it right now. */
+  depth: number;
+  /** 0..1 — this category's share of the hour's strongest signal: 1 = the
+   *  thing you listen to most around now, 0 = no evidence at this hour.
+   *  Relative to the hour's leader, not to the category's own peak, so a
+   *  secondary tag cannot tie with the category the tracks actually are. */
+  nowFit: number;
+  /** Its personal peak hour, -1 when never played. */
+  peakHour: number;
+  /** False = the listener owns nothing in it; it sorts after the owned ones. */
+  owned: boolean;
+}
+
+/**
+ * The display order for the Moods & genres grid: every category, owned ones
+ * first, ordered by how much they belong to `hour` in the listener's own
+ * shape (then by depth). Unowned categories keep the curated order and always
+ * sort last — the grid never pretends a stranger is a favourite.
+ */
+export function moodOrder(opts: { pool: Track[]; history: HistoryEntry[]; hour?: number; now?: number; engaged?: Set<string> }): MoodOrderRow[] {
+  const now = opts.now ?? Date.now();
+  const hour = ((opts.hour ?? new Date(now).getHours()) % 24 + 24) % 24;
+  const ownedMap = new Map<string, number>();
+  for (const t of opts.pool) {
+    if (!t || t.id.startsWith('idb:')) continue;
+    if (opts.engaged && !opts.engaged.has(t.id)) continue;
+    for (const id of categoriesOf(t)) ownedMap.set(id, (ownedMap.get(id) || 0) + 1);
+  }
+  const shape = opts.history?.length ? hourShapeCached(opts.history, trackMap(opts.pool), now) : null;
+
+  // The hour's absolute leader sets the scale — a category that only ever
+  // rides along as a track's SECOND tag can never tie with the real thing.
+  let maxAtHour = 0;
+  if (shape) for (const [, arr] of shape.byGenre) if ((arr[hour] || 0) > maxAtHour) maxAtHour = arr[hour];
+
+  const rows: MoodOrderRow[] = CATEGORIES.map((cat) => {
+    const depth = ownedMap.get(cat.id) || 0;
+    const arr = shape?.byGenre.get(cat.id);
+    let peak = 0;
+    let peakHour = -1;
+    if (arr) for (let h = 0; h < 24; h++) if (arr[h] > peak) { peak = arr[h]; peakHour = h; }
+    const nowFit = arr && maxAtHour > 0 ? (arr[hour] || 0) / maxAtHour : 0;
+    return { id: cat.id, depth, nowFit, peakHour, owned: depth > 0 };
+  });
+
+  const curated = new Map(CATEGORIES.map((c, i) => [c.id, i]));
+  const labelOf = (id: string) => CATEGORIES.find((c) => c.id === id)?.label || id;
+  rows.sort((a, b) => {
+    if (a.owned !== b.owned) return a.owned ? -1 : 1;
+    if (!a.owned) return (curated.get(a.id) ?? 0) - (curated.get(b.id) ?? 0);
+    return b.nowFit - a.nowFit || b.depth - a.depth || labelOf(a.id).localeCompare(labelOf(b.id));
+  });
   return rows;
 }
 

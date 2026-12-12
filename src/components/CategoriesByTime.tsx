@@ -3,6 +3,7 @@ import { useLibrary } from '../state/library';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
 import { categoryWhen, chipQuery, barSlotOf, BAR_SLOT_LABEL, type BarSlot } from '../lib/timebar';
+import { engagedTrackIds } from '../lib/ownership';
 import { buildCategoryQueue } from '../lib/categoryQueue';
 import { useTaste } from '../lib/taste';
 import { toast } from '../state/toast';
@@ -38,10 +39,14 @@ export default function CategoriesByTime() {
   const lib = useLibrary();
   const profile = useTaste();
   const pool = useMemo(() => Object.values(lib.tracks), [lib.tracks]);
+  const engaged = useMemo(
+    () => engagedTrackIds({ liked: lib.liked, history: lib.history, playlists: lib.playlists, tracks: lib.tracks }),
+    [lib.liked, lib.history, lib.playlists, lib.tracks],
+  );
 
   const rows = useMemo(
-    () => categoryWhen({ pool, history: lib.history }),
-    [pool, lib.history],
+    () => categoryWhen({ pool, history: lib.history, engaged }),
+    [pool, engaged, lib.history],
   );
 
   if (!rows.length) {
