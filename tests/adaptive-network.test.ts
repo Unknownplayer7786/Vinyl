@@ -59,6 +59,9 @@ describe('Adaptive Network Monitor & Parallel Speculative Fallback', () => {
           tracks: [{ id: 'qobuz_1', title: 'Blinding Lights', artist: 'The Weeknd', duration: 200, format: 'flac', audioQuality: 'LOSSLESS' }],
         }), { status: 200 });
       }
+      if (url.startsWith('https://cdn.flac2.mock/')) {
+        return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]), { status: 206 });
+      }
       if (url.includes('flac2.mock/stream/')) {
         return new Response(JSON.stringify({
           url: 'https://cdn.flac2.mock/blinding.flac',
@@ -83,6 +86,9 @@ describe('Adaptive Network Monitor & Parallel Speculative Fallback', () => {
     let flacHits = 0;
     globalThis.fetch = vi.fn(async (input: any) => {
       const url = String(input);
+      if (url.startsWith('https://cdn.flac.mock/')) {
+        return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]), { status: 206 });
+      }
       if (url.includes('flac')) {
         flacHits += 1;
         return new Response(JSON.stringify({

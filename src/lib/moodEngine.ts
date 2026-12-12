@@ -497,7 +497,6 @@ export interface MoodTileSuggestion {
   /** The mood word(s): "pumped", "locked in". */
   moodWord: string;
   emoji: string;
-  hue: number;
   /** Categories the queue is built from, in order. */
   parts: string[];
   /** 0..1 — mood fit for the current hour. */
@@ -510,19 +509,33 @@ export interface MoodTileSuggestion {
   why: string;
   /** Tracks available across the parts. */
   depth: number;
+  /** Card gradient, from the mood group's identity. */
+  hue: number;
+  hue2: number;
+  /** Minutes of listening in this mood over the last 30 days — the "how much"
+   *  figure the card shows, computed from real plays, never estimated. */
+  minutes: number;
+  /** The hour this mood most often happens at, -1 when never played. */
+  peakHour: number;
+  /** The listener's own track to open this queue with (a real title), or null. */
+  opener: { title: string; artist: string } | null;
 }
 
 /** Mood groups: a named feeling plus the categories that create it. Deliberately
  *  few and hand-picked — a listener can tell these apart at a glance. */
-const MOOD_GROUPS: { key: string; name: string; word: string; emoji: string; parts: string[]; hue: number }[] = [
-  { key: 'pump', name: 'Workout', word: 'pumped', emoji: '💪', parts: ['workout', 'electronic', 'hiphop'], hue: 15 },
-  { key: 'focus', name: 'Focus', word: 'locked in', emoji: '🎧', parts: ['focus', 'lofi', 'classical'], hue: 205 },
-  { key: 'unwind', name: 'Unwind', word: 'easy', emoji: '🌙', parts: ['chill', 'lofi', 'rnb'], hue: 175 },
-  { key: 'feelgood', name: 'Feel-good', word: 'bright', emoji: '✨', parts: ['pop', 'funk', 'indie'], hue: 330 },
-  { key: 'peak', name: 'Party', word: 'peak time', emoji: '🎉', parts: ['party', 'electronic', 'hiphop'], hue: 320 },
-  { key: 'smooth', name: 'Smooth', word: 'smooth', emoji: '💜', parts: ['rnb', 'jazz', 'romance'], hue: 280 },
-  { key: 'loud', name: 'Loud', word: 'loud', emoji: '🎸', parts: ['rock', 'indie'], hue: 10 },
-  { key: 'sleep', name: 'Sleep', word: 'sleepy', emoji: '😴', parts: ['sleep', 'classical', 'ambient'], hue: 240 },
+const MOOD_GROUPS: {
+  key: string; name: string; word: string; emoji: string; parts: string[];
+  /** Two-stop gradient, from calm to hot — the card's colour identity. */
+  hue: number; hue2: number;
+}[] = [
+  { key: 'pump', name: 'Workout', word: 'pumped', emoji: '💪', parts: ['workout', 'electronic', 'hiphop'], hue: 18, hue2: 350 },
+  { key: 'focus', name: 'Focus', word: 'locked in', emoji: '🎧', parts: ['focus', 'lofi', 'classical'], hue: 200, hue2: 172 },
+  { key: 'unwind', name: 'Unwind', word: 'easy', emoji: '🌙', parts: ['chill', 'lofi', 'rnb'], hue: 172, hue2: 205 },
+  { key: 'feelgood', name: 'Feel-good', word: 'bright', emoji: '✨', parts: ['pop', 'funk', 'indie'], hue: 338, hue2: 40 },
+  { key: 'peak', name: 'Party', word: 'peak time', emoji: '🎉', parts: ['party', 'electronic', 'hiphop'], hue: 318, hue2: 268 },
+  { key: 'smooth', name: 'Smooth', word: 'smooth', emoji: '💜', parts: ['rnb', 'jazz', 'romance'], hue: 278, hue2: 320 },
+  { key: 'loud', name: 'Loud', word: 'loud', emoji: '🎸', parts: ['rock', 'indie'], hue: 8, hue2: 32 },
+  { key: 'sleep', name: 'Sleep', word: 'sleepy', emoji: '😴', parts: ['sleep', 'classical', 'ambient'], hue: 238, hue2: 260 },
 ];
 
 export function moodGroups(opts: {
@@ -555,19 +568,33 @@ export function moodGroups(opts: {
     // close they are. Without the closeness weight a 19:00 habit saturates a
     // 23:00 tile and every mood claims to be "your usual around now".
     let useHere = 0;
-    for (const id of g.parts) {
-      for (const h of opts.history) {
-        const t = opts.tracks[h.trackId];
-        if (!t) continue;
-        if (!categoriesOf(t).includes(id)) continue;
-        const hh = new Date(h.at).getHours();
-        const dist = Math.abs(((hh - opts.hour + 36) % 24) - 12); // 0..12
-        if (dist > 4) continue;
-        const proximity = dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.25 : 0.12;
-        const ageDays = Math.max(0, (now - h.at) / 86400000);
-        useHere += Math.exp(-ageDays * Math.LN2 / HALF_LIFE_DAYS) * proximity;
-      }
+    // Real figures for the card: minutes in the last 30 days, the hour this mood
+    // actually happens at, and the track they would open it with.
+    let seconds30 = 0;
+    const byHour = new Array(24).fill(0);
+    const trackPlays = new Map<string, number>();
+    const partSet = new Set(g.parts);
+    for (const h of opts.history) {
+      const t = opts.tracks[h.trackId];
+      if (!t) continue;
+      const cats = categoriesOf(t);
+      if (!cats.some((id) => partSet.has(id))) continue;
+      const ageDays = Math.max(0, (now - h.at) / 86400000);
+      if (ageDays <= 30 && !h.skipped) seconds30 += h.seconds || 0;
+      const hh = new Date(h.at).getHours();
+      const dist = Math.abs(((hh - opts.hour + 36) % 24) - 12); // 0..12
+      byHour[hh] += Math.exp(-ageDays * Math.LN2 / HALF_LIFE_DAYS);
+      trackPlays.set(t.id, (trackPlays.get(t.id) || 0) + Math.exp(-ageDays * Math.LN2 / HALF_LIFE_DAYS));
+      if (dist > 4) continue;
+      const proximity = dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.25 : 0.12;
+      useHere += Math.exp(-ageDays * Math.LN2 / HALF_LIFE_DAYS) * proximity;
     }
+    let peak = 0;
+    let peakHour = -1;
+    for (let h = 0; h < 24; h++) if (byHour[h] > peak) { peak = byHour[h]; peakHour = h; }
+    const bestId = [...trackPlays.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const bestTrack = bestId ? opts.tracks[bestId] : undefined;
+    const opener = bestTrack ? { title: bestTrack.title, artist: bestTrack.artist } : null;
     // Raw usage here; normalised against the strongest mood group below so the
     // number discriminates between "their evening habit" and "they never do
     // this" instead of pinning every tile at 1.0.
@@ -583,12 +610,16 @@ export function moodGroups(opts: {
       moodWord: g.word,
       emoji: g.emoji,
       hue: g.hue,
+      hue2: g.hue2,
       parts: g.parts,
       fit,
       familiarity: 0,          // filled in after normalisation
       source,
       why: '',
       depth,
+      minutes: Math.round(seconds30 / 60),
+      peakHour,
+      opener,
       _raw: familiarityRaw,
     } as MoodTileSuggestion & { _raw: number };
   });
@@ -601,13 +632,17 @@ export function moodGroups(opts: {
       label: r.label,
       moodWord: r.moodWord,
       emoji: r.emoji,
-      hue: r.hue,
       parts: r.parts,
       fit: r.fit,
       familiarity,
       source: r.source,
       why: groupWhy(r, mood, r.source, familiarity, r.depth),
       depth: r.depth,
+      hue: r.hue,
+      hue2: r.hue2,
+      minutes: r.minutes,
+      peakHour: r.peakHour,
+      opener: r.opener,
     };
   });
 

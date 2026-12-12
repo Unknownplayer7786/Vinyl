@@ -2936,3 +2936,145 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   .catwhen-spark { display: none; }
   .catwhen-foot { flex-direction: column; align-items: flex-start; }
 }
+
+/* ------------------------------------------------------------------ */
+/* Mood mixes — redesigned                                             */
+/*                                                                     */
+/* One hero (the mood this listener wants now), then a compact row.     */
+/* Colour is the mood's identity: a two-stop gradient per group, hot    */
+/* for Workout/Party, cool for Focus/Sleep. Nothing here uses a         */
+/* per-genre hue, so the grid reads as feelings, not categories.        */
+/* ------------------------------------------------------------------ */
+.moods { display: flex; flex-direction: column; gap: 12px; }
+.moods-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.moods-head-text { font-size: 12.5px; color: var(--muted); }
+.moods-head-text b { color: var(--text); font-weight: 650; }
+
+/* --------------------------------- hero -------------------------------- */
+.mood-hero {
+  position: relative; overflow: hidden;
+  display: flex; flex-direction: column; gap: 8px;
+  width: 100%; text-align: left; cursor: pointer;
+  padding: 18px 20px 16px;
+  border-radius: 18px;
+  border: 1px solid hsl(var(--m1, 260) 60% 55% / .38);
+  background:
+    radial-gradient(120% 160% at 8% 0%, hsl(var(--m1, 260) 68% 46% / .26), transparent 58%),
+    radial-gradient(90% 140% at 100% 100%, hsl(var(--m2, 280) 68% 46% / .20), transparent 62%),
+    var(--surface);
+  color: var(--text);
+  transition: transform .16s var(--ease-out), border-color .16s;
+}
+.mood-hero:hover { border-color: hsl(var(--m1, 260) 70% 58% / .6); transform: translateY(-1px); }
+.mood-hero:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mood-hero.busy { opacity: .6; pointer-events: none; }
+.mood-hero-glow {
+  position: absolute; inset: -40% -10% auto auto; width: 340px; height: 340px;
+  background: radial-gradient(circle, hsl(var(--m1, 260) 75% 55% / .18), transparent 65%);
+  pointer-events: none;
+}
+.mood-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mood-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: hsl(var(--m1, 260) 80% 78%);
+  background: hsl(var(--m1, 260) 70% 55% / .14);
+  border: 1px solid hsl(var(--m1, 260) 70% 55% / .3);
+  padding: 3px 9px; border-radius: 999px;
+}
+.mood-pill-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.mood-emoji-lg { font-size: 26px; line-height: 1; filter: saturate(1.1); }
+.mood-hero-name {
+  font-size: 25px; max-width: 34ch; font-weight: 750; letter-spacing: -.02em; line-height: 1.15;
+  background: linear-gradient(100deg, hsl(var(--m1, 260) 85% 82%), hsl(var(--m2, 280) 80% 78%));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.mood-hero-why { font-size: 13px; color: var(--muted); margin-top: -3px; max-width: 62ch; }
+.mood-meta { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; max-width: 420px; }
+.mood-meter { display: block; height: 4px; border-radius: 999px; background: var(--surface3); overflow: hidden; }
+.mood-meter i {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, hsl(var(--m1, 260) 70% 58%), hsl(var(--m2, 280) 70% 60%));
+}
+.mood-meta-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 11.5px; color: var(--muted); }
+.mood-stat { display: inline-flex; align-items: baseline; gap: 4px; }
+.mood-stat b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.mood-stat span { color: var(--faint); }
+.mood-opener {
+  display: flex; align-items: baseline; gap: 7px; margin-top: 2px;
+  font-size: 12px; min-width: 0;
+}
+.mood-opener-label { color: var(--faint); text-transform: uppercase; letter-spacing: .06em; font-size: 9.5px; font-weight: 700; }
+.mood-opener-track { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mood-opener-artist { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mood-hero-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px 20px; flex-wrap: wrap; margin-top: 10px;
+}
+.mood-hero-actions { display: flex; gap: 8px; margin-left: auto; }
+.mood-cta {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 700;
+  padding: 8px 14px; border-radius: 999px;
+  background: hsl(var(--m1, 260) 70% 56%); color: #12101a;
+  min-height: 26px;
+}
+.mood-cta.ghost {
+  background: transparent; color: var(--text);
+  border: 1px solid var(--border);
+}
+.mood-cta.ghost:hover { border-color: hsl(var(--m1, 260) 60% 58% / .6); }
+
+/* --------------------------------- tiles ------------------------------- */
+.mood-row {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 10px;
+}
+.mood-tile {
+  position: relative; overflow: hidden;
+  display: flex; flex-direction: column; gap: 6px;
+  text-align: left; cursor: pointer;
+  padding: 12px 13px 11px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--border);
+  color: var(--text);
+  transition: transform .14s var(--ease-out), border-color .14s, background .14s;
+  min-height: 92px;
+}
+.mood-tile:hover { transform: translateY(-1px); border-color: hsl(var(--m1, 260) 60% 55% / .55); }
+.mood-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mood-tile.busy { opacity: .55; pointer-events: none; }
+.mood-tile-bar {
+  position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: linear-gradient(90deg, hsl(var(--m1, 260) 72% 58%), hsl(var(--m2, 280) 72% 60%));
+  opacity: .8;
+}
+.mood-tile.is-now .mood-tile-bar { opacity: 1; height: 3px; }
+.mood-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mood-tile-name { font-size: 13.5px; font-weight: 700; letter-spacing: -.01em; }
+.mood-tile-emoji { font-size: 16px; line-height: 1; opacity: .95; }
+.mood-tile-why { font-size: 11px; color: var(--muted); line-height: 1.35; flex: 1; }
+.mood-tile-foot { display: flex; align-items: center; gap: 8px; }
+.mood-tile-mini { flex: 1; height: 3px; border-radius: 999px; background: var(--surface3); overflow: hidden; }
+.mood-tile-mini i { display: block; height: 100%; background: hsl(var(--m1, 260) 68% 58%); border-radius: 999px; }
+.mood-tile-tracks {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.mood-tile-hour { display: inline-flex; align-items: center; gap: 3px; color: var(--faint); }
+
+@media (max-width: 720px) {
+  .mood-hero { padding: 15px 16px 14px; border-radius: 16px; }
+  .mood-hero-name { font-size: 21px; }
+  .mood-row { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .mood-tile { min-height: 84px; }
+  .mood-cta { padding: 8px 12px; font-size: 12px; }
+  .mood-hero-foot { margin-top: 11px; gap: 10px; }
+  .mood-hero-actions { margin-left: 0; width: 100%; }
+  .mood-cta { flex: 1; justify-content: center; }
+  .mood-opener { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mood-hero, .mood-tile { transition: none; }
+  .mood-hero:hover, .mood-tile:hover { transform: none; }
+}
+[data-perf="lite"] .mood-hero, [data-perf="lite"] .mood-tile { transition: none; }
+[data-perf="lite"] .mood-hero-glow { display: none; }

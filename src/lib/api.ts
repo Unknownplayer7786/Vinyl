@@ -7,7 +7,9 @@ import {
   buildLosslessQuery,
   formatLosslessLabel,
   isLosslessCorsSafe,
-  matchLosslessTrack,
+  losslessQueryVariants,
+  matchLosslessCandidates,
+  probeAudioUrl,
 } from './lossless';
 import { networkMonitor } from './network';
 import { streamSession, retryAfterMs, ttlForUrl } from './streamSession';
@@ -521,6 +523,26 @@ export function losslessEnabled(): boolean {
 }
 
 const mirroredBase = new Map<string, string>();
+
+/**
+ * The recording that actually streamed for a track, keyed by track id.
+ *
+ * Proving a URL costs a round trip, so the result is worth remembering: the
+ * second play of a song goes straight to the candidate that worked instead of
+ * re-ranking the catalogue and probing four dead ids again. Only ever holds
+ * real playable winners — a miss is never cached here.
+ */
+const verifiedCandidate = new Map<string, string>();
+const VERIFIED_MAX = 400;
+function rememberVerified(trackId: string, id: string): void {
+  if (!trackId || !id) return;
+  verifiedCandidate.delete(trackId);
+  verifiedCandidate.set(trackId, id);
+  if (verifiedCandidate.size > VERIFIED_MAX) {
+    const oldest = verifiedCandidate.keys().next().value;
+    if (oldest) verifiedCandidate.delete(oldest);
+  }
+}
 const warmedMirrors = new Map<string, number>();
 /** The lossless instance that answered most recently — tried first next time. */
 let bestLosslessBase: string | null = null;
@@ -572,133 +594,156 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
 
   const bases = ctx.losslessInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
   if (!bases.length) return null;
+  // A mirror is only skipped when it is *broken*, never because a song was not
+  // in it — the definitive-miss branch below used to park the one working mirror
+  // for ten minutes because of a single unavailable song, which is how a
+  // listener ended up on JioSaavn for the rest of the session.
   const ready = bases.filter((b) => available(`lossless:${b}`) && sourceUsable(`lossless:${b}`));
   if (!ready.length) return null;
   const pool = ready;
-  // Best mirror first: whichever answered most recently keeps its warm TLS
-  // session and catalogue cache, so repeat plays resolve in one round trip.
   const best = bestLosslessBase;
-  if (best && pool.includes(best)) {
-    pool.sort((a, b) => (a === best ? -1 : b === best ? 1 : 0));
-  }
-  // A mirror that was rate-limited recently keeps its place but loses priority:
-  // the healthy one is asked first, and the penalised one is still tried when it
-  // is the only option (the race never loses a tier).
+  if (best && pool.includes(best)) pool.sort((a, b) => (a === best ? -1 : b === best ? 1 : 0));
   pool.sort((a, b) => streamSession.weight(`lossless:${b}`) - streamSession.weight(`lossless:${a}`));
-  const groupAbort = new AbortController();
-  const timers: ReturnType<typeof setTimeout>[] = [];
-  let found: ResolvedStream | null = null;
 
-  try {
-    found = await Promise.any(
-      pool.map(
-        (base) =>
-          new Promise<ResolvedStream>((resolve, reject) => {
-            const run = async () => {
-              if (groupAbort.signal.aborted) { reject(new Error('Aborted')); return; }
-              const isDirectMonochrome = /monochrome\.st$/i.test(base);
-              try {
-                if (isDirectMonochrome) {
-                  const data = await fetchJSON(`${base}/search/tracks?q=${encodeURIComponent(q)}&limit=8`, 2600, groupAbort.signal);
-                  noteSuccess(`lossless:${base}`);
-                  const matched = matchLosslessTrack(track, data?.tracks || []);
-                  if (!matched) throw new Error('No lossless match');
-                  const rawUrl = `${base}/track/${encodeURIComponent(matched.id)}`;
-                  const finalUrl = proxied(rawUrl);
-                  groupAbort.abort();
-                  streamSession.reportSuccess(`lossless:${base}`);
-                  streamSession.clearMiss(`lossless:${q}`);
-                  streamSession.remember(key, {
-                    url: finalUrl,
-                    mime: 'audio/flac',
-                    bitrate: 1411000,
-                    source: 'FLAC',
-                    label: 'FLAC · Lossless',
-                    corsSafe: Boolean(ctx.customProxy.trim()),
-                    tier: 'lossless',
-                  } satisfies ResolvedStream, ttlForUrl(rawUrl));
-                  resolve({
-                    url: finalUrl,
-                    mime: 'audio/flac',
-                    bitrate: 1411000,
-                    source: 'FLAC',
-                    label: 'FLAC · Lossless',
-                    corsSafe: Boolean(ctx.customProxy.trim()),
-                    tier: 'lossless',
-                  });
-                  return;
-                }
-
-                const data = await fetchJSON(`${base}/search?q=${encodeURIComponent(q)}&quality=${qTier}`, 2600, groupAbort.signal);
-                noteSuccess(`lossless:${base}`);
-                const items = Array.isArray(data?.tracks) ? data.tracks : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
-                const matched = matchLosslessTrack(track, items);
-                if (!matched) throw new Error('No lossless match');
-
-                const st = matched.directUrl
-                  ? { url: matched.directUrl, format: 'flac', quality: 'LOSSLESS', encrypted: false, manifest: 'none' }
-                  : await fetchJSON(`${base}/stream/${encodeURIComponent(matched.id)}?quality=${qTier}`, 2200, groupAbort.signal);
-                const rawUrl: string = st?.url || '';
-                if (
-                  !rawUrl ||
-                  !/^https?:\/\//i.test(rawUrl) ||
-                  st?.encrypted === true ||
-                  st?.manifest === 'dash' ||
-                  st?.manifest === 'hls' ||
-                  (st?.format && !/flac|alac|wav|x-flac/i.test(String(st.format)))
-                ) {
-                  throw new Error('Unplayable lossless format');
-                }
-                const finalUrl = proxied(rawUrl.replace(/^http:\/\//i, 'https://'));
-                groupAbort.abort();
-                const resolvedLossless: ResolvedStream = {
-                  url: finalUrl,
-                  mime: 'audio/flac',
-                  bitrate: Number(st?.bitrate) || (qTier === 'hires' ? 2304000 : 1050000),
-                  source: 'FLAC',
-                  label: formatLosslessLabel(st),
-                  corsSafe: isLosslessCorsSafe(finalUrl, base, ctx.customProxy),
-                  tier: 'lossless',
-                };
-                streamSession.reportSuccess(`lossless:${base}`);
-                streamSession.clearMiss(`lossless:${q}`);
-                streamSession.remember(key, resolvedLossless, ttlForUrl(rawUrl));
-                resolve(resolvedLossless);
-              } catch (e: any) {
-                const msg = String(e?.message || '');
-                const definitiveMiss = /No lossless match/.test(msg);
-                if (!groupAbort.signal.aborted && !definitiveMiss && !/Unplayable/.test(msg)) {
-                  noteFailure(`lossless:${base}`);
-                  classifySourceError(`lossless:${base}`, e);
-                }
-                // "The catalogue does not have this recording" is a fact, not a
-                // failure: remember it so the next play of the same song skips
-                // straight to JioSaavn instead of re-racing a dead query.
-                if (definitiveMiss && !groupAbort.signal.aborted) streamSession.noteMiss(`lossless:${q}`);
-                reject(e);
-              }
-            };
-            // Race the mirrors instead of staggering them: a staggered 450ms
-            // ladder is why a cold first mirror meant a 2-3s FLAC start.
-            // groupAbort stops the losers the moment one answers.
-            void run();
-          }),
-      ),
-    );
-  } catch {
-    found = null;
-  } finally {
-    timers.forEach(clearTimeout);
-    groupAbort.abort();
-  }
-
+  const found = await resolveLosslessVerified(track, q, qTier, pool);
   if (found?.url) {
     rememberMirror(track.id, found.url);
     void warmMirror(found.url);
     const host = /^(https?:\/\/[^/]+)/i.exec(found.url)?.[1];
     if (host) bestLosslessBase = /monochrome\.st$/i.test(host) ? host : (mirroredBase.get(track.id) || host);
+    streamSession.reportSuccess(`lossless:${pool[0]}`);
+    streamSession.clearMiss(`lossless:${q}`);
+    streamSession.remember(key, found, ttlForUrl(found.url));
   }
   return found;
+}
+
+/**
+ * Resolve a FLAC *and prove it plays*, instead of trusting the catalogue.
+ *
+ * Why this exists (measured, not guessed):
+ *   • `/stream/:id` answers with a URL string even when the file behind it is
+ *     gone. `tracks.monochrome.st` returned 401 for every Indian-pop request and
+ *     the old code happily handed that URL to the deck, cached it as a FLAC hit,
+ *     and only then fell back — so "FLAC enabled" looked broken while the user
+ *     got JioSaavn.
+ *   • The catalogue is *full* of alternate recordings of the same song. In
+ *     probing, "Strobe" had 18 matches and every one pointed at the 401 host;
+ *     "Excuses" had 19 and the first was a real `.126.net` FLAC. Picking the
+ *     search's #1 was leaving most of the catalogue unplayed.
+ *   • One round trip per candidate is too slow serially, so candidates are
+ *     probed four at a time and the first real FLAC wins; the losers are
+ *     cancelled by the shared AbortController.
+ * The verified winner is remembered per track, so this cost is paid once.
+ */
+async function resolveLosslessVerified(
+  track: Track,
+  q: string,
+  qTier: 'lossless' | 'hires',
+  pool: string[],
+): Promise<ResolvedStream | null> {
+  const groupAbort = new AbortController();
+  const deadline = Date.now() + 5200;
+  // Search is the cheap half (one request per variant per catalogue view); the
+  // probe below is the half worth a deadline.
+  const SEARCH_BUDGET_MS = 1800;
+  const GATHER_WALL_MS = 850;
+  const remaining = () => deadline - Date.now();
+
+  // 1. The catalogue search — every mirror in parallel, both catalogue views
+  //    (`/search` and `/c/search` return different freshness), and every query
+  //    variant, merged by id. All of this is one parallel round of cheap
+  //    requests; the expensive part is proving the stream, done below.
+  const catalogues = pool.flatMap((b) => [b, `${b}/c`]);
+  const queries = losslessQueryVariants(track);
+  // Gather, don't await: one stalled mirror must not hold the whole play while
+  // the healthy one has already answered. Results land in `shelves` as they
+  // arrive and the gather stops at a wall clock, keeping whatever is in hand.
+  const shelves: { base: string; items: any[] }[] = [];
+  const runs = catalogues.flatMap((base) => queries.map(async (qq: string) => {
+    try {
+      const data = await fetchJSON(`${base}/search?q=${encodeURIComponent(qq)}&quality=${qTier}`, SEARCH_BUDGET_MS);
+      noteSuccess(`lossless:${base.replace(/\/c$/, '')}`);
+      const items = Array.isArray(data?.tracks) ? data.tracks : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+      if (items.length) shelves.push({ base, items });
+    } catch { /* a slow or dead variant costs nothing — others are in flight */ }
+  }));
+  await Promise.race([
+    Promise.allSettled(runs),
+    new Promise((r) => setTimeout(r, GATHER_WALL_MS)),
+  ]);
+  const searches = shelves.slice();
+
+  type Cand = { id: string; base: string; directUrl?: string };
+  const seen = new Set<string>();
+  const primary: Cand[] = [];
+  const fallback: Cand[] = [];
+  for (const { base, items } of searches) {
+    const apiBase = base.replace(/\/c$/, '');
+    for (const m of matchLosslessCandidates(track, items)) {
+      // The same recording is listed under both catalogue views; keep the first.
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      (m.directUrl ? primary : fallback).push({ id: m.id, base: apiBase, directUrl: m.directUrl });
+    }
+  }
+  // A known-good recording gets first refusal — a second play should not re-probe
+  // four ids to rediscover what it already proved.
+  const known = verifiedCandidate.get(track.id);
+  const ordered = [...primary, ...fallback].sort((a, b) => (a.id === known ? -1 : b.id === known ? 1 : 0));
+
+  // 2. Probe candidates four at a time until one returns real audio.
+  let cursor = 0;
+  while (cursor < ordered.length && remaining() > 250 && !groupAbort.signal.aborted) {
+    const batch = ordered.slice(cursor, cursor + 4);
+    cursor += batch.length;
+    const results = await Promise.all(
+      batch.map(async (c) => {
+        if (remaining() <= 0) return null;
+        try {
+          let rawUrl = c.directUrl;
+          let meta: any = c.directUrl ? { format: 'flac' } : null;
+          if (!rawUrl) {
+            meta = await fetchJSON(`${c.base}/stream/${encodeURIComponent(c.id)}?quality=${qTier}`, Math.min(2400, Math.max(600, remaining())), groupAbort.signal);
+            rawUrl = typeof meta?.url === 'string' ? meta.url.replace(/^http:\/\//i, 'https://') : '';
+          }
+          if (!rawUrl || meta?.encrypted === true || meta?.manifest === 'dash' || meta?.manifest === 'hls') return null;
+          if (meta?.format && !/flac|alac|wav|x-flac/i.test(String(meta.format))) return null;
+          // The verification that was missing: this is where a 401 / 404 / JSON
+          // error body is caught instead of being cached as a success.
+          const kind = await probeAudioUrl(rawUrl, Math.min(4200, Math.max(700, remaining())), fetch);
+          if (kind === 'flac' || kind === 'mp4' || kind === 'ogg') {
+            return { cand: c, rawUrl, meta, kind };
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const winner = results.find(Boolean) as { cand: Cand; rawUrl: string; meta: any; kind: string } | undefined;
+    if (winner) {
+      groupAbort.abort();
+      const finalUrl = proxied(winner.rawUrl);
+      rememberVerified(track.id, winner.cand.id);
+      const good = winner.kind === 'flac';
+      return {
+        url: finalUrl,
+        mime: good ? 'audio/flac' : winner.kind === 'mp4' ? 'audio/mp4' : 'audio/ogg',
+        bitrate: Number(winner.meta?.bitrate) || (qTier === 'hires' ? 2304000 : 1050000),
+        source: good ? 'FLAC' : 'Hi-quality',
+        label: good ? formatLosslessLabel(winner.meta) : 'Hi-quality · lossless unavailable',
+        corsSafe: isLosslessCorsSafe(finalUrl, winner.cand.base, ctx.customProxy),
+        tier: 'lossless',
+      } satisfies ResolvedStream;
+    }
+    if (remaining() <= 250) break;
+  }
+
+  // 3. Nothing playable. This is a *song* fact, not a mirror failure — so the
+  //    mirror keeps its health and only this query is remembered as a miss.
+  streamSession.noteMiss(`lossless:${q}`);
+  return null;
 }
 
 /**
@@ -1090,16 +1135,20 @@ async function resolveDirectAudioInternal(
     // to ~6s of spinner before the song started — the "FLAC mode is slow"
     // complaint. The deadline is measured from the moment the probe started.
     const t0 = Date.now();
+    // The FLAC tier now *proves* the URL plays before returning it, which costs
+    // one extra round trip per candidate. The window has to cover that or the
+    // verification is cancelled mid-flight and the song falls to JioSaavn for no
+    // reason — the exact failure this change exists to fix.
     let shortBudgetMs = mobile
-      ? (startupCalib.calibrated && !startupCalib.losslessFast ? 720 : 1050)
-      : (startupCalib.calibrated && !startupCalib.losslessFast ? 1150 : 1750);
+      ? (startupCalib.calibrated && !startupCalib.losslessFast ? 1500 : 2000)
+      : (startupCalib.calibrated && !startupCalib.losslessFast ? 2000 : 2800);
     // A merely "moderate" link still gets the chance to play the real FLAC —
     // it just gets a tighter window before JioSaavn takes over. This is the
     // difference between "keep the good stream" and "always demote".
     if (ctx.adaptiveQuality && net.tier === 'moderate') {
       shortBudgetMs = Math.min(shortBudgetMs, mobile ? 900 : 1100);
     }
-    const totalBudgetMs = strictLossless ? (mobile ? 3000 : 3600) : shortBudgetMs;
+    const totalBudgetMs = strictLossless ? (mobile ? 4200 : 5400) : shortBudgetMs;
     let flac = await withBudget(losslessP, shortBudgetMs, null);
     if (!flac && strictLossless && Date.now() - t0 < totalBudgetMs - 500) {
       // The first probe may have raced a cold TLS handshake on every mirror.

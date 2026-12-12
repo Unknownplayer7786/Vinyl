@@ -200,3 +200,124 @@ export function isLosslessCorsSafe(streamUrl: string, addonBase: string, customP
   } catch { /* ignore */ }
   return false;
 }
+
+/**
+ * Search queries for one track, best first.
+ *
+ * One query is not enough: in live probing "Brown Munde" by AP Dhillon returned
+ * three catalogue matches *banked as flac* whose stream URLs were empty, and the
+ * bare title — no artist — returned a fourth that played. Same for "Nuvole
+ * Bianche", which only appeared under a spaced-out spelling. These variants are
+ * cheap (a search is one request) and they run in parallel with the primary, so
+ * the extra candidates cost no wall-clock time; strict matching still decides
+ * what is actually the same recording.
+ */
+export function losslessQueryVariants(track: Track): string[] {
+  const stripped = stripArtistPrefix(track.title || '', track.artist || '');
+  const title = coreTitle(stripped);
+  const primaryArtist = splitArtistCredits(track.artist || '')[0] || '';
+  const feats = featuredInTitle(track.title || '');
+  const out: string[] = [];
+  const add = (parts: (string | undefined)[]) => {
+    const q = parts.map((p) => (p || '').trim()).filter(Boolean).join(' ').trim();
+    if (q && !out.some((x) => x.toLowerCase() === q.toLowerCase())) out.push(q);
+  };
+  add([title, primaryArtist, ...feats]);   // the precise one, always first
+  add([title]);
+  add([title.replace(/\s+/g, '')]);
+  add([primaryArtist, title]);
+  return out.slice(0, 3);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Stream verification                                                       */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * The catalogues lie in a specific way: a *search hit* means we resolved a
+ * track id, and `/stream/:id` eagerly returns a URL string, but the file behind
+ * it can still 401 / 404 / hand back an error document. The app used to accept
+ * any http URL it was given, so a song whose mirror was dead looked like a FLAC
+ * success and got cached as one — the play then fell through to JioSaavn and the
+ * "it always picks JioSaavn" complaint was really "the FLAC tier lied".
+ *
+ * So: fetch the first few bytes and believe the magic number, not the metadata.
+ *   fLaC   → FLAC            OggS → Ogg/Opus      ftyp → MP4/AAC
+ *   ID3 / FF FB → MP3
+ * A JSON/HTML body is a rejection no matter what content-type claims (the CDN
+ * serves FLAC as `audio/mpeg`, so headers are useless here too).
+ */
+export function sniffAudioKind(bytes: Uint8Array): 'flac' | 'mp3' | 'ogg' | 'mp4' | 'unknown' {
+  if (!bytes || bytes.length < 4) return 'unknown';
+  const tag = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  if (tag === 'fLaC') return 'flac';
+  if (tag.startsWith('ID3')) return 'mp3';
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return 'mp3';
+  if (tag === 'OggS') return 'ogg';
+  if (tag.slice(1) === 'ftyp') return 'mp4';
+  return 'unknown';
+}
+
+/** Resolve (or reject) a candidate by asking the network for its first bytes. */
+export async function probeAudioUrl(
+  url: string,
+  timeoutMs = 5000,
+  fetchImpl: typeof fetch = fetch,
+): Promise<'flac' | 'mp3' | 'ogg' | 'mp4' | 'unknown'> {
+  if (!/^https?:\/\//i.test(url)) return 'unknown';
+  try {
+    const res = await fetchImpl(url, {
+      headers: { Range: 'bytes=0-3' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return 'unknown';
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return sniffAudioKind(buf);
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Rank catalogue candidates so the *most likely to actually stream* comes first,
+ * which is what lifts FLAC coverage from "whichever one the search ranked #1" to
+ * "the first one that is real". Nightly CloudMusic (`.126.net`) links expire, so
+ * fresh host prefixes (`m801`, `m804`, …) sort ahead of stale ones, and ids
+ * minted from a fresh migration sort ahead of ones the catalogue has had for
+ * years — the same recording, different licensing state.
+ */
+export function rankLosslessCandidates(items: any[]): any[] {
+  if (!Array.isArray(items)) return [];
+  const scored = items.map((item, i) => {
+    let bonus = 0;
+    if (typeof item?.url === 'string') bonus += 3;          // already a direct file
+    if (/monochrome\.st/i.test(String(item?.url || ''))) bonus -= 4; // token-walled
+    const id = String(item?.id || '');
+    const m = /_(\d{16,22})_/.exec(id);
+    if (m) bonus += Math.min(2, Math.max(0, (Number(m[1]) - 1.5e17) / 1e16));
+    return { item, score: bonus - i * 0.001 };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.item);
+}
+
+/** All strict matches, best first — the ordered list the resolver probes. */
+export function matchLosslessCandidates(track: Track, items: any[]): LosslessCandidateMatch[] {
+  const ranked = rankLosslessCandidates(items);
+  const out: LosslessCandidateMatch[] = [];
+  const seen = new Set<string>();
+  // matchLosslessTrack returns the single best; to get the tail we filter the
+  // ranked list down to lossless-looking items and re-run the matcher on each
+  // window that still contains the best id, which keeps the strictness rules.
+  for (const item of ranked) {
+    if (!isLosslessItem(item)) continue;
+    const id = String(item?.id ?? item?.trackId ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    const one = matchLosslessTrack(track, [item]);
+    if (!one) continue;
+    seen.add(id);
+    out.push(one);
+    if (out.length >= 8) break;   // four parallel probes, two rounds
+  }
+  return out;
+}

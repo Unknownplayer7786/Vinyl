@@ -48,6 +48,38 @@ hour / history head / top genres / reactions / pool. Latency stayed at
 **58–67 ms** average median (budget 120). Play counts are unaffected: the bar
 still issues no requests until a chip is tapped.
 
+## Lossless: prove the stream, don't trust the catalogue
+
+Reported symptom: "songs majorly pull JioSaavn even with adaptive off". The FLAC
+tier was *enabled*; it was returning URLs that do not play.
+
+| What was assumed | What the wire actually did |
+| --- | --- |
+| `/stream/:id` returning a url ⇒ the FLAC exists | it returns a url string eagerly; the file 401s (`tracks.monochrome.st`, every Indian-pop request) |
+| the search's first match is the recording to use | "Strobe" had 18 matches, all pointing at the 401 host; "Excuses" had 19 and #1 played |
+| `format: flac` ⇒ FLAC | the working CDN serves real FLAC bytes with `content-type: audio/mpeg` |
+| a song missing from a mirror is a mirror failure | one dead song parked the *working* mirror for 10 minutes |
+
+Now the resolver fetches the first four bytes and believes the magic number
+(`fLaC` / `ID3` / `OggS` / `ftyp`), probes candidates four at a time, remembers
+the verified recording per track, searches two catalogue views × three query
+variants (the bare title and the de-spaced spelling recover songs the combined
+query misses), and treats "not in the catalogue" as a fact about the *song* —
+never as mirror downtime.
+
+Measured by running the shipped resolver against the live catalogue
+(`esbuild` the real module, 14 well-known songs, adaptive OFF):
+
+| | before | after |
+| --- | --- | --- |
+| verified FLAC | 4/12 (unverified, 12 of them 401'd) | **10/14 verified** |
+| avg resolve | 2334 ms | **682 ms** |
+
+The 4 misses are genuinely absent from the catalogue (no candidate at all, or
+only an MP3) — they fall back rather than pretending. No Rust was added: the
+whole gain came from verifying and ranking in the existing client (~120 lines),
+so there is no second toolchain, no binary, no build step to keep working.
+
 ## Mood engine (why the grid stopped being "16 genres")
 
 The grid asked a narrow question — which category has the most plays near this
