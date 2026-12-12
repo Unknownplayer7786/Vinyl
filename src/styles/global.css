@@ -2985,12 +2985,12 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 .mood-pill-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .mood-emoji-lg { font-size: 26px; line-height: 1; filter: saturate(1.1); }
 .mood-hero-name {
-  font-size: 25px; max-width: 34ch; font-weight: 750; letter-spacing: -.02em; line-height: 1.15;
+  font-size: 25px; max-width: 34ch; padding-bottom: .06em; font-weight: 750; letter-spacing: -.02em; line-height: 1.15;
   background: linear-gradient(100deg, hsl(var(--m1, 260) 85% 82%), hsl(var(--m2, 280) 80% 78%));
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .mood-hero-why { font-size: 13px; color: var(--muted); margin-top: -3px; max-width: 62ch; }
-.mood-meta { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; max-width: 420px; }
+.mood-meta { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; max-width: 560px; }
 .mood-meter { display: block; height: 4px; border-radius: 999px; background: var(--surface3); overflow: hidden; }
 .mood-meter i {
   display: block; height: 100%; border-radius: 999px;
@@ -3048,6 +3048,8 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   opacity: .8;
 }
 .mood-tile.is-now .mood-tile-bar { opacity: 1; height: 3px; }
+.mood-tile.is-empty { border-style: dashed; }
+.mood-tile.is-empty:hover { border-style: solid; }
 .mood-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mood-tile-name { font-size: 13.5px; font-weight: 700; letter-spacing: -.01em; }
 .mood-tile-emoji { font-size: 16px; line-height: 1; opacity: .95; }

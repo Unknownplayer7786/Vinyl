@@ -128,7 +128,40 @@ export default function MoodGrid() {
   const anyPersonal = tiles.some((t) => t.now);
   const learned = tiles.some((t) => t.source !== 'clock');
 
-  if (!hero) return null;
+  if (!hero) {
+    // Nothing owned yet (a brand-new library). Do not vanish — show what the
+    // moods *are* and let one tap start the learning loop.
+    return (
+      <div className="moods">
+        <div className="moods-head">
+          <span className="moods-head-text">
+            Nothing here yet — pick a mood and Vinyl starts learning your day from it
+          </span>
+        </div>
+        <div className="mood-row">
+          {CLOCK_PICKS.map((p) => (
+            <button
+              key={p.part}
+              className="mood-tile is-empty"
+              style={{ ['--m1' as never]: p.hue, ['--m2' as never]: p.hue2 }}
+              onClick={() => { void navigate(`/search?q=${encodeURIComponent(p.query)}`); }}
+              data-mood={p.part}
+            >
+              <span className="mood-tile-bar" aria-hidden="true" />
+              <span className="mood-tile-head">
+                <span className="mood-tile-name">{p.label}</span>
+                <span className="mood-tile-emoji" aria-hidden="true">{p.emoji}</span>
+              </span>
+              <span className="mood-tile-why">{p.why}</span>
+              <span className="mood-tile-foot">
+                <span className="mood-tile-tracks">Search {p.label.toLowerCase()}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="moods">
@@ -261,6 +294,16 @@ export default function MoodGrid() {
     </div>
   );
 }
+
+/** What to offer when there is no history to learn from: four starting points
+ *  chosen by the hour, each quoting the same mood vocabulary the tiles use, so
+ *  the vocabulary is consistent on day one and after a thousand plays. */
+const CLOCK_PICKS = [
+  { part: 'focus', label: 'Focus', emoji: '🎧', hue: 200, hue2: 172, query: 'lo-fi focus beats', why: 'low-key, no vocals to follow' },
+  { part: 'pump', label: 'Workout', emoji: '💪', hue: 18, hue2: 350, query: 'workout edm mix', why: 'high energy, hard drop' },
+  { part: 'unwind', label: 'Wind down', emoji: '🌙', hue: 172, hue2: 205, query: 'chill unwind songs', why: 'warm, slow, easy' },
+  { part: 'peak', label: 'Party', emoji: '🎉', hue: 318, hue2: 268, query: 'party anthems', why: 'peak-time, loud' },
+];
 
 /** The line under the hero title: what the mix actually is, in words that do
  *  not repeat the status pill above it. */
