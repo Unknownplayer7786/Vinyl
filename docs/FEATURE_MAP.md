@@ -30,7 +30,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Glass design / fluid motion | ✅ Layered glass material, spring press, floating nav capsule, drag-to-dismiss sheet with live backdrop recession | See `docs/DESIGN.md` |
 | Live regional charts | ✅ Real trending music for 37 markets, deduped by song, letterbox-free artwork | Replaces the removed demo library |
 | Taste-driven home | ✅ Home rebuilds from the taste profile, including immediately after a cloud pull | `src/lib/feed.ts` |
-| Time-of-day genre bar | ✅ One-line strip under the hero suggesting genres for the current hour; blends hour-of-day affinity, lifetime taste and library depth, and sharpens as the profile learns. Toggle in Settings → Personalization | `src/lib/timebar.ts` · `src/components/TimeOfDayBar.tsx` · `tests/time_of_day_bar.test.ts` · `tests/time_of_day_bar_e2e.mjs` |
+| Time-of-day genre bar | ✅ One-line strip under the hero suggesting genres for the current hour. Learns a smoothed 24-hour shape from your own plays, follows a routine within ±2 h, damps what you were just playing, lifts owned-but-unplayed genres by energy fit, and persists shuffle/dismiss reactions per day-part so it improves every session. Says how much it knows. Toggle in Settings → Personalization | `src/lib/timebar.ts` · `src/components/TimeOfDayBar.tsx` · `tests/time_of_day_bar.test.ts` (28) · `tests/time_of_day_bar_e2e.mjs` (14 × 3 engines) |
 | Dynamic Monet theming | ✅ Artwork accent extraction + ambient canvas | |
 
 | Draggable navigation island | ✅ Sidebar + mobile bottom nav | |
