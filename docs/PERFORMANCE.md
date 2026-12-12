@@ -48,6 +48,35 @@ hour / history head / top genres / reactions / pool. Latency stayed at
 **58–67 ms** average median (budget 120). Play counts are unaffected: the bar
 still issues no requests until a chip is tapped.
 
+## Mood engine (why the grid stopped being "16 genres")
+
+The grid asked a narrow question — which category has the most plays near this
+clock time — so a play at 7pm meant "you want jazz" when it actually meant "you
+want *unwinding*". `src/lib/moodEngine.ts` learns the mood instead of the label:
+
+| Signal | What it is | Where it comes from |
+| --- | --- | --- |
+| `intensity` / `valence` | the 2-D mood of a track (sleep .10/.35 … party .95/.85) | its categories, energy-weighted |
+| hour mood | weighted mean of the plays in that hour, decayed 30 d, smoothed ±2 h | your history |
+| session mood | mean + intensity trend of the last 45 min | the tail of your history |
+| activity | how much of your listening happens at this hour, vs your peak hour | your history |
+| clock prior | evening = high energy, 3am = low | a fixed curve, used only when no history |
+
+Tiles are 8 mood groups (Workout, Focus, Wind down, Feel-good, Party, Smooth,
+Loud, Sleep), each carrying the categories that create it, ranked
+`fit × 0.58 + familiarity × 0.42`. Familiarity is **relative** across groups and
+distance-weighted by hour, because the first version normalised against a
+constant: every tile saturated at 1.0 and all of them claimed "your usual around
+now" — the same generic-feeling bug, one layer down.
+
+Measured, same library at two hours (probe, Chromium, frozen clock):
+
+| | 19:20 | 23:10 |
+| --- | --- | --- |
+| top tile | **Workout · EDM mix** — your usual around now · 8 tracks | **Focus · at night** — your usual around now · 8 tracks |
+| 2nd | Party · EDM mix | Wind down — you play this around now too |
+| queue | Charlotte de Witte, Peggy Gou, Calvin Harris, Zedd… | Max Richter, Nils Frahm, Nujabes, Jinsang… |
+
 ## Refinement pass (accessibility + honesty)
 
 `tests/a11y_audit.mjs` is the standing probe: it walks every route and fails on a

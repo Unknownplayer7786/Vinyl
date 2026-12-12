@@ -7,7 +7,7 @@
  *
  * Run: BASE=http://localhost:4173 node tests/ui_stress_e2e.mjs
  */
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PW_MODULE || 'playwright');
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 let pass = 0;

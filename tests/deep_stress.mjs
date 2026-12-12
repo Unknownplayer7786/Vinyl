@@ -32,7 +32,8 @@
  * Run: BASE=http://localhost:4173 node tests/deep_stress.mjs
  *      BASE=https://unknownplayer7786.github.io/Vinyl node tests/deep_stress.mjs
  */
-import { chromium, devices } from 'playwright';
+const pw = await import(process.env.PW_MODULE || 'playwright');
+const { chromium, devices } = pw;
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const results = [];

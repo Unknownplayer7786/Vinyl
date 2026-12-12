@@ -5,9 +5,10 @@ import { navigate } from '../state/router';
 import { toast } from '../state/toast';
 import { useTaste } from '../lib/taste';
 import {
-  suggestGenres, chipQuery, applyReaction, nextLearned,
+  suggestGenres, chipQuery, applyReaction, nextLearned, categoriesOf, BAR_SLOT_LABEL,
   type BarSlot, type CategoryChip, type GenreReactions,
 } from '../lib/timebar';
+import { moodGroups } from '../lib/moodEngine';
 import { playCategory } from '../lib/playCategory';
 import { engagedTrackIds } from '../lib/ownership';
 
@@ -190,10 +191,31 @@ export default function TimeOfDayBar() {
     });
   };
 
+  /**
+   * The bar's caption is now the *mood* sentence, computed by the same engine
+   * the mood grid uses — so the two surfaces describe this hour identically
+   * instead of the bar talking about categories and the grid about moods.
+   */
+  const barMood = useMemo(() => {
+    const owned = new Map<string, typeof pool>();
+    for (const t of pool) {
+      if (!engaged.has(t.id)) continue;
+      for (const id of categoriesOf(t)) {
+        const list = owned.get(id);
+        if (list) list.push(t); else owned.set(id, [t]);
+      }
+    }
+    return moodGroups({ history: lib.history, tracks: lib.tracks, owned, hour }).tiles[0] ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pool, engaged, lib.history, lib.tracks, hour]);
+
   /** The most-specific thing we can honestly say about the top pick. */
   const matchLabel = (() => {
     const top = chips[0];
     if (!top) return '';
+    if (barMood && barMood.source === 'listening' && barMood.familiarity >= 0.5) {
+      return `${barMood.moodWord} for your ${BAR_SLOT_LABEL[suggestion.slot].toLowerCase()}`;
+    }
     if (suggestion.coldStart) return 'pick a category';
     if (suggestion.exploring) return 'still learning this time of day';
     if (suggestion.needsRefresher) return 'picking your routine back up';

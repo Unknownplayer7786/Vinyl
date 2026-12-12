@@ -35,6 +35,8 @@ export interface BuildQueueOpts {
   /** When given, only these ids count as "the listener's own" for the library
    *  part — the merged store also holds the feed's catalogue cache. */
   engaged?: Set<string>;
+  /** Additional categories a mood draws from, after chip.id. */
+  extraCategories?: string[];
   /** How many tracks the finished queue should hold. */
   target?: number;
   /** Overall budget for the network top-up. */
@@ -86,8 +88,11 @@ function capPerArtist(list: Track[], cap: number): Track[] {
   return out;
 }
 
-/** Strength of a track's claim to the category: 1 = it names it, 0.5 = inferred. */
-function categoryWeight(t: Track, chipId: string): number {
+/** Strength of a track's claim to a category: 1 = it names it, 0 = no.
+ *  Exported because the mood engine and the tests need the same rule the
+ *  queue uses — one definition, or the tile says one thing and the queue
+ *  plays another. */
+export function categoryWeight(t: Track, chipId: string): number {
   return categoriesOf(t).includes(chipId) ? 1 : 0;
 }
 
@@ -104,13 +109,16 @@ export function libraryTracksForChip(opts: {
    *  only ever hear at lunch. */
   shape?: HourShape;
   hour?: number;
+  /** Additional categories a *mood* is built from (see playCategory). */
+  extraCategories?: string[];
 }): Track[] {
   const { chip, pool, profile, hideExplicit, recentIds, shape, hour, engaged } = opts;
+  const wanted = [chip.id, ...(opts.extraCategories || [])];
   const inCategory = pool.filter((t) => (
     t && !t.id.startsWith('idb:')        // a missing local file cannot play
     && !(hideExplicit && t.explicit)
     && (!engaged || engaged.has(t.id))   // catalogue cache is not ownership
-    && categoryWeight(t, chip.id) > 0
+    && wanted.some((id) => categoryWeight(t, id) > 0)
   ));
   // Tracks explicitly named after the category come first; inside each group,
   // rank by the listener's own taste so the queue opens with "their" pick.

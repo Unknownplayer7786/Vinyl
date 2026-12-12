@@ -43,6 +43,10 @@ export interface PlayCategoryOpts {
   onPlayed?: (shuffle: boolean) => void;
   /** When given, only engaged tracks count as "yours" (see ownership.ts). */
   engaged?: Set<string>;
+  /** Additional categories a mood is built from, after `chip.id`. A mood is a
+   *  feeling spread across categories ("Workout" = workout + electronic +
+   *  hiphop), so its queue draws from all of them. */
+  extraCategories?: string[];
   /** Injectable for tests: the hour shape and the network. */
   shape?: HourShape;
   searchFn?: (q: string) => Promise<Track[]>;
@@ -74,7 +78,7 @@ export async function playCategory(opts: PlayCategoryOpts, deps: PlayCategoryDep
 
   const owned = libraryTracksForChip({
     chip, pool, profile, hideExplicit, recentIds,
-    shape, hour, engaged: opts.engaged,
+    shape, hour, engaged: opts.engaged, extraCategories: opts.extraCategories,
   });
 
   if (!owned.length) {
@@ -84,6 +88,7 @@ export async function playCategory(opts: PlayCategoryOpts, deps: PlayCategoryDep
     const built = await buildCategoryQueue({
       chip, pool, profile, hideExplicit, recentIds,
       searchFn: opts.searchFn, shape, hour, engaged: opts.engaged,
+      extraCategories: opts.extraCategories,
     });
     if (!built.tracks.length) {
       deps.openSearch(chipQuery(chip.id));
@@ -107,6 +112,7 @@ export async function playCategory(opts: PlayCategoryOpts, deps: PlayCategoryDep
   void (async () => {
     const more = await buildCategoryQueue({
       chip: { ...chip, seeds: chip.seeds },
+      extraCategories: opts.extraCategories,
       pool: owned,                       // library part already queued
       profile,
       hideExplicit,

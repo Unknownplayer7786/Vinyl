@@ -384,7 +384,9 @@ for (const engine of ENGINES) {
       // The line now leads with the concrete thing the bar can promise ("25 in
       // your Chill") and falls back to the honesty copy when it has nothing
       // concrete to say.
-      assert(/listening at this hour|routine around now|picking your routine|still learning|in your |pick a category|owned · topping up/.test(text), `unexpected copy: "${text}"`);
+      // The caption is the mood sentence when the hour is learned ("locked in
+      // for your late night"), and the honesty copy when it is not.
+      assert(/listening at this hour|routine around now|picking your routine|still learning|in your |pick a category|owned · topping up|for your (early hours|morning|afternoon|evening|late night)/.test(text), `unexpected copy: "${text}"`);
       // A learned day-part is persisted, so it survives decay and reloads.
       const learned = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:timebar-learned') || '[]'));
       assert(Array.isArray(learned) && learned.length > 0, 'no learned day-part was recorded');
