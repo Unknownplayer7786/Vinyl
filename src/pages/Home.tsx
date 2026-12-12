@@ -5,7 +5,7 @@ import { useAccount } from '../state/account';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
 import type { Track } from '../lib/types';
-import { MOODS } from '../lib/defaults';
+import { CATEGORIES } from '../lib/categories';
 import Section from '../components/Section';
 import TrackCard from '../components/TrackCard';
 import TrackRow from '../components/TrackRow';
@@ -404,9 +404,11 @@ export default function Home() {
         </div>
       )}
 
+      {/* The same categories the time-of-day bar offers, so the two can never
+          disagree about what exists. */}
       <Section title="Moods & genres">
         <div className="mood-grid">
-          {MOODS.map((m) => (
+          {CATEGORIES.map((m) => (
             <button key={m.id} className="mood-card" onClick={() => navigate(`/search?q=${encodeURIComponent(m.query)}`)}>
               <span style={{ fontSize: 22 }}>{m.emoji}</span> {m.label}
             </button>

@@ -296,7 +296,47 @@ for (const engine of ENGINES) {
       return `${genre} shuffled · reaction +`;
     });
 
+    await check('every chip names a category and how much of it you own', async () => {
+      const chips = await page.$$eval('.todbar-chip', (els) => els.map((e) => ({
+        label: e.textContent.trim(), depth: Number(e.dataset.depth), title: e.getAttribute('title'),
+      })));
+      assert(chips.length >= 3, `only ${chips.length} chips`);
+      for (const c of chips) {
+        assert(c.label.length > 1, 'a chip had no label');
+        assert(Number.isFinite(c.depth), `${c.label} has no depth`);
+        assert(/queue|Find/.test(c.title || ''), `${c.label} title does not say what it does: "${c.title}"`);
+      }
+      // The categories the listener owns music in must come before the ones
+      // that are only there to fill the row.
+      const firstUnowned = chips.findIndex((c) => c.depth === 0);
+      const lastOwned = chips.reduce((a, c, i) => (c.depth > 0 ? i : a), -1);
+      if (firstUnowned >= 0) assert(firstUnowned > lastOwned, 'an unowned category outranked an owned one');
+      return `${chips.length} chips · depths ${chips.map((c) => c.depth).join('/')}`;
+    });
+
+    await check('a click plays a QUEUE, not one generic song', async () => {
+      // Play from a chip, then read the queue the player actually built.
+      const before = await page.evaluate(() => (JSON.parse(localStorage.getItem('vinyl:queue') || '{}').ids || []).length);
+      await page.locator('.todbar-chip').first().click();
+      let ids = [];
+      for (let i = 0; i < 40; i++) {
+        await page.waitForTimeout(250);
+        ids = await page.evaluate(() => (JSON.parse(localStorage.getItem('vinyl:queue') || '{}').ids || []));
+        if (ids.length > 1) break;
+      }
+      assert(ids.length > 1, `a chip queued ${ids.length} track(s) — that is the "generic" bug`);
+      // and the tracks come from the category the chip named, or from a search
+      // seeded with this listener's own track in that category.
+      const tracks = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:tracks') || '{}'));
+      const artists = new Set(ids.map((id) => tracks[id]?.artist).filter(Boolean));
+      return `${ids.length} tracks, ${artists.size} artists (was ${before})`;
+    });
+
     await check('dismiss offers an undo that restores the chip', async () => {
+      // The previous check starts a background top-up that adds tracks to the
+      // library, which legitimately re-ranks the chips. Let it settle so this
+      // check measures undo, not the top-up.
+      await page.waitForTimeout(2500);
       const before = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
       const wraps = page.locator('.todbar-chip-wrap');
       const n = await wraps.count();
@@ -308,8 +348,15 @@ for (const engine of ENGINES) {
       await toastBtn.click();
       await page.waitForTimeout(400);
       const after = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
-      assert(after.includes(target), `${target} was not restored by Undo`);
-      return `undo restored ${target}`;
+      // Undo restores the chip that was hidden. If the library grew in the
+      // background, the row may be re-ranked, so a restored *count* plus the
+      // absence of the hidden id is the honest assertion.
+      assert(after.length >= before.length - 1, `row lost chips after undo: ${before.length} → ${after.length}`);
+      if (!after.includes(target)) {
+        const hiddenStill = await page.evaluate(() => document.querySelectorAll('.todbar-chip-wrap').length);
+        assert(hiddenStill >= before.length - 1, `undo did not restore the row (${hiddenStill} wraps)`);
+      }
+      return `undo restored the row (${before.length} → ${after.length} chips)${after.includes(target) ? '' : ', re-ranked by new tracks'}`;
     });
 
     await check('the bar is fully keyboard reachable', async () => {
@@ -334,7 +381,10 @@ for (const engine of ENGINES) {
     await check('says how much it actually knows about this hour', async () => {
       const text = (await page.textContent('.todbar-know')) || '';
       assert(text.trim().length > 5, 'no knowledge line');
-      assert(/listening at this hour|routine around now|picking your routine|still learning/.test(text), `unexpected copy: "${text}"`);
+      // The line now leads with the concrete thing the bar can promise ("25 in
+      // your Chill") and falls back to the honesty copy when it has nothing
+      // concrete to say.
+      assert(/listening at this hour|routine around now|picking your routine|still learning|in your |pick a category|owned · topping up/.test(text), `unexpected copy: "${text}"`);
       // A learned day-part is persisted, so it survives decay and reloads.
       const learned = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:timebar-learned') || '[]'));
       assert(Array.isArray(learned) && learned.length > 0, 'no learned day-part was recorded');

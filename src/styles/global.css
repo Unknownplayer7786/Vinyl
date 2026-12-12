@@ -2744,6 +2744,8 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
 .todbar-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.todbar-chip.busy { opacity: .6; cursor: progress; }
+.todbar-chip:disabled, .todbar-shuffle:disabled, .todbar-dismiss:disabled { cursor: progress; }
 @media (hover: none) { .todbar-shuffle { opacity: .85; } }
 
 /* Narrow phones keep the hour label and drop to a scrollable chip strip. */
@@ -2751,6 +2753,12 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   .todbar { gap: 8px; margin-bottom: 12px; }
   .todbar-when { font-size: 12px; }
   .todbar-chip { height: 26px; padding: 0 9px; font-size: 12px; }
+  /* On a phone the strip is touch-scrolled, not truncated: showing two chips
+     and hiding the rest is worse than a deliberate swipeable row. */
+  .todbar-chips {
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+  }
 }
 @media (max-width: 380px) {
   .todbar-hint { display: none; }
@@ -2830,6 +2838,14 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 }
 @keyframes know-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (max-width: 900px) { .todbar-know { display: none; } }
+
+/* Never clip a chip in half: on narrower windows show fewer chips rather than
+   cutting one off against the caption. The full set is still what the engine
+   ranked — this only decides how many fit. */
+@media (max-width: 1240px) { .todbar-chip-wrap:nth-child(n+5) { display: none; } }
+@media (max-width: 1080px) { .todbar-chip-wrap:nth-child(n+4) { display: none; } }
+@media (max-width: 760px) and (min-width: 561px) { .todbar-chip-wrap:nth-child(n+3) { display: none; } }
+@media (max-width: 560px) { .todbar-chip-wrap { display: inline-flex; } }
 @media (prefers-reduced-motion: reduce) { .todbar-know { animation: none; } }
 [data-perf="lite"] .todbar-dismiss { transition: none; }
 [data-perf="lite"] .todbar-know { animation: none; }
@@ -2837,3 +2853,68 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 /* A chip that has just been dismissed should not pop back mid-session; the
    removal itself is instant (no exit animation to make the bar flicker). */
 .todbar-chip-wrap[hidden] { display: none; }
+
+
+/* ------------------------------------------------------------------ */
+/* Stats · which categories fall into which part of the day            */
+/* ------------------------------------------------------------------ */
+.catwhen {
+  display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface2); overflow: hidden;
+}
+.catwhen-head, .catwhen-row {
+  display: grid; grid-template-columns: minmax(120px, 1.2fr) minmax(220px, 2.4fr) 72px;
+  align-items: center; gap: 10px; padding: 9px 14px;
+}
+.catwhen-head {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .7px;
+  color: var(--muted); font-weight: 700; border-bottom: 1px solid var(--border);
+}
+.catwhen-head .catwhen-parts, .catwhen-row .catwhen-parts {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+}
+.catwhen-head .catwhen-parts span { text-align: center; }
+.catwhen-head .catwhen-peak { text-align: right; }
+
+.catwhen-row {
+  border: 0; background: transparent; color: var(--text); text-align: left;
+  font: inherit; cursor: pointer; width: 100%;
+  transition: background .12s;
+}
+.catwhen-row:hover { background: var(--surface3); }
+.catwhen-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.catwhen-name { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.catwhen-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.catwhen-depth { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+
+.catwhen-cell {
+  display: grid; place-items: center;
+  height: 24px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 700; color: transparent;
+  background: var(--surface3);
+}
+.catwhen-cell.on {
+  color: hsl(var(--cell-hue, 260) 90% 92%);
+  background: color-mix(in srgb, hsl(var(--cell-hue, 260) 70% 55%) var(--cell, 30%), var(--surface3));
+}
+.catwhen-peak { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.catwhen-peak b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.catwhen-spark { display: flex; align-items: flex-end; gap: 1px; height: 14px; }
+.catwhen-spark i { display: block; width: 2px; border-radius: 1px; background: var(--faint); }
+.catwhen-spark i.peak { background: var(--accent); }
+
+.catwhen-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; font-size: 12px; color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+.catwhen-all { flex: 0 0 auto; }
+
+@media (max-width: 640px) {
+  .catwhen-head, .catwhen-row { grid-template-columns: minmax(92px, 1fr) minmax(150px, 2fr) 54px; padding: 8px 10px; gap: 6px; }
+  .catwhen-cell { height: 22px; font-size: 9.5px; }
+  .catwhen-head .catwhen-parts span { font-size: 9.5px; letter-spacing: 0; }
+  .catwhen-spark { display: none; }
+  .catwhen-foot { flex-direction: column; align-items: flex-start; }
+}

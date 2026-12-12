@@ -3,15 +3,14 @@ import { useLibrary } from '../state/library';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
 import { toast } from '../state/toast';
-import { trackGenres, useTaste } from '../lib/taste';
+import { useTaste } from '../lib/taste';
 import {
   suggestGenres, chipQuery, applyReaction, nextLearned,
-  type BarSlot, type GenreChip, type GenreReactions,
+  type BarSlot, type CategoryChip, type GenreReactions,
 } from '../lib/timebar';
-import type { Track } from '../lib/types';
+import { buildCategoryQueue, libraryTracksForChip } from '../lib/categoryQueue';
 
-/* Glyphs instead of an icon-pack import: the bar is on the busiest page, and
-   each lucide icon costs 5–13 DOM nodes of its own. */
+/* Glyphs instead of an icon-pack import: the bar is on the busiest page. */
 const ClockIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
     <circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" />
@@ -36,8 +35,6 @@ const CloseIcon = () => (
 const REACTIONS_KEY = 'vinyl:timebar-reactions';
 const LEARNED_KEY = 'vinyl:timebar-learned';
 
-/** Reactions live in their own tiny key: they must survive a settings reset but
- *  must never bloat the cloud-synced library document. */
 function loadReactions(): GenreReactions {
   try {
     const raw = localStorage.getItem(REACTIONS_KEY);
@@ -48,11 +45,9 @@ function loadReactions(): GenreReactions {
 }
 
 function saveReactions(r: GenreReactions) {
-  try { localStorage.setItem(REACTIONS_KEY, JSON.stringify(r)); } catch { /* quota — reactions are optional */ }
+  try { localStorage.setItem(REACTIONS_KEY, JSON.stringify(r)); } catch { /* optional */ }
 }
 
-/** Day-parts the listener has already taught the bar. Persisted separately from
- *  the evidence (which decays) so "learned" never regresses on its own. */
 function loadLearned(): BarSlot[] {
   try {
     const raw = localStorage.getItem(LEARNED_KEY);
@@ -68,22 +63,17 @@ function saveLearned(list: BarSlot[]) {
 /**
  * Time of day bar.
  *
- * One thin line under the hero: "Evening · unwind" plus a handful of genre
- * chips. It is a *bar*, not a section — no headings, no grid, no images.
+ * One thin line under the hero: the day-part plus a handful of category chips.
+ * It is a *bar*, not a section — no headings, no grid, no images.
  *
- * Interaction model (this is what makes it adapt):
- * - tap a chip → play that genre now
- * - the shuffle affordance → play it shuffled *and* record a positive reaction
- *   for (genre, day-part). Keyboard reachable (it is in the tab order).
- * - the ✕ → hide this genre for now, record a negative reaction, and offer an
- *   undo toast so a mis-tap costs nothing
- * - the tiny line to the right says what the recommendation is based on, and
- *   distinguishes "still learning this time of day" from "picking your routine
- *   back up" once that day-part has been learned before
+ * A chip is a playlist, not a song. Tapping it builds a queue from the
+ * listener's own tracks in that category (ranked by their taste) topped up from
+ * chart searches seeded with their own tracks, so a category with two owned
+ * songs still plays for twenty minutes and still sounds like them.
  *
- * Cost control: the taste profile is the one Home already builds, the hour shape
- * is cached across clock ticks, the chip list is memoised on an hour/recency/
- * profile/reaction key, and tracks for a chip resolve on click, never in render.
+ * Tapping is also the strongest signal the bar gets: the category is nudged up
+ * for this day-part. Hiding is reversible (undo toast). Neither writes anything
+ * to the cloud library.
  */
 export default function TimeOfDayBar() {
   const lib = useLibrary();
@@ -91,10 +81,11 @@ export default function TimeOfDayBar() {
   const [reactions, setReactions] = useState<GenreReactions>(loadReactions);
   const [learned, setLearned] = useState<BarSlot[]>(loadLearned);
   const [hidden, setHidden] = useState<string[]>([]);
-  const [bump, setBump] = useState(0); // forces a re-score after a reaction
+  const [bump, setBump] = useState(0);
+  const [busy, setBusy] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
-  // Re-evaluate on the hour, not every minute: the chips only change by bucket.
+  // Re-evaluate on the hour, not every minute: chips only change by bucket.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
@@ -130,7 +121,6 @@ export default function TimeOfDayBar() {
     [profile, pool, lib.history, reactions, learned, hour, bump],
   );
 
-  // Learning is recorded once per day-part, the first time it stops being a guess.
   useEffect(() => {
     if (suggestion.exploring) return;
     const next = nextLearned(learned, suggestion);
@@ -140,12 +130,6 @@ export default function TimeOfDayBar() {
 
   const chips = suggestion.chips.filter((c) => !hidden.includes(c.id));
 
-  /** Resolve a chip to playable tracks at click time (never during render). */
-  const tracksFor = (id: string): Track[] => {
-    const list = pool.filter((t) => !(lib.settings.hideExplicit && t.explicit));
-    return list.filter((t) => trackGenres(t).some((g) => g.id === id));
-  };
-
   const react = (id: string, delta: number) => {
     const next = applyReaction(reactions, id, suggestion.slot, delta);
     setReactions(next);
@@ -154,23 +138,65 @@ export default function TimeOfDayBar() {
     return next;
   };
 
-  const playChip = (chip: GenreChip, shuffle = false) => {
-    const tracks = tracksFor(chip.id);
-    if (!tracks.length) {
+  /** Play a whole queue for this category. */
+  const playChip = async (chip: CategoryChip, shuffle = false) => {
+    // Nothing owned and nothing to search from: this chip can only open a search.
+    if (!chip.depth && !chip.seeds.length) {
       navigate(`/search?q=${encodeURIComponent(chipQuery(chip.id))}`);
       return;
     }
-    // Taking a suggestion is the strongest positive signal the bar can get.
+    // Start playing from the library immediately — never make a tap wait on the
+    // network. The search top-up streams in behind the first track and appends.
+    const recentIds = new Set(lib.history.slice(0, 40).map((h) => h.trackId));
+    const owned = libraryTracksForChip({ chip, pool, profile, hideExplicit: lib.settings.hideExplicit, recentIds });
+    if (!owned.length) {
+      // Nothing owned: this chip can only lead somewhere. Say so, don't stall.
+      setBusy(chip.id);
+      try {
+        const built = await buildCategoryQueue({ chip, pool, profile, hideExplicit: lib.settings.hideExplicit, recentIds });
+        if (!built.tracks.length) {
+          navigate(`/search?q=${encodeURIComponent(chipQuery(chip.id))}`);
+          return;
+        }
+        react(chip.id, shuffle ? 0.8 : 0.35);
+        player.playTracks(shuffle ? shuffleList(built.tracks) : built.tracks);
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
+
     react(chip.id, shuffle ? 0.8 : 0.35);
-    const ordered = shuffle ? [...tracks].sort(() => Math.random() - 0.5) : tracks;
-    player.playTracks(ordered);
+    const opening = shuffle ? shuffleList(owned) : owned;
+    player.playTracks(opening);
+    toast(`${chip.label} · ${opening.length} of your tracks`, 'success', {
+      label: 'Shuffle',
+      onClick: () => player.playTracks(shuffleList(opening)),
+    });
+
+    // Top up behind the music (bounded, so a slow network just means a shorter
+    // queue rather than a broken one).
+    void (async () => {
+      const more = await buildCategoryQueue({
+        chip: { ...chip, seeds: chip.seeds },
+        pool: owned,                       // library part already queued
+        profile,
+        hideExplicit: lib.settings.hideExplicit,
+        recentIds,
+        target: 15,
+      });
+      const fresh = more.tracks.filter((t) => !opening.some((o) => o.id === t.id));
+      if (fresh.length) {
+        player.addToQueue(shuffle ? shuffleList(fresh) : fresh);
+        toast(`+${fresh.length} more ${chip.label}`, 'info');
+      }
+    })();
   };
 
-  const dismissChip = (chip: GenreChip) => {
+  const dismissChip = (chip: CategoryChip) => {
     const before = reactions;
     react(chip.id, -1);
     setHidden((h) => [...h, chip.id]);
-    // A mis-tap should cost nothing: restore both the reaction and the chip.
     toast(`Hid ${chip.label} for now`, 'info', {
       label: 'Undo',
       onClick: () => {
@@ -182,16 +208,26 @@ export default function TimeOfDayBar() {
     });
   };
 
-  const knowLabel = suggestion.exploring
-    ? 'still learning this time of day'
-    : suggestion.needsRefresher
-      ? 'picking your routine back up'
-      : suggestion.hourOffset !== 0
-        ? 'from your routine around now'
-        : 'from your listening at this hour';
+  /** The most-specific thing we can honestly say about the top pick. */
+  const matchLabel = (() => {
+    const top = chips[0];
+    if (!top) return '';
+    if (suggestion.coldStart) return 'pick a category';
+    if (suggestion.exploring) return 'still learning this time of day';
+    if (suggestion.needsRefresher) return 'picking your routine back up';
+    if (suggestion.hourOffset !== 0) return 'from your routine around now';
+    if (top.depth >= 6) return `${top.depth} in your ${top.label}`;
+    if (top.depth > 0) return `${top.depth} owned · topping up`;
+    return 'from your listening at this hour';
+  })();
+
+  const knowTitle = suggestion.coldStart
+    ? 'No listening yet — these are ordered by what suits this hour'
+    : `${Math.round(suggestion.confidence * 100)}% of an hour's worth of evidence · ${
+      chips.reduce((n, c) => n + c.depth, 0)} playable tracks in these categories`;
 
   return (
-    <div className="todbar" ref={barRef} role="region" aria-label="Suggested for this time of day">
+    <div className="todbar" ref={barRef} role="region" aria-label="Categories for this time of day">
       <span className="todbar-when">
         {suggestion.personal ? <SparkIcon /> : <ClockIcon />}
         <span className="todbar-when-text">
@@ -203,13 +239,15 @@ export default function TimeOfDayBar() {
         {chips.map((c) => (
           <div className="todbar-chip-wrap" role="listitem" key={c.id}>
             <button
-              className="todbar-chip"
+              className={`todbar-chip ${busy === c.id ? 'busy' : ''}`}
               style={{ ['--chip-hue' as never]: c.hue }}
               onClick={() => playChip(c)}
-              title={c.depth ? `Play ${c.label} (${c.depth} in your library)` : `Find ${c.label}`}
+              disabled={busy !== null}
+              title={queueTitle(c.label, c.depth)}
               data-genre={c.id}
               data-personal={c.personal ? '1' : '0'}
               data-score={c.score.toFixed(2)}
+              data-depth={c.depth}
             >
               <span className="todbar-dot" aria-hidden="true" />
               {c.label}
@@ -219,6 +257,7 @@ export default function TimeOfDayBar() {
             <button
               className="todbar-shuffle"
               onClick={() => playChip(c, true)}
+              disabled={busy !== null}
               aria-label={`Shuffle ${c.label}`}
               title={`Shuffle ${c.label}`}
             >
@@ -227,6 +266,7 @@ export default function TimeOfDayBar() {
             <button
               className="todbar-dismiss"
               onClick={() => dismissChip(c)}
+              disabled={busy !== null}
               aria-label={`Hide ${c.label} suggestions for now`}
               title={`Not this one — hide ${c.label}`}
             >
@@ -235,9 +275,27 @@ export default function TimeOfDayBar() {
           </div>
         ))}
       </div>
-      <span className="todbar-know" title={`${Math.round(suggestion.confidence * 100)}% of an hour's worth of evidence`}>
-        {knowLabel}
+      <span className="todbar-know" title={knowTitle}>
+        {matchLabel}
       </span>
     </div>
   );
+}
+
+/** "Play a Jazz queue" / "Play an Indie queue" — the article has to agree. */
+function queueTitle(label: string, depth: number): string {
+  if (!depth) return `Find ${label} music`;
+  const article = /^[aeiou]/i.test(label) ? 'an' : 'a';
+  return `Play ${article} ${label} queue — ${depth} of your tracks to start`;
+}
+
+/** Fisher-Yates, but keep the strongest opening track first so a shuffle still
+ *  starts with something that fits. */
+function shuffleList(tracks: ReturnType<typeof libraryTracksForChip>) {
+  const rest = tracks.slice(1);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return [...tracks.slice(0, 1), ...rest];
 }

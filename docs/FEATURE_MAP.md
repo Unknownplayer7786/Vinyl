@@ -7,7 +7,8 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | YouTube Music catalog search | ✅ Piped / Invidious search (songs, albums, artists, playlists, videos) | Public instances; configurable in Settings |
 | Spotify catalog / Daily Mixes | ✅ Local taste-mapped Daily Mixes + Discover Weekly (For You) | Spotify OAuth not portable; mixes built from a local taste profile + YouTube catalog |
 | Personalized recommendations / taste | ✅ Local taste engine (genres, artists, energy, time-of-day, novelty, half-life decay) | No account; learned from plays/likes/skips/searches |
-| Time-of-day bar (Home) | ✅ Learned 24-hour shape, follows your routine ±2 h, recency-damped, honest confidence | Per-chip shuffle (play + positive reaction) and ✕ (hide + negative reaction, undoable); keyboard reachable; learns a day-part once and stays learned |
+| Time-of-day bar (Home) | ✅ 16 categories, learned 24-hour shape, follows your routine ±2 h, honest confidence | Each chip is a **queue**, not a song: your tracks in that category ranked by taste, topped up from searches seeded with your own tracks. Only categories you own music in are offered (the row is padded with best-fit ones only when your library covers fewer than three). Per-chip shuffle and ✕ with undo; keyboard reachable |
+| Categories by time of day (Stats) | ✅ Which categories you play in each part of the day, and the hour each peaks at | Same shape the bar reads, so the two can never disagree. Tap a row to play that category |
 | New-release radar / follow artists | ✅ Follow artists + background auto-sync → New drops feed | Diffs new uploads vs. seen; optional notifications |
 | Playlist sync (remote additions) | ✅ Mirror remote playlists with auto-sync | Pulls newly added tracks into the local playlist + drops feed |
 | Qobuz / QBDLX lossless FLAC | ⚠️ Local FLAC + direct streams | Browser cannot use Qobuz credentials; local FLAC playback supported |

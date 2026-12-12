@@ -9,7 +9,7 @@ import type { SearchFilter, SearchResult, Track } from '../lib/types';
 import { player } from '../player/controller';
 import TrackRow from '../components/TrackRow';
 import Section from '../components/Section';
-import { MOODS } from '../lib/defaults';
+import { CATEGORIES } from '../lib/categories';
 import Artwork from '../components/Artwork';
 
 type SearchSource = 'catalog' | 'audius' | 'jamendo' | 'server';
@@ -130,7 +130,7 @@ export default function Search() {
         )}
         <Section title="Browse moods & genres">
           <div className="mood-grid">
-            {MOODS.map((m) => <button key={m.id} className="mood-card" onClick={() => navigate(`/search?q=${encodeURIComponent(m.query)}`)}><span style={{ fontSize: 22 }}>{m.emoji}</span> {m.label}</button>)}
+            {CATEGORIES.map((m) => <button key={m.id} className="mood-card" onClick={() => navigate(`/search?q=${encodeURIComponent(m.query)}`)}><span style={{ fontSize: 22 }}>{m.emoji}</span> {m.label}</button>)}
           </div>
         </Section>
       </div>

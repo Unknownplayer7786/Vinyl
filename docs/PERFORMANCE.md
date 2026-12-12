@@ -21,6 +21,23 @@ the perf tier, platform and DOM/CSS size the app settled on.
 - Tap targets: nothing interactive below 26 px (enforced by `tests/deep_stress.mjs`).
 - The time-of-day bar adds one flex row: ~34 px tall, fixed chrome + ≤6 nodes per chip, zero mutations while idle, zero requests of its own.
 
+## Category bar (why it stopped feeling generic)
+
+Two bugs, both measured rather than guessed:
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| A chip played one or two songs, then fell through to a public stream that had nothing to do with the listener | the chip played `library tracks whose title guessed this genre`, and a chip could be offered for a genre the listener owned *nothing* in | a chip only exists when the library has music for it, and it now builds a **queue**: your tracks ranked by taste, then chart/album searches seeded with your own tracks, deduped by artist (cap 3) |
+| Clicking a chip froze for a second or more | the queue (and its network top-up) had to finish before playback began | playback starts instantly from the library; the top-up is appended behind the music via `addToQueue` |
+| Cold start offered Pop/Rock/Electronic to a jazz-only library | "no music, no chip" was skipped during cold start, and unowned categories got the fallback bonus | the "I own this" rule always wins; the row is padded with best-fit categories only to reach three, and always *after* the owned ones |
+| A tag could be stale after a title correction | the category cache was keyed on track id alone | keyed on id + title + artist + album |
+
+Costs: hour shape is cached on a history signature (not rebuilt on the hour tick),
+per-track categories are cached, and the whole suggestion is memoised on
+hour / history head / top genres / reactions / pool. Latency stayed at
+**58–67 ms** average median (budget 120). Play counts are unaffected: the bar
+still issues no requests until a chip is tapped.
+
 ## Refinement pass (accessibility + honesty)
 
 `tests/a11y_audit.mjs` is the standing probe: it walks every route and fails on a

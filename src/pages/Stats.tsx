@@ -5,6 +5,7 @@ import { player } from '../player/controller';
 import { formatDurationLong, plural } from '../lib/format';
 import Section from '../components/Section';
 import TrackRow from '../components/TrackRow';
+import CategoriesByTime from '../components/CategoriesByTime';
 
 type Period = 'week' | 'month' | 'year' | 'all';
 
@@ -64,6 +65,13 @@ export default function Stats() {
         <div className="stat-card"><div className="stat-value">{uniqueTracks}</div><div className="stat-label"><BarChart3 size={13} style={{ verticalAlign: -2 }} /> Unique tracks</div></div>
         <div className="stat-card"><div className="stat-value">{topArtists.length}</div><div className="stat-label"><User size={13} style={{ verticalAlign: -2 }} /> Artists</div></div>
       </div>
+
+      <Section title="Categories by time of day">
+        <div className="page-sub" style={{ marginBottom: 10 }}>
+          Every category is tagged from your own tracks — this is which ones you actually play in each part of the day, and where each peaks.
+        </div>
+        <CategoriesByTime />
+      </Section>
 
       <Section title="Top songs">
         {topTracks.length ? <div className="track-list">{topTracks.map((x, i) => <TrackRow key={x.track!.id} track={x.track!} index={i} onPlay={() => player.playTrack(x.track!)} />)}</div>

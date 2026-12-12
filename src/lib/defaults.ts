@@ -110,19 +110,4 @@ export const SB_CATEGORIES = [
   { id: 'hook', label: 'Hook / greeting' },
 ];
 
-export const MOODS = [
-  { id: 'workout', label: 'Workout', query: 'workout music', emoji: '💪' },
-  { id: 'chill', label: 'Chill', query: 'chill music', emoji: '🌙' },
-  { id: 'focus', label: 'Focus', query: 'focus music', emoji: '🎧' },
-  { id: 'party', label: 'Party', query: 'party music', emoji: '🎉' },
-  { id: 'romance', label: 'Romance', query: 'romantic music', emoji: '💖' },
-  { id: 'sleep', label: 'Sleep', query: 'sleep music', emoji: '😴' },
-  { id: 'jazz', label: 'Jazz', query: 'jazz music', emoji: '🎷' },
-  { id: 'rock', label: 'Rock', query: 'rock music', emoji: '🎸' },
-  { id: 'hiphop', label: 'Hip-hop', query: 'hip hop music', emoji: '🎤' },
-  { id: 'electronic', label: 'Electronic', query: 'electronic music', emoji: '🎛️' },
-  { id: 'classical', label: 'Classical', query: 'classical music', emoji: '🎻' },
-  { id: 'lofi', label: 'Lo-fi', query: 'lofi music', emoji: '☕' },
-];
-
 export const COUNTRIES = ['US', 'GB', 'IN', 'DE', 'FR', 'JP', 'KR', 'BR', 'CA', 'AU', 'MX', 'ES', 'IT', 'NL', 'SE', 'PL', 'TR', 'ID', 'PH', 'NG', 'ZA', 'AR', 'CO', 'CL', 'PE', 'EG', 'SA', 'AE', 'SG', 'MY', 'TH', 'VN', 'PK', 'BD', 'LK', 'NP'];
