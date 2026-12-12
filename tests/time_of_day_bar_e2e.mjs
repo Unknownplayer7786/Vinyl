@@ -18,7 +18,9 @@ const ENGINES = (process.env.ENGINES || 'chromium').split(',').map((s) => s.trim
 const results = [];
 const ok = (n, i = '') => { results.push({ n, s: 'PASS', i }); console.log(`  ✓ ${n}${i ? ' — ' + i : ''}`); };
 const bad = (n, i = '') => { results.push({ n, s: 'FAIL', i }); console.log(`  ✗ ${n} — ${i}`); };
-const check = async (n, fn) => { try { const r = await fn(); ok(n, typeof r === 'string' ? r : ''); } catch (e) { bad(n, String(e?.message || e).slice(0, 240)); } };
+// (failure detail is kept long on purpose: engine hint text is what makes a
+// one-line failure actionable)
+const check = async (n, fn) => { try { const r = await fn(); ok(n, typeof r === 'string' ? r : ''); } catch (e) { bad(n, String(e?.message || e).slice(0, 1400)); } };
 const assert = (c, m) => { if (!c) throw new Error(m); };
 
 /** Seed a library whose taste is unambiguous, then pin the clock. */
@@ -28,15 +30,22 @@ const seed = function (kind) {
   sessionStorage.setItem('vinyl:boot-calibrated', '1');
   const tracks = {};
   const mk = (id, title, artist, album) => { tracks[id] = { id, title, artist, album, duration: 200, source: 'youtube', videoId: id }; };
-  // morning listener: lo-fi + chill; night listener: techno + house
+  // Two libraries, each with a real routine: lo-fi every morning or techno every
+  // night, plus jazz in the evening for both.
   for (let i = 0; i < 24; i++) mk('yt:l' + i, `Lo-fi study beats ${i}`, ['Nujabes', 'Jinsang', 'Chillhop Collective'][i % 3], 'Lo-fi Beats');
   for (let i = 0; i < 24; i++) mk('yt:t' + i, `Techno house ${i}`, ['Disclosure', 'Fred Again', 'Flume'][i % 3], 'Electronic Dance');
+  for (let i = 0; i < 12; i++) mk('yt:j' + i, `Jazz standard ${i}`, ['Bill Evans', 'Chet Baker'][i % 2], 'Jazz');
   set('tracks', tracks);
   const history = [];
   const now = Date.now();
-  for (let d = 0; d < 12; d++) {
-    const id = kind === 'morning' ? 'yt:l' + (d % 24) : 'yt:t' + (d % 24);
-    history.push({ trackId: id, at: now - d * 3600e3, seconds: 190 });
+  const hour = kind === 'morning' ? 7 : 23;
+  // Every play lands on the seeded hour so the hour shape is unambiguous.
+  for (let d = 0; d < 14; d++) {
+    const day = new Date(now - d * 86400e3);
+    day.setHours(hour, 5 + (d % 40), 0, 0);
+    history.push({ trackId: (kind === 'morning' ? 'yt:l' : 'yt:t') + (d % 24), at: day.getTime(), seconds: 190 });
+    const eve = new Date(day); eve.setHours(19, 30, 0, 0);
+    history.push({ trackId: 'yt:j' + (d % 12), at: eve.getTime(), seconds: 175 });
   }
   set('history', history);
   // Likes must belong to *this* listener's taste, or the fixture contaminates
@@ -45,17 +54,17 @@ const seed = function (kind) {
   set('stats', {});
   set('queue', { ids: [], index: 0 });
   set('settings', { timeOfDayBar: true });
-  // Fake the clock: every Date in the page reads 07:20 (morning bucket served
-  // from module state) — and set the real hour bucket by overriding getHours.
-  const hour = kind === 'morning' ? 7 : 23;
+  // Freeze "now" to an instant whose real local hour is the seeded hour. Hour
+  // arithmetic stays genuine (getHours is untouched), so plays recorded at 19:30
+  // are still 19:30 — which is what the shape is supposed to learn from.
   const RealDate = Date;
-  const fixed = now;
+  const fixedInstant = new RealDate(now);
+  fixedInstant.setHours(hour, 20, 0, 0);
+  const fixed = fixedInstant.getTime();
   // eslint-disable-next-line no-global-assign
   globalThis.Date = class extends RealDate {
     constructor(...a) { super(...(a.length ? a : [fixed])); }
     static now() { return fixed; }
-    getHours() { return hour; }
-    getMinutes() { return 20; }
   };
 };
 
@@ -123,7 +132,9 @@ for (const engine of ENGINES) {
       // Node budget is expressed per chip: engines differ slightly in how many
       // wrappers React emits, but a chip must never cost more than a dozen nodes.
       // Fixed chrome (label + glyph + list) plus a small budget per chip.
-      assert(m.nodes <= 12 + 6 * m.chips, `bar is ${m.nodes} nodes for ${m.chips} chips`);
+      // Fixed chrome (label + glyph + list + knowledge line) plus a per-chip
+      // allowance for chip + shuffle + dismiss.
+      assert(m.nodes <= 14 + 8 * m.chips, `bar is ${m.nodes} nodes for ${m.chips} chips`);
       return `${m.height}px, ${m.nodes} nodes / ${m.chips} chips`;
     });
 
@@ -219,6 +230,79 @@ for (const engine of ENGINES) {
       return '0 mutations in 1.5s';
     });
 
+    await check('dismissing a chip hides it and is remembered', async () => {
+      const before = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
+      assert(before.length >= 3, `only ${before.length} chips`);
+      const target = before[before.length - 1];
+      const wraps = page.locator('.todbar-chip-wrap');
+      const n = await wraps.count();
+      await wraps.nth(n - 1).hover();
+      await wraps.nth(n - 1).locator('.todbar-dismiss').click({ force: true });
+      await page.waitForTimeout(250);
+      const after = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
+      assert(!after.includes(target), `${target} still shown after dismiss`);
+      // The reaction must be persisted, so a reload keeps it ranked down.
+      const mod = await page.container ? null : null;
+      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:timebar-reactions') || '{}'));
+      assert(stored?.byGenreSlot?.[target], 'dismissal was not recorded');
+      return `${target} hidden · reaction persisted`;
+    });
+
+    await check('a dismissed genre sinks after a reload', async () => {
+      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:timebar-reactions') || '{}'));
+      const entry = Object.entries(stored.byGenreSlot)
+        .map(([g, perSlot]) => [g, Number(perSlot[Object.keys(perSlot)[0]])])
+        .find(([, v]) => v < 0);
+      assert(entry, `no negative reaction recorded: ${JSON.stringify(stored)}`);
+      const [genre, before] = entry;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      try {
+        await page.waitForSelector('.todbar-chip', { timeout: 8000 });
+      } catch (err) {
+        const diag = await page.evaluate(() => ({
+          bar: !!document.querySelector('.todbar'),
+          home: !!document.querySelector('.home'),
+          main: (document.querySelector('main')?.innerText || '').slice(0, 80).replace(/\n/g, ' '),
+          settings: localStorage.getItem('vinyl:settings')?.slice(0, 120),
+          reactions: localStorage.getItem('vinyl:timebar-reactions'),
+        }));
+        throw new Error(`bar missing after reload: ${JSON.stringify(diag)} | errors: ${errors.slice(0, 2).join(' ; ')}`);
+      }
+      await page.waitForTimeout(500);
+      const chips = await page.$$eval('.todbar-chip', (els) => els.map((e) => ({ id: e.dataset.genre, score: Number(e.dataset.score) })));
+      const mine = chips.find((c) => c.id === genre);
+      assert(before < 0, `reaction for ${genre} was ${before}`);
+      // It may still appear, but it must no longer be top of the bar.
+      assert(!mine || chips[0].id !== genre, `${genre} is still ranked first after being dismissed`);
+      return `${genre} no longer leads the bar`;
+    });
+
+    await check('shuffling a chip plays it and records a positive reaction', async () => {
+      const wrap = page.locator('.todbar-chip-wrap').first();
+      const genre = await wrap.locator('.todbar-chip').getAttribute('data-genre');
+      // Move a real pointer onto the chip: the shuffle button is opacity:0 until
+      // hover, and force-clicking a not-visible control is engine-specific.
+      const box = await wrap.locator('.todbar-chip').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(150);
+      try { await wrap.locator('.todbar-shuffle').click({ timeout: 6000 }); }
+      catch (e) { throw new Error(String(e.message).replace(/\n/g, ' ~ ')); }
+      await page.waitForTimeout(900);
+      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:timebar-reactions') || '{}'));
+      const perSlot = stored?.byGenreSlot?.[genre] || {};
+      assert(Object.values(perSlot).some((v) => Number(v) > 0), `no positive reaction for ${genre}`);
+      const playing = await page.evaluate(() => Boolean(document.querySelector('.player-bar, .pb-left')));
+      assert(playing, 'shuffling did not start playback');
+      return `${genre} shuffled · reaction +`;
+    });
+
+    await check('says how much it actually knows about this hour', async () => {
+      const text = (await page.textContent('.todbar-know')) || '';
+      assert(text.trim().length > 5, 'no knowledge line');
+      assert(/listening at this hour|routine around now|still learning/.test(text), `unexpected copy: "${text}"`);
+      return text.trim();
+    });
+
     await check('stays a single line on a small phone', async () => {
       await page.setViewportSize({ width: 360, height: 780 });
       await page.waitForTimeout(500);
@@ -227,7 +311,21 @@ for (const engine of ENGINES) {
         const r = bar.getBoundingClientRect();
         return { h: Math.round(r.height), overflowX: bar.scrollWidth - bar.clientWidth, vw: innerWidth };
       });
-      assert(m.h <= 52, `bar grew to ${m.h}px on a phone`);
+      if (m.h > 52) {
+        const diag = await page.evaluate(() => {
+          const bar = document.querySelector('.todbar');
+          return {
+            kids: Array.from(bar.children).map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().height)}`),
+            dir: getComputedStyle(bar).flexDirection,
+            wrap: getComputedStyle(bar).flexWrap,
+            chips: Math.round(document.querySelector('.todbar-chips')?.getBoundingClientRect().height || 0),
+            wraps: document.querySelectorAll('.todbar-chip-wrap').length,
+            chipParts: Array.from(document.querySelector('.todbar-chip-wrap')?.children || []).map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().width)}x${Math.round(c.getBoundingClientRect().height)}:${getComputedStyle(c).position}`),
+            know: getComputedStyle(document.querySelector('.todbar-know')).display,
+          };
+        });
+        throw new Error(`bar grew to ${m.h}px on a phone ${JSON.stringify(diag)}`);
+      }
       assert(m.vw <= 400, 'viewport did not resize');
       return `${m.h}px tall at 360px wide`;
     });

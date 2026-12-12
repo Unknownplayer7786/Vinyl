@@ -2673,7 +2673,7 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 .todbar-when b { color: var(--text); font-weight: 600; }
 .todbar-hint { color: var(--faint); }
 .todbar-chips {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: 10px;
   min-width: 0; overflow-x: auto; overflow-y: hidden;
   scrollbar-width: none; -ms-overflow-style: none;
   /* Horizontal strip only: no wrapping, so the bar can never grow a second row. */
@@ -2682,7 +2682,12 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   -webkit-overflow-scrolling: touch;
 }
 .todbar-chips::-webkit-scrollbar { display: none; }
-.todbar-chip-wrap { display: inline-flex; align-items: center; flex: 0 0 auto; scroll-snap-align: start; }
+.todbar-chip-wrap {
+  display: inline-flex; align-items: center; flex: 0 0 auto;
+  scroll-snap-align: start;
+  /* The chip and its two actions read as one unit: tight inside, loose outside. */
+  gap: 0;
+}
 .todbar-chip {
   display: inline-flex; align-items: center; gap: 6px;
   height: 27px; padding: 0 10px;
@@ -2703,17 +2708,28 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 .todbar-shuffle {
   display: inline-grid; place-items: center;
   /* 26px hit area (the accessibility floor this app enforces for every
-     control) with a negative margin so the bar stays visually dense. */
-  width: 26px; height: 26px; margin-left: -4px; margin-right: -4px;
+     control) tightened towards the chip so the pair looks like one control. */
+  width: 26px; height: 26px; margin-left: -4px; margin-right: 0;
   border: 0; border-radius: 999px;
   background: transparent; color: var(--faint);
-  cursor: pointer; opacity: 0;
+  cursor: pointer;
+  /* Present at rest, not hidden until hover: a control you cannot see is a
+     control nobody uses, and it cannot be reached by touch or keyboard either. */
+  opacity: .38;
   transition: opacity .12s ease, color .12s ease;
 }
 .todbar-chip-wrap:hover .todbar-shuffle,
+.todbar-chip-wrap:focus-within .todbar-shuffle,
 .todbar-shuffle:focus-visible { opacity: 1; }
+/* Hover is not universal (touch, some Firefox configurations, reduces-surprise
+   settings). When the environment cannot express hover, the controls are shown
+   at rest instead of being unreachable. */
+@media (hover: none), (any-pointer: coarse) {
+  .todbar-shuffle { opacity: .5; }
+  .todbar-dismiss { opacity: .55; }
+}
 .todbar-shuffle:hover { color: var(--accent); }
-@media (hover: none) { .todbar-shuffle { display: none; } }
+@media (hover: none) { .todbar-shuffle { opacity: .5; } }
 
 /* Narrow phones keep the hour label and drop to a scrollable chip strip. */
 @media (max-width: 560px) {
@@ -2749,3 +2765,43 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 }
 [data-perf="lite"] .page-loading-spinner { animation: none; border-top-color: var(--accent); opacity: .8; }
 @media (prefers-reduced-motion: reduce) { .page-loading-spinner { animation: none; } }
+
+/* ------------------------------------------------------------------ */
+/* TIME-OF-DAY BAR — adaptive additions                                */
+/* ------------------------------------------------------------------ */
+/* Dismiss affordance: only revealed on hover/focus on pointer devices, always
+   present for touch (where there is no hover to reveal it). Kept at 26px so it
+   meets the app-wide tap-target floor. */
+.todbar-dismiss {
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px; margin-left: 0; margin-right: 0;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--faint);
+  cursor: pointer;
+  opacity: .30;
+  transition: opacity .12s ease, color .12s ease;
+}
+.todbar-chip-wrap:hover .todbar-dismiss,
+.todbar-chip-wrap:focus-within .todbar-dismiss,
+.todbar-dismiss:focus-visible { opacity: 1; }
+.todbar-dismiss:hover { color: var(--text); }
+@media (hover: none) { .todbar-dismiss { opacity: .55; } }
+
+/* The honesty line: what the bar knows, in six words or fewer. Hidden on narrow
+   screens where the chips matter more than the explanation. */
+.todbar-know {
+  flex: 0 0 auto;
+  font-size: 11.5px; color: var(--faint);
+  white-space: nowrap; letter-spacing: .01em;
+  opacity: .85;
+  animation: know-in .35s var(--ease-out) both;
+}
+@keyframes know-in { from { opacity: 0; transform: translateY(2px); } to { opacity: .85; transform: none; } }
+@media (max-width: 900px) { .todbar-know { display: none; } }
+@media (prefers-reduced-motion: reduce) { .todbar-know { animation: none; } }
+[data-perf="lite"] .todbar-dismiss { transition: none; }
+[data-perf="lite"] .todbar-know { animation: none; }
+
+/* A chip that has just been dismissed should not pop back mid-session; the
+   removal itself is instant (no exit animation to make the bar flicker). */
+.todbar-chip-wrap[hidden] { display: none; }
