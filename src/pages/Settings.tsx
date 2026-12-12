@@ -45,18 +45,38 @@ function InfoTip({ text }: { text: string }) {
 }
 
 function Row({ label, desc, info, children }: { label: string; desc?: string; info?: string; children: React.ReactNode }) {
+  // Every control in a row inherits the row's label as its accessible name, so a
+  // screen reader hears "Taste memory, slider" instead of "slider". Done at the
+  // row level because a slider/colour swatch has nowhere to put a <label>.
+  const named = React.Children.map(children, (child) => {
+    if (!React.isValidElement(child)) return child;
+    const el = child as React.ReactElement<Record<string, unknown>>;
+    const type = el.type as unknown;
+    const isControl = typeof type === 'string' && ['input', 'select', 'textarea'].includes(type);
+    if (!isControl || el.props['aria-label']) return child;
+    return React.cloneElement(el, { 'aria-label': label });
+  });
   return (
     <div className="setting-row">
       <div>
         <div className="setting-label">{label}{info && <InfoTip text={info} />}</div>
         {desc && <div className="setting-desc">{desc}</div>}
       </div>
-      <div className="setting-control">{children}</div>
+      <div className="setting-control">{named}</div>
     </div>
   );
 }
-function Range({ value, min, max, step, onChange, suffix }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; suffix?: string }) {
-  return <div className="range-with-value"><input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} style={{ width: 140 }} /><span>{value}{suffix}</span></div>;
+function Range({ value, min, max, step, onChange, suffix, label }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; suffix?: string; label?: string }) {
+  return (
+    <div className="range-with-value">
+      <input
+        type="range" min={min} max={max} step={step} value={value}
+        aria-label={label} aria-valuetext={`${value}${suffix || ''}`}
+        onChange={(e) => onChange(Number(e.target.value))} style={{ width: 140 }}
+      />
+      <span>{value}{suffix}</span>
+    </div>
+  );
 }
 
 export default function Settings() {
@@ -168,7 +188,7 @@ export default function Settings() {
         <Row label="Low data mode" info="Skips FLAC and prefers compact streams (~96–128 kbps) to save mobile data.">
           <Toggle checked={s.lowDataMode} onChange={(v) => set({ lowDataMode: v })} />
         </Row>
-        <Row label="Crossfade"><Range value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
+        <Row label="Crossfade"><Range label="Crossfade" value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
         <Row label="Gapless playback"><Toggle checked={s.gapless} onChange={(v) => set({ gapless: v })} /></Row>
         <Row label="Automix" info="Keeps the queue going with related tracks when it would otherwise end."><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
         <Row label="Loudness normalization"><Toggle checked={s.normalize} onChange={(v) => set({ normalize: v })} /></Row>
@@ -184,9 +204,9 @@ export default function Settings() {
             <option value="lite">Lite — weakest devices</option>
           </select>
         </Row>
-        <Row label="Default volume"><Range value={Math.round(s.volume * 100)} min={0} max={100} step={1} onChange={(v) => { set({ volume: v / 100 }); player.setVolume(v / 100); }} suffix="%" /></Row>
-        <Row label="Tempo"><Range value={s.tempo} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ tempo: v })} suffix="×" /></Row>
-        <Row label="Pitch"><Range value={s.pitch} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ pitch: v })} suffix="×" /></Row>
+        <Row label="Default volume"><Range label="Default volume" value={Math.round(s.volume * 100)} min={0} max={100} step={1} onChange={(v) => { set({ volume: v / 100 }); player.setVolume(v / 100); }} suffix="%" /></Row>
+        <Row label="Tempo"><Range label="Tempo" value={s.tempo} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ tempo: v })} suffix="×" /></Row>
+        <Row label="Pitch"><Range label="Pitch" value={s.pitch} min={0.5} max={1.5} step={0.01} onChange={(v) => set({ pitch: v })} suffix="×" /></Row>
         <Row label="Preserve pitch on tempo change"><Toggle checked={s.preservesPitch} onChange={(v) => set({ preservesPitch: v })} /></Row>
         <div className="setting-desc" style={{ marginTop: 10 }}>The 5-band equalizer and sleep timer live in the player's “Audio lab” tab.</div>
       </div>
@@ -202,8 +222,8 @@ export default function Settings() {
         <h3><Sparkles size={17} /> Personalization</h3>
         <Row label="Taste mapping" info="Learns artists, genres, energy and listening habits locally. Nothing leaves this device."><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
         <Row label="Time-of-day bar" info="A one-line strip on Home that suggests genres for the current hour. It reads your listening at that hour and gets sharper the more you play."><Toggle checked={s.timeOfDayBar !== false} onChange={(v) => set({ timeOfDayBar: v })} /></Row>
-        <Row label="Taste memory" info="Half-life: how fast old listening fades. Your profile never resets on its own — it keeps decaying and re-learning every session."><Range value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
-        <Row label="Discovery intensity" info="How much discovery mixes reach for artists you have not played yet. Personal mixes always stay inside your artists."><Range value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
+        <Row label="Taste memory" info="Half-life: how fast old listening fades. Your profile never resets on its own — it keeps decaying and re-learning every session."><Range label="Taste memory" value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
+        <Row label="Discovery intensity" info="How much discovery mixes reach for artists you have not played yet. Personal mixes always stay inside your artists."><Range label="Discovery intensity" value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
         <Row label="Mix refresh speed" info="How quickly Home, For You and spotlights rebuild after you play, like or sync something new.">
           <select className="select" value={s.mixRefreshMinutes} onChange={(e) => set({ mixRefreshMinutes: Number(e.target.value) })}>
             {[1, 2, 5, 15, 60].map((m) => <option key={m} value={m}>{m === 1 ? 'Instant (1 min)' : `${m} min`}</option>)}
@@ -276,15 +296,15 @@ export default function Settings() {
             </div>
           )}
         </div>
-        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)</label><textarea className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Piped instances (one per line)</label><textarea className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Invidious instances (one per line)</label><textarea className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>
+        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)</label><textarea aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea aria-label="JioSaavn instances (ad-free 320kbps audio, one per line)" className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Piped instances (one per line)</label><textarea aria-label="Piped instances (one per line)" className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Invidious instances (one per line)</label><textarea aria-label="Invidious instances (one per line)" className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input aria-label="Custom CORS proxy" className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>
         <Row label="SponsorBlock" info="Skips non-music segments when a song falls back to the YouTube player."><Toggle checked={s.sponsorblockEnabled} onChange={(v) => set({ sponsorblockEnabled: v })} /></Row>
         {s.sponsorblockEnabled && (
           <>
-            <div className="form-field"><label>API URL</label><input className="input" defaultValue={s.sponsorblockApiUrl} onBlur={(e) => set({ sponsorblockApiUrl: e.target.value.trim() })} /></div>
+            <div className="form-field"><label>API URL</label><input aria-label="API URL" className="input" defaultValue={s.sponsorblockApiUrl} onBlur={(e) => set({ sponsorblockApiUrl: e.target.value.trim() })} /></div>
             <div className="chips" style={{ marginBottom: 10 }}>
               {SB_CATEGORIES.map((c) => {
                 const on = s.sponsorblockCategories.includes(c.id);
@@ -309,7 +329,7 @@ export default function Settings() {
         </Row>
         <div className="form-field">
           <label>Server URL</label>
-          <input
+          <input aria-label="Server URL"
             className="input"
             value={s.mediaServer.url}
             onChange={(e) => setServer({ url: e.target.value })}
@@ -319,17 +339,17 @@ export default function Settings() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
           <div className="form-field">
             <label>Username</label>
-            <input className="input" value={s.mediaServer.username} onChange={(e) => setServer({ username: e.target.value })} placeholder="admin" />
+            <input aria-label="Username" className="input" value={s.mediaServer.username} onChange={(e) => setServer({ username: e.target.value })} placeholder="admin" />
           </div>
           <div className="form-field">
             <label>Password</label>
-            <input className="input" type="password" value={s.mediaServer.password} onChange={(e) => setServer({ password: e.target.value })} placeholder="••••••••" />
+            <input aria-label="Password" className="input" type="password" value={s.mediaServer.password} onChange={(e) => setServer({ password: e.target.value })} placeholder="••••••••" />
           </div>
         </div>
         {s.mediaServer.type === 'jellyfin' && (
           <div className="form-field">
             <label>Jellyfin API Key (optional — can be used instead of password)</label>
-            <input className="input" type="password" value={s.mediaServer.apiKey} onChange={(e) => setServer({ apiKey: e.target.value })} placeholder="Optional X-Emby-Token API key" />
+            <input aria-label="Jellyfin API Key (optional — can be used instead of password)" className="input" type="password" value={s.mediaServer.apiKey} onChange={(e) => setServer({ apiKey: e.target.value })} placeholder="Optional X-Emby-Token API key" />
           </div>
         )}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
@@ -359,11 +379,11 @@ export default function Settings() {
         {s.jamendoEnabled && (
           <div className="form-field">
             <label>Custom Jamendo Client ID (optional — works out of the box when left blank)</label>
-            <input className="input" defaultValue={s.jamendoClientId} onBlur={(e) => set({ jamendoClientId: e.target.value.trim() })} placeholder="Leave blank to use built-in Jamendo key" />
+            <input aria-label="Custom Jamendo Client ID (optional — works out of the box when left blank)" className="input" defaultValue={s.jamendoClientId} onBlur={(e) => set({ jamendoClientId: e.target.value.trim() })} placeholder="Leave blank to use built-in Jamendo key" />
           </div>
         )}
         <Row label="ListenBrainz scrobbling"><Toggle checked={s.listenbrainzEnabled} onChange={(v) => set({ listenbrainzEnabled: v })} /></Row>
-        {s.listenbrainzEnabled && <div className="form-field"><label>User token</label><input className="input" type="password" defaultValue={s.listenbrainzToken} onBlur={(e) => set({ listenbrainzToken: e.target.value.trim() })} placeholder="ListenBrainz token" /></div>}
+        {s.listenbrainzEnabled && <div className="form-field"><label>User token</label><input aria-label="User token" className="input" type="password" defaultValue={s.listenbrainzToken} onBlur={(e) => set({ listenbrainzToken: e.target.value.trim() })} placeholder="ListenBrainz token" /></div>}
         <Row label="Last.fm scrobbling" desc={s.lastfmSessionKey ? `Connected${s.lastfmUsername ? ` as ${s.lastfmUsername}` : ''}` : 'Real-time Now Playing & play scrobbling to Last.fm'}>
           <Toggle checked={s.lastfmEnabled} onChange={(v) => set({ lastfmEnabled: v })} />
         </Row>
@@ -392,7 +412,7 @@ export default function Settings() {
             </div>
           </div>
         )}
-        <Row label="Scrobble threshold" desc="Seconds before a play counts"><Range value={s.scrobbleThreshold} min={5} max={120} step={5} onChange={(v) => set({ scrobbleThreshold: v })} suffix="s" /></Row>
+        <Row label="Scrobble threshold" desc="Seconds before a play counts"><Range label="Scrobble threshold" value={s.scrobbleThreshold} min={5} max={120} step={5} onChange={(v) => set({ scrobbleThreshold: v })} suffix="s" /></Row>
         <div className="setting-desc">Fallback order: Default Lossless FLAC → 1st JioSaavn → 2nd Piped / Invidious → 3rd YT Music.</div>
       </div>
 
@@ -402,7 +422,7 @@ export default function Settings() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
           <button className="btn secondary" onClick={() => { downloadBackup(library.exportBackup()); toast('Backup exported', 'success'); }}><Download size={15} /> Export backup</button>
           <button className="btn secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import backup</button>
-          <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
+          <input ref={fileRef} type="file" accept="application/json" hidden tabIndex={-1} aria-hidden="true" onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
           <button className="btn ghost" onClick={async () => { await clearFiles(); toast('Offline audio cache cleared', 'success'); storageEstimate().then((e) => setUsage(e.usage)); }}><Trash2 size={15} /> Clear offline cache</button>
         </div>
       </div>

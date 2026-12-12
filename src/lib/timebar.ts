@@ -124,6 +124,19 @@ export interface HourShape {
 }
 
 const HALF_LIFE_DAYS = 30;
+
+/* The hour shape is the expensive part (O(plays × genres)) and it only changes
+   when history changes — not when the clock ticks over. Cache it on a cheap
+   signature so the hourly re-score is arithmetic, not a rebuild. */
+let shapeCache: { key: string; shape: HourShape } | null = null;
+
+function hourShapeCached(history: HistoryEntry[], tracks: Record<string, Track>, now: number): HourShape {
+  const key = `${history.length}|${history[0]?.trackId || ''}|${history[0]?.at || 0}|${Object.keys(tracks).length}`;
+  if (shapeCache && shapeCache.key === key) return shapeCache.shape;
+  const shape = buildHourShape(history, tracks, now);
+  shapeCache = { key, shape };
+  return shape;
+}
 const SMOOTH_RADIUS = 2;
 const SMOOTH_WEIGHTS = [0.12, 0.24, 0.28, 0.24, 0.12]; // centre-heavy, sums to 1
 
@@ -253,6 +266,9 @@ export interface SuggestInput {
   history?: HistoryEntry[];
   /** Reaction store from previous sessions. */
   reactions?: GenreReactions;
+  /** Day-parts this listener has already taught the bar. Persisted, so learning
+   *  survives the 30-day evidence decay. */
+  learned?: BarSlot[];
   now?: number;
   limit?: number;
 }
@@ -264,8 +280,14 @@ export interface SuggestResult {
   chips: GenreChip[];
   /** True when at least one chip comes from the listener's own listening. */
   personal: boolean;
-  /** True while this day-part is still thin on evidence. */
+  /** True while this day-part is still thin on evidence — and has never been
+   *  learned before. Learning is sticky: once an hour has been learned, it stays
+   *  learned, so the label never regresses on its own. */
   exploring: boolean;
+  /** True when the hour WAS learned but its evidence has aged out. The bar keeps
+   *  its learned status and simply says it is a refresher, instead of calling the
+   *  listener a beginner again. */
+  needsRefresher: boolean;
   /** 0..1 — how much this hour is actually known (drives the honesty label). */
   confidence: number;
   /** Hour offset (-2..2) that the shape preferred over the literal clock. */
@@ -287,7 +309,7 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
   // --- 1. The listener's own hour-of-day shape (fall back to the coarse map
   //        inside the taste profile when no raw history was handed over).
   const shape = input.history?.length
-    ? buildHourShape(input.history, profileTrackMap(input), now)
+    ? hourShapeCached(input.history, profileTrackMap(input), now)
     : null;
   const hourOffset = shape ? bestHourOffset(shape.evidence, hour) : 0;
   const readHour = (hour + hourOffset + 24) % 24;
@@ -331,7 +353,9 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
 
   // How much the clock term deserves to weigh right now. Two plays at 07:00 are
   // not "your morning taste"; twenty are.
-  const confidence = Math.min(1, Math.log1p(hourEvidence) / Math.log1p(6));
+  // Saturation, not certainty: even a hundred plays at 08:00 do not make "the
+  // morning is lo-fi" a law, so the number tops out at 0.97 rather than 1.
+  const confidence = Math.min(0.97, Math.log1p(hourEvidence) / Math.log1p(6));
   const clockWeight = 0.62 * confidence;
   const lifeWeight = 0.62 - clockWeight + 0.10; // remainder + a standing floor
   const depthWeight = 0.12;
@@ -345,7 +369,13 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
   // and none at all for this hour. Compare the hour with this listener's peak.
   const peakEvidence = shape ? Math.max(0, ...shape.evidence) : 0;
   const thinHour = peakEvidence > 0 && hourEvidence < peakEvidence * 0.28;
-  const exploring = confidence < 0.35 || thinHour;
+  const wasLearned = (input.learned || []).includes(slot);
+  const unknownHour = confidence < 0.35 || thinHour;
+  // Two different facts, deliberately not conflated:
+  //   exploring      — "I do not know this time of day yet" (never learned)
+  //   needsRefresher — "I knew it, the evidence has aged; this is a reminder"
+  const exploring = unknownHour && !wasLearned;
+  const needsRefresher = unknownHour && wasLearned;
   // Energy the listener's listening occupies at this hour (-1 = unknown).
   const hourEnergy = shape ? shape.energy[readHour] : -1;
 
@@ -410,8 +440,17 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
   scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 
   // Serveability filter: a chip matching nothing and backed by nothing is noise.
+  // The bar must never be empty, though — an empty strip reads as a broken
+  // feature. Prefer unfiltered matches, and fall back to a static row if even
+  // the taxonomy yields nothing (only possible on a mid-render empty library).
   const servable = scored.filter((c) => c.personal || c.depth > 0);
-  const chips = (servable.length >= 3 ? servable : scored).slice(0, limit);
+  let chips = (servable.length >= 3 ? servable : scored).slice(0, limit);
+  if (!chips.length) {
+    chips = BAR_FALLBACK[slot].slice(0, limit).map((id) => {
+      const def = defOf(id)!;
+      return { id, label: chipLabel(id), hue: def.hue, score: 0, personal: false, exploring: false, depth: 0 };
+    });
+  }
 
   return {
     slot,
@@ -420,6 +459,7 @@ export function scoreGenres(input: SuggestInput): SuggestResult {
     chips,
     personal: chips.some((c) => c.personal),
     exploring,
+    needsRefresher,
     confidence,
     hourOffset,
   };
@@ -445,6 +485,17 @@ function fmtHour(h: number): string {
   const suffix = h < 12 ? 'am' : 'pm';
   const base = h % 12 === 0 ? 12 : h % 12;
   return `${base}${suffix}`;
+}
+
+/**
+ * The day-parts that count as learned, given a result. Small helper so the UI
+ * and tests agree on one definition of "learned enough".
+ */
+export function nextLearned(prev: BarSlot[] | undefined, result: Pick<SuggestResult, 'slot' | 'exploring'>): BarSlot[] {
+  const list = prev ? [...prev] : [];
+  // A day-part joins the learned set the first time it stops being a guess.
+  if (!result.exploring && !list.includes(result.slot)) list.push(result.slot);
+  return list.slice(-5);
 }
 
 /* ------------------------------ genre depth ------------------------------- */
@@ -496,6 +547,7 @@ export function suggestGenres(input: SuggestInput): SuggestResult {
     Math.floor((now - (hist[0]?.at || 0)) / 600_000), // recency bucket (10 min)
     (input.profile.genres || []).slice(0, 6).map((g) => `${g.key}:${Math.round(g.score)}`).join(','),
     JSON.stringify(input.reactions?.byGenreSlot || {}),
+    (input.learned || []).join(','),
     input.pool?.length || 0,
     input.limit || 0,
   ].join('|');

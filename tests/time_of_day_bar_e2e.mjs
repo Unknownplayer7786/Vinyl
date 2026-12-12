@@ -296,10 +296,49 @@ for (const engine of ENGINES) {
       return `${genre} shuffled · reaction +`;
     });
 
+    await check('dismiss offers an undo that restores the chip', async () => {
+      const before = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
+      const wraps = page.locator('.todbar-chip-wrap');
+      const n = await wraps.count();
+      const target = before[before.length - 1];
+      await wraps.nth(n - 1).locator('.todbar-dismiss').click();
+      await page.waitForTimeout(300);
+      const toastBtn = page.locator('.toast button, .toast [role="button"]').filter({ hasText: /undo/i }).first();
+      await toastBtn.waitFor({ timeout: 5000 });
+      await toastBtn.click();
+      await page.waitForTimeout(400);
+      const after = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
+      assert(after.includes(target), `${target} was not restored by Undo`);
+      return `undo restored ${target}`;
+    });
+
+    await check('the bar is fully keyboard reachable', async () => {
+      // Focus the first chip, then Tab twice: the shuffle and dismiss actions of
+      // that chip must both be focusable, in order, without a mouse.
+      const chip = page.locator('.todbar-chip').first();
+      await chip.focus();
+      const seq = [];
+      for (let i = 0; i < 2; i++) {
+        await page.keyboard.press('Tab');
+        seq.push(await page.evaluate(() => document.activeElement?.className || ''));
+      }
+      assert(seq[0].includes('todbar-shuffle'), `first Tab went to "${seq[0]}"`);
+      assert(seq[1].includes('todbar-dismiss'), `second Tab went to "${seq[1]}"`);
+      // and the outlined control is actually actionable
+      await page.keyboard.press('Shift+Tab');
+      const label = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || '');
+      assert(/shuffle/i.test(label), `focused control was "${label}"`);
+      return 'chip → shuffle → dismiss';
+    });
+
     await check('says how much it actually knows about this hour', async () => {
       const text = (await page.textContent('.todbar-know')) || '';
       assert(text.trim().length > 5, 'no knowledge line');
-      assert(/listening at this hour|routine around now|still learning/.test(text), `unexpected copy: "${text}"`);
+      assert(/listening at this hour|routine around now|picking your routine|still learning/.test(text), `unexpected copy: "${text}"`);
+      // A learned day-part is persisted, so it survives decay and reloads.
+      const learned = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:timebar-learned') || '[]'));
+      assert(Array.isArray(learned) && learned.length > 0, 'no learned day-part was recorded');
+      return `${text.trim()} · learned: ${learned.join(',')}`;
       return text.trim();
     });
 

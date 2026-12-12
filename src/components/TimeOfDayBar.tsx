@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibrary } from '../state/library';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
+import { toast } from '../state/toast';
 import { trackGenres, useTaste } from '../lib/taste';
 import {
-  suggestGenres, chipQuery, applyReaction, type GenreChip, type GenreReactions,
+  suggestGenres, chipQuery, applyReaction, nextLearned,
+  type BarSlot, type GenreChip, type GenreReactions,
 } from '../lib/timebar';
 import type { Track } from '../lib/types';
 
@@ -32,6 +34,7 @@ const CloseIcon = () => (
 );
 
 const REACTIONS_KEY = 'vinyl:timebar-reactions';
+const LEARNED_KEY = 'vinyl:timebar-learned';
 
 /** Reactions live in their own tiny key: they must survive a settings reset but
  *  must never bloat the cloud-synced library document. */
@@ -48,6 +51,20 @@ function saveReactions(r: GenreReactions) {
   try { localStorage.setItem(REACTIONS_KEY, JSON.stringify(r)); } catch { /* quota — reactions are optional */ }
 }
 
+/** Day-parts the listener has already taught the bar. Persisted separately from
+ *  the evidence (which decays) so "learned" never regresses on its own. */
+function loadLearned(): BarSlot[] {
+  try {
+    const raw = localStorage.getItem(LEARNED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') as BarSlot[] : [];
+  } catch { return []; }
+}
+
+function saveLearned(list: BarSlot[]) {
+  try { localStorage.setItem(LEARNED_KEY, JSON.stringify(list)); } catch { /* optional */ }
+}
+
 /**
  * Time of day bar.
  *
@@ -57,20 +74,22 @@ function saveReactions(r: GenreReactions) {
  * Interaction model (this is what makes it adapt):
  * - tap a chip → play that genre now
  * - the shuffle affordance → play it shuffled *and* record a positive reaction
- *   for (genre, day-part)
- * - the ✕ → hide this genre for now and record a negative reaction, so it sinks
- *   in future sessions at this time of day
- * - the tiny line under the chips says "still learning this time of day" until
- *   the hour has real evidence, instead of pretending to know
+ *   for (genre, day-part). Keyboard reachable (it is in the tab order).
+ * - the ✕ → hide this genre for now, record a negative reaction, and offer an
+ *   undo toast so a mis-tap costs nothing
+ * - the tiny line to the right says what the recommendation is based on, and
+ *   distinguishes "still learning this time of day" from "picking your routine
+ *   back up" once that day-part has been learned before
  *
- * Cost control: the taste profile is the one Home already builds, the chip list
- * is memoised on an hour/recency/profile/reaction key, and tracks for a chip are
- * resolved on click, never during render.
+ * Cost control: the taste profile is the one Home already builds, the hour shape
+ * is cached across clock ticks, the chip list is memoised on an hour/recency/
+ * profile/reaction key, and tracks for a chip resolve on click, never in render.
  */
 export default function TimeOfDayBar() {
   const lib = useLibrary();
   const [hour, setHour] = useState(() => new Date().getHours());
   const [reactions, setReactions] = useState<GenreReactions>(loadReactions);
+  const [learned, setLearned] = useState<BarSlot[]>(loadLearned);
   const [hidden, setHidden] = useState<string[]>([]);
   const [bump, setBump] = useState(0); // forces a re-score after a reaction
   const barRef = useRef<HTMLDivElement>(null);
@@ -103,12 +122,21 @@ export default function TimeOfDayBar() {
       pool,
       history: lib.history,
       reactions,
+      learned,
       now: new Date().setHours(hour),
       limit: 5,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [profile, pool, lib.history, reactions, hour, bump],
+    [profile, pool, lib.history, reactions, learned, hour, bump],
   );
+
+  // Learning is recorded once per day-part, the first time it stops being a guess.
+  useEffect(() => {
+    if (suggestion.exploring) return;
+    const next = nextLearned(learned, suggestion);
+    if (next.length !== learned.length) { setLearned(next); saveLearned(next); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestion.slot, suggestion.exploring]);
 
   const chips = suggestion.chips.filter((c) => !hidden.includes(c.id));
 
@@ -123,6 +151,7 @@ export default function TimeOfDayBar() {
     setReactions(next);
     saveReactions(next);
     setBump((n) => n + 1);
+    return next;
   };
 
   const playChip = (chip: GenreChip, shuffle = false) => {
@@ -138,15 +167,28 @@ export default function TimeOfDayBar() {
   };
 
   const dismissChip = (chip: GenreChip) => {
+    const before = reactions;
     react(chip.id, -1);
     setHidden((h) => [...h, chip.id]);
+    // A mis-tap should cost nothing: restore both the reaction and the chip.
+    toast(`Hid ${chip.label} for now`, 'info', {
+      label: 'Undo',
+      onClick: () => {
+        setReactions(before);
+        saveReactions(before);
+        setHidden((h) => h.filter((id) => id !== chip.id));
+        setBump((n) => n + 1);
+      },
+    });
   };
 
   const knowLabel = suggestion.exploring
     ? 'still learning this time of day'
-    : suggestion.hourOffset !== 0
-      ? 'from your routine around now'
-      : 'from your listening at this hour';
+    : suggestion.needsRefresher
+      ? 'picking your routine back up'
+      : suggestion.hourOffset !== 0
+        ? 'from your routine around now'
+        : 'from your listening at this hour';
 
   return (
     <div className="todbar" ref={barRef} role="region" aria-label="Suggested for this time of day">
@@ -172,12 +214,13 @@ export default function TimeOfDayBar() {
               <span className="todbar-dot" aria-hidden="true" />
               {c.label}
             </button>
+            {/* Both actions are real buttons in the tab order: a control that can
+                only be reached with a mouse is not a control for everyone. */}
             <button
               className="todbar-shuffle"
               onClick={() => playChip(c, true)}
               aria-label={`Shuffle ${c.label}`}
               title={`Shuffle ${c.label}`}
-              tabIndex={-1}
             >
               <ShuffleIcon />
             </button>
@@ -186,14 +229,13 @@ export default function TimeOfDayBar() {
               onClick={() => dismissChip(c)}
               aria-label={`Hide ${c.label} suggestions for now`}
               title={`Not this one — hide ${c.label}`}
-              tabIndex={-1}
             >
               <CloseIcon />
             </button>
           </div>
         ))}
       </div>
-      <span className="todbar-know" title={`${Math.round(suggestion.confidence * 100)}% of a morning/evening's worth of evidence`}>
+      <span className="todbar-know" title={`${Math.round(suggestion.confidence * 100)}% of an hour's worth of evidence`}>
         {knowLabel}
       </span>
     </div>

@@ -21,6 +21,25 @@ the perf tier, platform and DOM/CSS size the app settled on.
 - Tap targets: nothing interactive below 26 px (enforced by `tests/deep_stress.mjs`).
 - The time-of-day bar adds one flex row: ~34 px tall, fixed chrome + ≤6 nodes per chip, zero mutations while idle, zero requests of its own.
 
+## Refinement pass (accessibility + honesty)
+
+`tests/a11y_audit.mjs` is the standing probe: it walks every route and fails on a
+control with no accessible name, an image with no `alt`, an input with no label,
+text under 4.5:1 against its *composited* background, a tap target under 26 px,
+or anything still looping under `prefers-reduced-motion`. Current: **11/11
+routes × {Chromium, Firefox, WebKit}**.
+
+What it caught and what it cost to fix:
+
+| Finding | Reality | Fix |
+| --- | --- | --- |
+| `--faint` measured **3.95:1** on the panel (used for sidebar sections, hints, counts) | small text, below the 4.5:1 floor | lifted `--faint` `#6f6784` → `#8a82a0` (≈5.4:1); one token, app-wide |
+| Time-of-day actions at `opacity .30/.38` | ≈1.6:1 effective — effectively invisible to low-vision users | `.75` at rest, `1` on hover/focus |
+| Skeleton shimmer + spinners running under reduced motion | OS setting ignored on 6 surfaces | global `prefers-reduced-motion` block: no looping animations anywhere |
+| Info-tip "?" buttons were **13×13 px** | 4 settings tooltips, untappable | 26 px target with a negative margin so the label stays tight |
+| Settings inputs (media server, proxies, API URL…) had a visual `<label>` with no `for`/`id` | screen readers announced "text field" | row label is passed down as the control's accessible name; hidden file pickers taken out of the tab order |
+| Search box relied on its placeholder | placeholder is not a name | `aria-label` + `role="searchbox"` |
+
 ## Rules of thumb that came out of this
 
 1. Never animate `transform` on a container that holds a whole page.

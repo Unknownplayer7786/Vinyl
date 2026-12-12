@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   barSlotOf, scoreGenres, suggestGenres, chipQuery, chipLabel, BAR_SLOTS,
-  buildHourShape, bestHourOffset, applyReaction, decayedReaction,
+  buildHourShape, bestHourOffset, applyReaction, decayedReaction, nextLearned,
 } from '../src/lib/timebar';
 import { buildTasteProfile } from '../src/lib/taste';
 import type { Track, HistoryEntry } from '../src/lib/types';
@@ -209,6 +209,46 @@ describe('suggestion quality', () => {
     const shuffled = Object.fromEntries(Object.entries(tracks).reverse());
     const b = scoreGenres({ profile: profileFor(history, now), pool: Object.values(shuffled), history, now });
     expect(a.chips.map((c) => c.id)).toEqual(b.chips.map((c) => c.id));
+  });
+});
+
+describe('learning is sticky, evidence is not', () => {
+  const oldHistory = () => history.map((h) => ({ ...h, at: h.at - 120 * 86400e3 })); // 120 days stale
+
+  it('does not call an hour "still learning" again once it was learned', () => {
+    // Evidence has aged out, so confidence is thin again...
+    const stale = oldHistory();
+    const now = at(23);
+    const p = profileFor(stale, now);
+    const noMemory = scoreGenres({ profile: p, pool, history: stale, now });
+    expect(noMemory.exploring).toBe(true);
+    // ...but with the persisted learned set, the bar says "refresher", not "beginner".
+    const remembered = scoreGenres({ profile: p, pool, history: stale, now, learned: ['night'] });
+    expect(remembered.exploring).toBe(false);
+    expect(remembered.needsRefresher).toBe(true);
+  });
+
+  it('records a day-part as learned the first time it stops being a guess', () => {
+    expect(nextLearned([], { slot: 'night', exploring: true })).toEqual([]);
+    expect(nextLearned([], { slot: 'night', exploring: false })).toEqual(['night']);
+    // and never duplicates
+    expect(nextLearned(['night'], { slot: 'night', exploring: false })).toEqual(['night']);
+  });
+
+  it('never reports more than total confidence', () => {
+    for (const h of [4, 8, 13, 19, 23]) expect(suggestAt(h).confidence).toBeLessThanOrEqual(0.97);
+  });
+});
+
+describe('the bar is never empty', () => {
+  it('still offers chips with an empty library and no history', () => {
+    const cold = buildTasteProfile({
+      tracks: {}, history: [], liked: [], stats: {}, searchHistory: [],
+      settings: { tasteHalfLifeDays: 21, discoveryIntensity: 0.5, personalization: true },
+    } as never, at(19));
+    const r = scoreGenres({ profile: cold, pool: [], history: [], now: at(19) });
+    expect(r.chips.length).toBeGreaterThanOrEqual(3);
+    for (const c of r.chips) expect(c.label.length).toBeGreaterThan(0);
   });
 });
 

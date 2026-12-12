@@ -3,13 +3,17 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Vinyl — a responsive, open-source web music player inspired by YumaPlayer.",
+  "description": "Vinyl \u2014 a responsive, open-source web music player inspired by YumaPlayer.",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "test:a11y": "node tests/a11y_audit.mjs",
+    "test:bar": "node tests/time_of_day_bar_e2e.mjs",
+    "test:ui": "node tests/ui_stress_e2e.mjs",
+    "test:deep": "node tests/deep_stress.mjs"
   },
   "dependencies": {
     "@audio/decode-aac": "^1.6.0",

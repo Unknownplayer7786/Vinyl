@@ -103,7 +103,7 @@ export default function ListenTogetherModal() {
             </div>
             <div className="form-field">
               <label>Your display name</label>
-              <input
+              <input aria-label="Your display name"
                 className="input"
                 value={nickname}
                 onChange={(e) => setNickname(e.target.value)}

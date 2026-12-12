@@ -38,7 +38,7 @@ export default function LocalFiles() {
         <Upload size={34} style={{ marginBottom: 10 }} />
         <div style={{ fontWeight: 700, fontSize: 16 }}>{busy ? 'Importing…' : 'Click or drop audio files here'}</div>
         <div style={{ fontSize: 13, marginTop: 6 }}>Tags and cover art are read when available.</div>
-        <input ref={inputRef} type="file" accept="audio/*,.flac,.mp3,.m4a,.ogg,.wav,.opus,.aac" multiple hidden onChange={(e) => e.target.files && handleFiles(e.target.files)} />
+        <input ref={inputRef} type="file" accept="audio/*,.flac,.mp3,.m4a,.ogg,.wav,.opus,.aac" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(e) => e.target.files && handleFiles(e.target.files)} />
       </div>
       {local.length > 0 && (
         <div style={{ marginTop: 26 }}>

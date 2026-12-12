@@ -121,7 +121,7 @@ function CloudPanel() {
           <a className="btn secondary" href={TOKEN_URL} target="_blank" rel="noreferrer"><KeyRound size={15} /> Create a token on GitHub <ExternalLink size={13} /></a>
           <div className="form-field" style={{ marginTop: 16 }}>
             <label>GitHub token</label>
-            <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_… or ghp_…" autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter' && token.trim()) connect(); }} />
+            <input className="input" type="password" aria-label="GitHub token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_… or ghp_…" autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter' && token.trim()) connect(); }} />
           </div>
           <InlineError msg={localError || acc.error} onDismiss={() => setLocalError(null)} />
           <button className="btn" onClick={connect} disabled={busy || !token.trim()}>{busy ? <RefreshCw size={15} className="vinyl-spin" /> : <Github size={15} />} {busy ? 'Connecting…' : 'Connect & sync'}</button>
@@ -398,6 +398,7 @@ function TastePanel() {
           <input
             ref={fileRef}
             type="file"
+            aria-label="Import your listening history export"
             accept=".json,.csv,.xml,.txt,application/json,text/csv,text/xml"
             multiple
             hidden

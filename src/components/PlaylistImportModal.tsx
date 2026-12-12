@@ -92,7 +92,7 @@ export default function PlaylistImportModal() {
 
         <div className="form-field">
           <label>Playlist name (optional)</label>
-          <input
+          <input aria-label="Playlist name (optional)"
             className="input"
             placeholder="Auto-detected or custom title"
             value={name}

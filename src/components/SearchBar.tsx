@@ -47,6 +47,11 @@ export default function SearchBar() {
       <input
         id="global-search"
         className="search-input"
+        // A placeholder is not an accessible name: screen readers announce it
+        // inconsistently and it disappears as soon as the user types.
+        aria-label="Search songs, albums and artists"
+        role="searchbox"
+        type="search"
         placeholder="Search songs, albums, artists…"
         value={value}
         onChange={(e) => { setValue(e.target.value); setOpen(true); }}

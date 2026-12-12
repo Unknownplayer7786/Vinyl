@@ -6,7 +6,7 @@
   --surface3: #2e2840;
   --text: #f5f2fb;
   --muted: #a89fbd;
-  --faint: #6f6784;
+  --faint: #8a82a0;
   --accent: #ff7a59;
   --accent-soft: rgba(255, 122, 89, 0.16);
   --border: #2b2538;
@@ -2115,7 +2115,15 @@ html[data-animations="false"] .hero-spinner { animation-play-state: paused; }
 
 /* Settings · terse labels with an on-demand explanation bubble */
 .info-tip { position: relative; display: inline-flex; vertical-align: middle; margin-left: 6px; }
-.info-tip-btn { background: none; border: 0; padding: 0; line-height: 0; color: var(--muted); cursor: pointer; border-radius: 50%; }
+.info-tip-btn {
+  background: none; border: 0; padding: 0; color: var(--muted);
+  cursor: pointer; border-radius: 50%;
+  /* The glyph is 13px; the hit area is the app-wide 26px floor, kept visually
+     small with a negative margin so the label stays tight. */
+  width: 26px; height: 26px; display: inline-grid; place-items: center;
+  margin: -6px -6px -6px 2px;
+  line-height: 0;
+}
 .info-tip-btn:hover, .info-tip.open .info-tip-btn { color: var(--accent); }
 .info-tip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .info-tip-body { position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); z-index: 40; width: max-content; max-width: min(300px, 70vw); padding: 9px 11px; border-radius: 11px; background: var(--surface3); border: 1px solid var(--border); color: var(--text); font-size: 12px; font-weight: 450; line-height: 1.5; box-shadow: 0 14px 34px -14px rgba(0,0,0,.9); }
@@ -2671,7 +2679,7 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   white-space: nowrap;
 }
 .todbar-when b { color: var(--text); font-weight: 600; }
-.todbar-hint { color: var(--faint); }
+.todbar-hint { color: var(--muted); }
 .todbar-chips {
   display: flex; align-items: center; gap: 10px;
   min-width: 0; overflow-x: auto; overflow-y: hidden;
@@ -2707,15 +2715,16 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 }
 .todbar-shuffle {
   display: inline-grid; place-items: center;
+  color: var(--muted);
   /* 26px hit area (the accessibility floor this app enforces for every
      control) tightened towards the chip so the pair looks like one control. */
   width: 26px; height: 26px; margin-left: -4px; margin-right: 0;
   border: 0; border-radius: 999px;
-  background: transparent; color: var(--faint);
+  background: transparent;
   cursor: pointer;
   /* Present at rest, not hidden until hover: a control you cannot see is a
      control nobody uses, and it cannot be reached by touch or keyboard either. */
-  opacity: .38;
+  opacity: .75;
   transition: opacity .12s ease, color .12s ease;
 }
 .todbar-chip-wrap:hover .todbar-shuffle,
@@ -2725,11 +2734,17 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
    settings). When the environment cannot express hover, the controls are shown
    at rest instead of being unreachable. */
 @media (hover: none), (any-pointer: coarse) {
-  .todbar-shuffle { opacity: .5; }
-  .todbar-dismiss { opacity: .55; }
+  .todbar-shuffle { opacity: .85; }
+  .todbar-dismiss { opacity: .85; }
 }
 .todbar-shuffle:hover { color: var(--accent); }
-@media (hover: none) { .todbar-shuffle { opacity: .5; } }
+.todbar-shuffle:focus-visible,
+.todbar-dismiss:focus-visible {
+  opacity: 1; color: var(--accent);
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.todbar-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover: none) { .todbar-shuffle { opacity: .85; } }
 
 /* Narrow phones keep the hour label and drop to a scrollable chip strip. */
 @media (max-width: 560px) {
@@ -2746,6 +2761,20 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 [data-perf="lite"] .todbar-shuffle { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .todbar-chip, .todbar-shuffle { transition: none; }
+}
+
+/* Reduced motion is a hard requirement, not a nice-to-have: nothing on screen
+   may loop. Skeletons keep their static gradient, spinners stop turning (a
+   non-spinning spinner still communicates "working" alongside the label). */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .skeleton::after { animation: none !important; }
+  .spin, .page-loading-spinner, .hero-spinner, .hero-platter { animation: none !important; }
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Placeholder for a code-split route that is still being fetched. Deliberately
@@ -2776,9 +2805,9 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   display: inline-grid; place-items: center;
   width: 26px; height: 26px; margin-left: 0; margin-right: 0;
   border: 0; border-radius: 999px;
-  background: transparent; color: var(--faint);
+  background: transparent; color: var(--muted);
   cursor: pointer;
-  opacity: .30;
+  opacity: .75;
   transition: opacity .12s ease, color .12s ease;
 }
 .todbar-chip-wrap:hover .todbar-dismiss,
@@ -2791,12 +2820,15 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
    screens where the chips matter more than the explanation. */
 .todbar-know {
   flex: 0 0 auto;
-  font-size: 11.5px; color: var(--faint);
+  font-size: 11.5px; color: var(--muted);
   white-space: nowrap; letter-spacing: .01em;
-  opacity: .85;
   animation: know-in .35s var(--ease-out) both;
+  /* On a narrow window the honesty line is the first thing to give way: the
+     chips matter more than the caption. It never truncates mid-word without an
+     ellipsis, and never pushes the chips onto a second row. */
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-@keyframes know-in { from { opacity: 0; transform: translateY(2px); } to { opacity: .85; transform: none; } }
+@keyframes know-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (max-width: 900px) { .todbar-know { display: none; } }
 @media (prefers-reduced-motion: reduce) { .todbar-know { animation: none; } }
 [data-perf="lite"] .todbar-dismiss { transition: none; }

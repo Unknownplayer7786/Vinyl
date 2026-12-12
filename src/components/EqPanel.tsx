@@ -102,7 +102,7 @@ export default function EqPanel() {
       </div>
       <div className="form-field">
         <label>Pitch · {settings.pitch.toFixed(2)}×</label>
-        <input type="range" min={0.5} max={1.5} step={0.01} value={settings.pitch} onChange={(e) => library.updateSettings({ pitch: Number(e.target.value) })} />
+        <input aria-label="Pitch" aria-valuetext={`${settings.pitch.toFixed(2)}×`} type="range" min={0.5} max={1.5} step={0.01} value={settings.pitch} onChange={(e) => library.updateSettings({ pitch: Number(e.target.value) })} />
       </div>
       <div className="toggle-row">
         <div><div className="setting-label">Preserve pitch on tempo change</div></div>

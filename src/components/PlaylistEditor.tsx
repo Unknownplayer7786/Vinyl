@@ -43,8 +43,8 @@ export default function PlaylistEditor() {
           <h3 style={{ margin: 0 }}>{existing ? 'Edit playlist' : 'New playlist'}</h3>
           <button className="icon-btn" onClick={close}><X size={18} /></button>
         </div>
-        <div className="form-field"><label>Name</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
-        <div className="form-field"><label>Description</label><textarea className="textarea" value={desc} onChange={(e) => setDesc(e.target.value)} /></div>
+        <div className="form-field"><label>Name</label><input aria-label="Name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
+        <div className="form-field"><label>Description</label><textarea aria-label="Description" className="textarea" value={desc} onChange={(e) => setDesc(e.target.value)} /></div>
         <div className="modal-actions">
           {existing && <button className="btn danger" onClick={del}><Trash2 size={15} /> Delete</button>}
           <button className="btn secondary" onClick={close}>Cancel</button>
