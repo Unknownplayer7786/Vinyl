@@ -27,6 +27,11 @@ const ShuffleGlyph = () => (
     <path d="M3 17h3l9-10h4M3 7h3l9 10h4M17 4l3 3-3 3M17 14l3 3-3 3" />
   </svg>
 );
+const SearchGlyph = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+    <circle cx="11" cy="11" r="7" /><path d="M16.5 16.5 21 21" />
+  </svg>
+);
 const ClockGlyph = () => (
   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
     <circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" />
@@ -239,7 +244,9 @@ export default function MoodGrid() {
           )}
 
           <span className="mood-hero-actions">
-            <span className="mood-cta"><PlayGlyph /> Play</span>
+            <span className="mood-cta">
+              {hero.depth ? <><PlayGlyph /> Play</> : <><SearchGlyph /> Find music</>}
+            </span>
             <span
               className="mood-cta ghost"
             role="button"
