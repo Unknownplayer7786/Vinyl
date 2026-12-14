@@ -8,7 +8,7 @@
  * sandbox's egress varies), strict about: playback starts, a tier is reported,
  * the transport leaves its loading state, and the page throws nothing.
  */
-const pw = await import(process.env.PW_MODULE || '/tmp/pwlatest/node_modules/playwright/index.mjs').catch(() => import('playwright'));
+const pw = await import(process.env.PW_MODULE || 'playwright').catch(() => import('playwright'));
 const BASE = process.env.BASE || 'http://localhost:4173';
 const ENGINE = (process.env.ENGINE || 'webkit').toLowerCase();
 

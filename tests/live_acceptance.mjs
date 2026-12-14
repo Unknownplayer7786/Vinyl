@@ -10,7 +10,7 @@
  *   BASE=https://unknownplayer7786.github.io/Vinyl node tests/live_acceptance.mjs
  *   BASE=http://localhost:4173 node tests/live_acceptance.mjs --engine=WebKit --device=iphone13-safari
  */
-const pw = await import(process.env.PW_MODULE || '/tmp/pwlatest/node_modules/playwright/index.mjs')
+const pw = await import(process.env.PW_MODULE || 'playwright')
   .catch(() => import('playwright'));
 
 const BASE = process.env.BASE || 'http://localhost:4173';

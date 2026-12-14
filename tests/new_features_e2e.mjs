@@ -13,7 +13,7 @@
  *  11. Time-of-day Smart Mixes & MusicBrainz-enriched Song Radio
  *  12. Synced Mini-Player visible everywhere: OS documentPictureInPicture on desktop + draggable Floating Mini-Player on mobile
  */
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PW_MODULE || 'playwright');
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const results = [];

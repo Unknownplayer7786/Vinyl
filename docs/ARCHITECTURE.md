@@ -49,15 +49,16 @@ public/         manifest, service worker, icons
 
 - `cloud.ts` talks to the GitHub REST API with a user-supplied token: `getViewer`, `ensureRepo` (creates the private `vinyl-cloud` repo on first connect), `pullCloud` / `pushCloud` (Contents API, base64 UTF-8, sha-based optimistic concurrency, large-file blob fallback). No third-party backend.
 - `merge.ts` deterministically unions two snapshots: collections merge by id (newest `addedAt`/`updatedAt` wins), history dedupes, stats take the most advanced device, settings take the newest edit. **Tombstones** (`track:`/`playlist:`/`like:`/`follow:`) propagate deletions, unlikes and unfollows across devices; likes carry timestamps so re-likes survive.
-- `account.ts` stores the token locally, runs a debounced push on library changes plus an interval/focus/online pull-merge-push loop, and exposes manual Sync / Upload / Restore. An `applyingRemote` guard prevents push loops.
+- `account.ts` keeps the GitHub token **in memory for the session only** — it is never written to localStorage, never included in a backup and never sent anywhere but GitHub. The non-secret metadata (login, avatar, timestamps, auto-sync prefs) is persisted, so a reload shows a "Reconnect" card instead of pretending to be signed in. Every cloud action (auto-sync, force-push, force-pull) runs through one serial coordinator, so two of them can never race on the same sha. An `applyingRemote` guard prevents push loops. Change detection fingerprints *content* (ids + titles + artists + edit times + likes + tombstones), not just counts, so a same-count edit still pushes.
 
 ## Persistence
 
 - `localStorage`: settings, tracks metadata, playlists, likes, history, stats, queue, search history, **followed artists, drops, sync state, daily suggestions**.
 - `IndexedDB` (`idb-keyval`): local file blobs and offline audio cache.
 - Service worker caches the app shell for offline launch.
+- JSON backup/restore is validated before it can replace anything: `inspectBackup()` refuses non-Vinyl files, truncated JSON, files over 80MB, drops entries with no usable id, repairs wrong field types, and returns a preview (tracks / playlists / liked / plays / skipped) that the UI shows in a confirmation before importing.
 - JSON backup/restore includes the taste-related state (following, drops, sync) and merge metadata (tombstones, likedAt, settingsUpdatedAt).
-- Optional cloud sync stores the same snapshot in the user's private GitHub repo; the token lives only in localStorage on each device.
+- Optional cloud sync stores the same snapshot in the user's private GitHub repo. **Both** the manual export and the cloud payload pass through `redactSettings()` (`src/lib/secrets.ts`), which blanks every API key, the Last.fm secret/session key, the ListenBrainz token and the media-server password/apiKey (including `user:pass@` inside a server URL). A credential therefore cannot reach a file someone might share or a repo someone might fork.
 
 ## Routing
 

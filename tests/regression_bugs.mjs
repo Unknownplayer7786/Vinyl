@@ -9,7 +9,7 @@
  *
  * Run: node tests/regression_bugs.mjs      (BASE=<url> for the live site)
  */
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PW_MODULE || 'playwright');
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const results = [];

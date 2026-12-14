@@ -15,6 +15,7 @@ import CommandPalette from './components/CommandPalette';
 import PlaylistImportModal from './components/PlaylistImportModal';
 import ListenTogetherModal from './components/ListenTogetherModal';
 import FloatingMiniPlayer from './components/FloatingMiniPlayer';
+import RouteBoundary from './components/RouteBoundary';
 import SearchBar from './components/SearchBar';
 import Home from './pages/Home';
 // Pages are code-split: Home is the only route that must be in the initial
@@ -354,7 +355,9 @@ export default function App() {
             {/* A split page shows nothing for a few hundred ms at most on a cold
                 cache. Keeping the previous route's shell in place (rather than a
                 spinner) means a navigation never looks like a stall. */}
-            <React.Suspense fallback={<RouteFallback />}>{page}</React.Suspense>
+            <RouteBoundary routeKey={route.path}>
+              <React.Suspense fallback={<RouteFallback />}>{page}</React.Suspense>
+            </RouteBoundary>
           </div>
         </main>
       </div>

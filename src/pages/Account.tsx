@@ -103,6 +103,17 @@ function CloudPanel() {
         </div>
       </div>
 
+      {!signedIn && account.needsReconnect() && (
+        <div className="settings-section reconnect-card">
+          <h3><ShieldCheck size={17} /> Reconnect to keep syncing</h3>
+          <p className="setting-desc">
+            This device was connected{account.rememberedLogin() ? <> as <b>{account.rememberedLogin()}</b></> : null}, but the
+            token is not kept between visits — that is deliberate, so a stored credential can never be stolen from this browser.
+            Paste it again below and syncing resumes exactly where it left off.
+          </p>
+        </div>
+      )}
+
       {!signedIn ? (
         <div className="settings-section">
           <h3><Github size={17} /> Connect your GitHub account</h3>
@@ -125,7 +136,7 @@ function CloudPanel() {
           </div>
           <InlineError msg={localError || acc.error} onDismiss={() => setLocalError(null)} />
           <button className="btn" onClick={connect} disabled={busy || !token.trim()}>{busy ? <RefreshCw size={15} className="vinyl-spin" /> : <Github size={15} />} {busy ? 'Connecting…' : 'Connect & sync'}</button>
-          <div className="cloud-note"><ShieldCheck size={14} /> The token is stored only in this browser and is sent only to GitHub. Use a token scoped to <b>repo</b> (or a fine-grained token with Contents read/write). Revoke it anytime in GitHub settings.</div>
+          <div className="cloud-note"><ShieldCheck size={14} /> The token is kept <b>in memory for this session only</b> — it is never written to this browser's storage, never included in a backup, and sent only to GitHub. Reconnecting after a reload takes one paste. Use a fine-grained token limited to a single repository with <b>Contents: read &amp; write</b>. Revoke it anytime in GitHub settings.</div>
         </div>
       ) : (
         <>

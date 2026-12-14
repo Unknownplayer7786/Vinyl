@@ -33,11 +33,17 @@ export function mergeBackup(local: BackupData, remote: BackupData, now = Date.no
   const tombstones = mergeTombstones(local.tombstones, remote.tombstones, now);
   const dead = (key: string, ts: number) => (tombstones[key] || 0) >= (ts || 0) && (tombstones[key] || 0) > 0;
 
-  // Tracks
+  // Tracks. Precedence is the *edit* time, not the insertion time: two devices
+  // that added the same song years ago hold different metadata for it, and
+  // picking by addedAt meant a retitled/re-tagged copy could never win. Tracks
+  // written by older builds have no updatedAt, so fall back to addedAt.
   const trackMap = new Map<string, Track>();
   for (const t of [...(remote.tracks || []), ...(local.tracks || [])]) {
     const prev = trackMap.get(t.id);
-    trackMap.set(t.id, newer(prev, t, 'addedAt')!);
+    if (!prev) { trackMap.set(t.id, t); continue; }
+    const a = prev.updatedAt || prev.addedAt || 0;
+    const b = t.updatedAt || t.addedAt || 0;
+    trackMap.set(t.id, a >= b ? prev : t);
   }
   const tracks = Array.from(trackMap.values()).filter((t) => !dead(`track:${t.id}`, t.addedAt || 0));
 

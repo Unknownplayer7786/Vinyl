@@ -22,7 +22,7 @@
 // installed browser binaries (Firefox 1466 / WebKit 2092 here), and a mismatch
 // shows up as "the sourcing chain returned nothing" on every device — so the
 // harness prefers the shared install used by the full matrix.
-const pwUrl = process.env.PW_MODULE || '/tmp/pwlatest/node_modules/playwright/index.mjs';
+const pwUrl = process.env.PW_MODULE || 'playwright';
 const pw = await import(pwUrl).catch(() => import('playwright'));
 const { chromium: _chromium, firefox: _firefox, webkit: _webkit, devices } = pw;
 

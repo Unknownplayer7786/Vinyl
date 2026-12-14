@@ -2,7 +2,8 @@
  * Full functional audit — walks every route and exercises every control.
  * Run: node tests/full_audit.mjs   (BASE=<url> for the live site)
  */
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PW_MODULE || 'playwright');
+import { tmpdir } from 'node:os';
 import { writeFileSync } from 'node:fs';
 
 const BASE = process.env.BASE || 'http://localhost:4173';
@@ -38,6 +39,9 @@ const toggle = async (label) => {
   await page.waitForTimeout(350);
 };
 const attr = (sel, a) => page.locator(sel).first().getAttribute(a);
+
+// Portable temp location: /tmp does not exist on Windows runners.
+const TONE_PATH = `${tmpdir()}/audit-tone.wav`;
 // React tracks the value setter, so a plain el.value assignment is ignored.
 const setInput = (locator, value) => locator.evaluate((el, v) => {
   const proto = el instanceof HTMLInputElement ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
@@ -413,8 +417,8 @@ await check('Import a local audio file', async () => {
     for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.sin(i / 12) * 12000, true);
     return Array.from(new Uint8Array(b));
   });
-  writeFileSync('/tmp/audit-tone.wav', Buffer.from(buf));
-  await page.locator('input[type=file]').setInputFiles('/tmp/audit-tone.wav');
+  writeFileSync(TONE_PATH, Buffer.from(buf));
+  await page.locator('input[type=file]').setInputFiles(TONE_PATH);
   await page.waitForTimeout(2500);
   const local = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('vinyl:tracks') || '{}')).filter((t) => t.source === 'local').length);
   assert(local > 0, 'local track not imported');

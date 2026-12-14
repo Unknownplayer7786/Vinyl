@@ -28,6 +28,12 @@ export interface Track {
   mime?: string;
   explicit?: boolean;
   addedAt?: number;
+  /**
+   * Last metadata edit (retitle, re-tag, artwork change). Consulted by the sync
+   * merge so the newest edit wins instead of the oldest insertion — two devices
+   * that added the same song years apart can disagree about its metadata.
+   */
+  updatedAt?: number;
   channelId?: string;
   playlistId?: string;
   offline?: boolean;

@@ -1,6 +1,7 @@
 import { get, set, del, keys, createStore, type UseStore } from 'idb-keyval';
 import type { BackupData, Settings, Track, Playlist, HistoryEntry, PlayStat } from './types';
 import { DEFAULT_SETTINGS } from './defaults';
+import { redactSettings } from './secrets';
 
 const LS_PREFIX = 'vinyl:';
 
@@ -43,8 +44,46 @@ export function loadJSON<T>(key: string, fallback: T): T {
   }
 }
 
-export function saveJSON(key: string, value: unknown): void {
-  try { localStorage.setItem(LS_PREFIX + key, JSON.stringify(value)); } catch { /* quota / private mode */ }
+/**
+ * Set when localStorage refused a write (quota, Safari private mode, a locked
+ * profile). The app used to swallow this: the UI said "saved", the data was gone
+ * on reload. Now the failure is recorded and surfaced once, so the user can act
+ * (export a backup) instead of losing a library silently.
+ */
+let lastSaveError: { key: string; at: number; reason: string } | null = null;
+const saveErrorListeners = new Set<(e: { key: string; at: number; reason: string } | null) => void>();
+
+export function onSaveError(fn: (e: { key: string; at: number; reason: string } | null) => void): () => void {
+  saveErrorListeners.add(fn);
+  return () => saveErrorListeners.delete(fn);
+}
+export function getSaveError() { return lastSaveError; }
+export function clearSaveError() {
+  lastSaveError = null;
+  saveErrorListeners.forEach((fn) => fn(null));
+}
+
+export function saveJSON(key: string, value: unknown): boolean {
+  try {
+    localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+    if (lastSaveError && lastSaveError.reason !== 'warned') {
+      // A later success means the pressure passed; clear the banner.
+      lastSaveError = null;
+      saveErrorListeners.forEach((fn) => fn(null));
+    }
+    return true;
+  } catch (e: any) {
+    const quota = e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22);
+    const reason = quota ? 'storage is full' : 'this browser is blocking local storage';
+    // Keep only the latest failure, and notify at most once per 30s so a
+    // persist loop cannot flood the UI.
+    const now = Date.now();
+    if (!lastSaveError || now - lastSaveError.at > 30000) {
+      lastSaveError = { key, at: now, reason };
+      saveErrorListeners.forEach((fn) => fn(lastSaveError));
+    }
+    return false;
+  }
 }
 
 export function removeLS(key: string): void {
@@ -225,7 +264,9 @@ export async function storageEstimate(): Promise<{ usage: number; quota: number 
 
 // ---------- Backup ----------
 export function buildBackup(data: Omit<BackupData, 'app' | 'version' | 'exportedAt'>): BackupData {
-  return { app: 'vinyl', version: 1, exportedAt: Date.now(), ...data };
+  // Every backup is redacted at the source, so a manual export, a cloud push and
+  // a future caller cannot each forget. Credentials never enter the payload.
+  return { app: 'vinyl', version: 1, exportedAt: Date.now(), ...data, settings: redactSettings(data.settings) as Settings };
 }
 
 export function downloadBackup(data: BackupData): void {
@@ -238,23 +279,91 @@ export function downloadBackup(data: BackupData): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export function parseBackup(text: string): BackupData {
-  const d = JSON.parse(text);
-  if (!d || typeof d !== 'object' || d.app !== 'vinyl' || !Array.isArray(d.tracks)) {
-    throw new Error('Not a Vinyl backup file');
+/**
+ * A backup is untrusted input: it can be hand-edited, truncated, from another
+ * version, or enormous. The old parser checked three fields and spread the rest
+ * straight into the store, so a malformed file could put `undefined` tracks, a
+ * string where a number belonged, or a 400MB blob into the library and only fail
+ * later — after the previous library had already been replaced.
+ *
+ * Now: hard size cap, per-field typing, drop-invalid-entirely, and a preview so
+ * the user sees what they are about to import before it happens.
+ */
+const MAX_BACKUP_CHARS = 80 * 1024 * 1024;
+
+export interface BackupPreview {
+  data: BackupData;
+  tracks: number;
+  playlists: number;
+  liked: number;
+  history: number;
+  skipped: number;
+  warnings: string[];
+}
+
+const num = (v: unknown, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d);
+const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
+
+export function inspectBackup(text: string): BackupPreview {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('That file is empty');
+  if (text.length > MAX_BACKUP_CHARS) throw new Error('That backup is too large to import safely');
+  let d: any;
+  try {
+    d = JSON.parse(text);
+  } catch {
+    throw new Error('That file is not valid JSON — it may be truncated or corrupted');
   }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('Not a Vinyl backup file');
+  if (d.app !== 'vinyl') throw new Error('Not a Vinyl backup file');
+  if (!Array.isArray(d.tracks)) throw new Error('This backup has no track list');
+  const warnings: string[] = [];
+  if (d.version && Number(d.version) > 1) warnings.push(`Made by a newer version (v${d.version}); unknown fields were ignored.`);
+
+  let skipped = 0;
+  const tracks = d.tracks.filter((t: any) => {
+    const ok = t && typeof t.id === 'string' && typeof t.title === 'string' && t.id.length > 0 && t.id.length < 512;
+    if (!ok) skipped++;
+    return ok;
+  }).map((t: any) => ({
+    ...t,
+    artist: str(t.artist, 'Unknown artist'),
+    album: t.album === undefined ? undefined : str(t.album),
+    duration: num(t.duration),
+    source: typeof t.source === 'string' ? t.source : 'youtube',
+    addedAt: num(t.addedAt, Date.now()),
+  }));
+
+  const playlists = (Array.isArray(d.playlists) ? d.playlists : []).filter((p: any) => p && typeof p.id === 'string').map((p: any) => ({
+    ...p,
+    // A blank name is treated as missing, not preserved: an unnamed playlist is
+    // unusable in the sidebar and the old parser already normalised it.
+    name: str(p.name).trim() || 'Playlist',
+    trackIds: Array.isArray(p.trackIds) ? p.trackIds.filter((x: any) => typeof x === 'string') : [],
+    updatedAt: num(p.updatedAt, Date.now()),
+    createdAt: num(p.createdAt, Date.now()),
+  }));
+
+  const liked = Array.isArray(d.liked) ? d.liked.filter((x: any) => typeof x === 'string') : [];
+  const history = (Array.isArray(d.history) ? d.history : [])
+    .filter((h: any) => h && typeof h.trackId === 'string')
+    .map((h: any) => ({ ...h, at: num(h.at, Date.now()), seconds: num(h.seconds) }));
+
+  const stats = d.stats && typeof d.stats === 'object' && !Array.isArray(d.stats) ? d.stats : {};
+  const settings = d.settings && typeof d.settings === 'object' && !Array.isArray(d.settings) ? d.settings : {};
+
   return {
-    ...d,
-    tracks: d.tracks.filter((t: any) => t && typeof t.id === 'string' && typeof t.title === 'string'),
-    playlists: Array.isArray(d.playlists)
-      ? d.playlists
-          .filter((p: any) => p && typeof p.id === 'string')
-          .map((p: any) => ({ ...p, name: String(p.name || 'Playlist'), trackIds: Array.isArray(p.trackIds) ? p.trackIds.filter((x: any) => typeof x === 'string') : [] }))
-      : [],
-    liked: Array.isArray(d.liked) ? d.liked.filter((x: any) => typeof x === 'string') : [],
-    history: Array.isArray(d.history) ? d.history.filter((h: any) => h && typeof h.trackId === 'string') : [],
-    stats: d.stats && typeof d.stats === 'object' && !Array.isArray(d.stats) ? d.stats : {},
-  } as BackupData;
+    data: { ...d, tracks, playlists, liked, history, stats, settings } as BackupData,
+    tracks: tracks.length,
+    playlists: playlists.length,
+    liked: liked.length,
+    history: history.length,
+    skipped,
+    warnings,
+  };
+}
+
+export function parseBackup(text: string): BackupData {
+  return inspectBackup(text).data;
 }
 
 export type { Track, Playlist, HistoryEntry, PlayStat };

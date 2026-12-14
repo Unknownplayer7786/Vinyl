@@ -3080,3 +3080,12 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 }
 [data-perf="lite"] .mood-hero, [data-perf="lite"] .mood-tile { transition: none; }
 [data-perf="lite"] .mood-hero-glow { display: none; }
+
+/* A route that failed keeps the app alive around it. */
+.route-error {
+  max-width: 520px; margin: 48px auto; padding: 24px 22px;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--surface);
+}
+.route-error h2 { font-size: 17px; margin-bottom: 8px; }
+.route-error p { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.route-error-actions { display: flex; gap: 8px; margin-top: 16px; }

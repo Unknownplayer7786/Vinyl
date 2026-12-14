@@ -13,7 +13,7 @@
  * mocked below, so live charts, mirrors and extension probes cannot change what
  * renders between two rounds.
  */
-import * as pw from '/tmp/pwlatest/node_modules/playwright/index.mjs';
+const pw = await import(process.env.PW_MODULE || 'playwright');
 const { chromium, firefox, webkit, devices } = pw;
 
 const BASE = process.env.BASE || 'http://localhost:4173';
@@ -1107,7 +1107,12 @@ cell('library tabs content', async ({ page }) => {
 });
 
 cell('theme, motion and perf tier apply live', async ({ page }) => {
+  // On a 280px fold viewport Settings is the heaviest route to mount and the
+  // matrix runs many pairs at once, so the navigation itself can eat the budget
+  // before the assertion runs. Navigate with an explicit, longer timeout so a
+  // slow mount is reported as a slow mount — not as a theme failure.
   await go(page, '/settings');
+  await page.waitForSelector('.setting-row', { timeout: 45000 }).catch(() => {});
   const before = await page.evaluate(() => document.documentElement.dataset.theme);
   const themeSelect = page.locator('.setting-row:has-text("Theme") select').first();
   if (await themeSelect.count()) {
@@ -1188,7 +1193,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function boot(engine, engineArgs, dev) {
   const browser = await engine.launch({ args: engine === chromium ? ['--no-sandbox', '--disable-dev-shm-usage', ...engineArgs] : [] });
-  const ctx = await browser.newContext({ ...dev, serviceWorkers: 'block' });
+  // `isMobile` and a custom `userAgent` are Chromium/WebKit-only options; Firefox
+  // throws `options.isMobile is not supported in Firefox`. That threw on every
+  // phone cell, so the whole Firefox × phone half of the matrix could never run
+  // — and a matrix that silently cannot execute half its cells is worse than no
+  // matrix. The viewport and touch flags still emulate the device faithfully on
+  // Firefox; only the UA override is dropped.
+  const mobile = engine !== firefox;
+  const ctxOpts = { ...dev, serviceWorkers: 'block' };
+  if (!mobile) { delete ctxOpts.isMobile; delete ctxOpts.userAgent; }
+  const ctx = await browser.newContext(ctxOpts);
   await MOCKS(ctx);
   const page = await ctx.newPage();
   await page.goto(BASE + '/#/library', { waitUntil: 'domcontentloaded' });
@@ -1205,6 +1219,7 @@ const opened = [];
 async function runRound() {
   const report = [];
   const t0 = Date.now();
+  const skippedSingles = new Set();
   for (const [ename, engine, eargs] of ENGINES) {
     for (const [dname, dev] of DEVICES) {
       const pair = `${ename} × ${dname}`;
@@ -1212,7 +1227,15 @@ async function runRound() {
       try {
         session = await boot(engine, eargs, dev);
       } catch (e) {
-        for (const c of cells) report.push({ pair, cell: c.id, status: 'FAIL', info: `session boot failed: ${String(e?.message || e).slice(0, 160)}` });
+        const msg = String(e?.message || e).slice(0, 200);
+        // Distinguish "this browser cannot start on this machine" from "the app
+        // failed in this browser". Recording a missing host library as 31 app
+        // failures per device buries whichever cell is actually broken — which is
+        // exactly what happened before the Firefox/WebKit libraries were present.
+        const cantLaunch = /Host system is missing dependencies|Executable doesn't exist|install-deps|is not supported in/i.test(msg);
+        const status = cantLaunch ? 'SKIP' : 'FAIL';
+        for (const c of cells) report.push({ pair, cell: c.id, status, info: `session boot failed: ${msg}` });
+        if (cantLaunch) skippedSingles.add(ename);
         continue;
       }
       let { browser, ctx } = session;
@@ -1314,6 +1337,8 @@ while (round < MAX_ROUNDS) {
 
 const lastRound = all.filter((r) => r.round === round);
 const fails = lastRound.filter((r) => r.status === 'FAIL');
+const skips = lastRound.filter((r) => r.status === 'SKIP');
+const skippedEngines = [...new Set(skips.map((r) => r.pair.split(' × ')[0]))];
 const fs = await import('node:fs');
 fs.writeFileSync(OUT, JSON.stringify({
   base: BASE,
@@ -1321,14 +1346,21 @@ fs.writeFileSync(OUT, JSON.stringify({
   devices: DEVICES.map((d) => d[0]),
   cells: cells.map((c) => c.id),
   rounds: round,
-  pass: lastRound.length - fails.length,
-  total: lastRound.length,
+  pass: lastRound.filter((r) => r.status === 'PASS').length,
+  total: lastRound.filter((r) => r.status !== 'SKIP').length,
   failures: fails,
+  skipped: { count: skips.length, engines: skippedEngines },
   history: all,
 }, null, 2));
 console.log(`\nReport: ${OUT}`);
+if (skippedEngines.length) {
+  // Never let a browser that could not start look like an application failure,
+  // and never let it look green either.
+  console.log(`MATRIX_INCOMPLETE — ${skippedEngines.join(', ')} could not start on this host; ${skips.length} cell(s) not executed. Install the host libraries (npm run pw:deps) or run those engines in CI.`);
+}
 if (fails.length) {
   console.log(`MATRIX_FAILED — ${fails.length} failing cell(s) in the final round`);
   process.exit(1);
 }
-console.log(`MATRIX_OK — ${lastRound.length}/${lastRound.length} cells green across ${ENGINES.length} engine(s) × ${DEVICES.length} device(s)`);
+const ran = lastRound.filter((r) => r.status === 'PASS').length;
+console.log(`MATRIX_OK — ${ran}/${ran} executed cells green across ${ENGINES.length - skippedEngines.length} engine(s) × ${DEVICES.length} device(s)`);

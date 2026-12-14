@@ -8,7 +8,7 @@ import { useLibrary } from '../state/library';
 import { useSettings, library } from '../state/library';
 import { player } from '../player/controller';
 import { COUNTRIES, SB_CATEGORIES } from '../lib/defaults';
-import { downloadBackup, parseBackup, clearFiles, storageEstimate } from '../lib/storage';
+import { downloadBackup, inspectBackup, clearFiles, storageEstimate } from '../lib/storage';
 import { clearApiCache } from '../lib/api';
 import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
@@ -124,12 +124,27 @@ export default function Settings() {
     }
   };
 
+  /**
+   * Restoring replaces the library, so the user is told what the file holds
+   * before it lands — and an invalid file is refused outright instead of being
+   * half-applied over a library that was fine.
+   */
   const importBackup = async (file: File) => {
     try {
       const text = await file.text();
-      const data = parseBackup(text);
-      library.importBackup(data);
-      toast('Backup restored', 'success');
+      const preview = inspectBackup(text);
+      const lines = [
+        `${preview.tracks} tracks`,
+        `${preview.playlists} playlists`,
+        `${preview.liked} liked`,
+        `${preview.history} plays`,
+      ];
+      if (preview.skipped) lines.push(`${preview.skipped} unusable entries skipped`);
+      if (preview.warnings.length) lines.push(preview.warnings.join(' '));
+      const ok = confirm(`Restore this backup?\n\n${lines.join(' · ')}\n\nThis replaces your current library on this device.`);
+      if (!ok) return;
+      library.importBackup(preview.data);
+      toast(`Backup restored — ${preview.tracks} tracks, ${preview.playlists} playlists`, 'success');
     } catch (e: any) { toast(e?.message || 'Invalid backup', 'error'); }
   };
 

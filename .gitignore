@@ -15,3 +15,6 @@ tests/matrix_report*.json
 
 # throwaway probe scripts
 *.tmp.mjs
+
+# Chromium/Firefox host libraries unpacked by scripts/pw-deps.sh
+.pw-libs/

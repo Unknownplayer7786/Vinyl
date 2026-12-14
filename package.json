@@ -13,7 +13,13 @@
     "test:a11y": "node tests/a11y_audit.mjs",
     "test:bar": "node tests/time_of_day_bar_e2e.mjs",
     "test:ui": "node tests/ui_stress_e2e.mjs",
-    "test:deep": "node tests/deep_stress.mjs"
+    "test:deep": "node tests/deep_stress.mjs",
+    "pw:deps": "bash scripts/pw-deps.sh",
+    "test:secrets": "node tests/secrets_e2e.mjs",
+    "test:matrix": "node tests/matrix_full.mjs",
+    "test:stress": "node tests/deep_stress.mjs && node tests/ui_stress_e2e.mjs",
+    "test:latency": "node tests/interaction_latency.mjs",
+    "verify": "tsc --noEmit && vitest run && npm run build"
   },
   "dependencies": {
     "@audio/decode-aac": "^1.6.0",

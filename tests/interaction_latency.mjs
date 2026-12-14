@@ -8,7 +8,7 @@
  *
  * Usage: BASE=http://localhost:4173 node tests/interaction_latency.mjs [--cpu=4]
  */
-const pw = await import(process.env.PW_MODULE || '/tmp/pwlatest/node_modules/playwright/index.mjs')
+const pw = await import(process.env.PW_MODULE || 'playwright')
   .catch(() => import('playwright'));
 
 const BASE = process.env.BASE || 'http://localhost:4173';

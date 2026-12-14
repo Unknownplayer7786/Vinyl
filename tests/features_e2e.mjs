@@ -9,7 +9,7 @@
  * Run: BASE=http://localhost:4173 node tests/features_e2e.mjs
  *      BASE=https://unknownplayer7786.github.io/Vinyl node tests/features_e2e.mjs
  */
-import * as pw from '/tmp/pwlatest/node_modules/playwright/index.mjs';
+const pw = await import(process.env.PW_MODULE || 'playwright');
 const { chromium, firefox, webkit, devices } = pw;
 
 const BASE = process.env.BASE || 'http://localhost:4173';

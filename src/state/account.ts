@@ -8,7 +8,15 @@ import { getViewer, ensureRepo, pullCloud, pushCloud, CloudError, CLOUD_REPO } f
 export type AccountStatus = 'signed-out' | 'connecting' | 'signed-in' | 'syncing' | 'error';
 
 export interface AccountState {
+  /**
+   * Session-only. Never written to localStorage, never included in a backup or a
+   * cloud payload: a PAT in localStorage is readable by any script that reaches
+   * this origin. Losing it on reload is a deliberate trade — the UI asks to
+   * reconnect rather than leaving a long-lived credential at rest.
+   */
   token: string;
+  /** True once a token was used this session, so the UI can say "reconnect". */
+  hasToken: boolean;
   owner: string;
   login: string;
   avatar: string;
@@ -23,7 +31,7 @@ export interface AccountState {
 }
 
 const DEFAULT: AccountState = {
-  token: '', owner: '', login: '', avatar: '', status: 'signed-out', error: null,
+  token: '', hasToken: false, owner: '', login: '', avatar: '', status: 'signed-out', error: null,
   lastPullAt: 0, lastPushAt: 0, autoSync: true, intervalMinutes: 1, remoteSha: null, ready: true,
 };
 
@@ -55,6 +63,17 @@ function librarySignature(): string {
   const l = library.getSnapshot();
   let seconds = 0, plays = 0;
   for (const s of Object.values(l.stats)) { seconds += s.seconds; plays += s.count; }
+  // Aggregate counts cannot see a same-count edit: retitle one of ten tracks,
+  // or swap one like for another, and every number below is identical — so the
+  // push never fired and the other device never learned. Add a cheap content
+  // digest over exactly the fields a same-count edit can change.
+  let content = 0;
+  for (const t of Object.values(l.tracks)) {
+    content = (content * 31 + hashStr(t.id + '\u0000' + (t.title || '') + '\u0000' + (t.artist || '') + '\u0000' + (t.updatedAt || 0))) | 0;
+  }
+  content = (content * 31 + hashStr(l.liked.join(','))) | 0;
+  content = (content * 31 + hashStr(Object.keys(l.tombstones).join(','))) | 0;
+  content = (content * 31 + hashStr(Object.entries(l.likedAt).map(([k, v]) => `${k}:${v}`).join(','))) | 0;
   return [
     Object.keys(l.tracks).length,
     l.liked.length,
@@ -66,7 +85,18 @@ function librarySignature(): string {
     l.drops.length,
     l.settingsUpdatedAt,
     Object.keys(l.tombstones).length,
+    content,
   ].join('|');
+}
+
+/** 32-bit FNV-1a — a fingerprint only needs to change when content changes. */
+function hashStr(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
 }
 
 class AccountStore {
@@ -75,17 +105,52 @@ class AccountStore {
 
   constructor() {
     const saved = loadJSON<Partial<AccountState>>('account', {});
-    this.state = { ...DEFAULT, ...saved, status: saved.token ? 'signed-in' : 'signed-out', error: null, ready: true };
+    // Defensive: older builds persisted `token`. Drop it on sight and rewrite the
+    // remaining metadata, so an existing user's stored credential is cleared the
+    // first time this version runs.
+    const persisted: Partial<AccountState> = { ...saved };
+    const hadToken = typeof (persisted as any).token === 'string' && (persisted as any).token.length > 0;
+    delete persisted.token;
+    delete (persisted as any).hasToken;
+    const wasSignedIn = hadToken || Boolean(persisted.login);
+    this.state = {
+      ...DEFAULT,
+      ...persisted,
+      token: '',
+      // A remembered login means "this device was connected" — enough to show
+      // "Reconnect", never enough to make an API call.
+      hasToken: false,
+      status: 'signed-out',
+      error: null,
+      ready: true,
+    };
+    this.reconnectNeeded = wasSignedIn;
+    if (hadToken) saveJSON('account', this.persistedView());
+  }
+
+  /** Set when the device remembers being connected but has no live token. */
+  reconnectNeeded = false;
+
+  /** What is allowed to touch disk. Never includes the token. */
+  private persistedView(): Partial<AccountState> {
+    const { token: _t, hasToken: _h, error: _e, status: _s, ...rest } = this.state;
+    return rest;
   }
   subscribe = (fn: Listener) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   getSnapshot = (): AccountState => this.state;
   private set(patch: Partial<AccountState>) {
     this.state = { ...this.state, ...patch };
-    saveJSON('account', { ...this.state, error: null });
+    // Persist metadata only — see persistedView().
+    saveJSON('account', this.persistedView());
     this.listeners.forEach((fn) => fn());
   }
 
   isSignedIn() { return !!this.state.token && this.state.status !== 'signed-out'; }
+
+  /** Was this device connected before this page load? Drives the reconnect card. */
+  needsReconnect() { return this.reconnectNeeded && !this.state.token; }
+  /** The login this device remembers — shown in the reconnect card. */
+  rememberedLogin() { return this.state.login; }
 
   async connect(token: string): Promise<void> {
     const t = token.trim();
@@ -93,7 +158,8 @@ class AccountStore {
     try {
       const viewer = await getViewer(t);
       await ensureRepo(t, viewer.login);
-      this.set({ token: t, owner: viewer.login, login: viewer.login, avatar: viewer.avatar_url || '', status: 'signed-in' });
+      this.reconnectNeeded = false;
+      this.set({ token: t, hasToken: true, owner: viewer.login, login: viewer.login, avatar: viewer.avatar_url || '', status: 'signed-in' });
       await this.syncNow(true);
       this.installLoop();
       toast(`Connected as ${viewer.login} — your library now syncs to a private GitHub repo`, 'success');
@@ -106,16 +172,33 @@ class AccountStore {
 
   signOut() {
     this.stopLoop();
+    this.reconnectNeeded = false;
     this.set({ ...DEFAULT, ready: true });
     toast('Signed out. Your local library is kept on this device.', 'info');
+  }
+
+  /**
+   * Every cloud action runs through this gate.
+   *
+   * Force-push and force-pull used to run beside an in-flight auto-sync: two
+   * pulls could read the same sha and two pushes could race, and the loser's
+   * result was silently overwritten. Nothing cloud-touching may start until the
+   * previous action finished, and a queued action runs once, not once per caller.
+   */
+  private gate: Promise<void> = Promise.resolve();
+  private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.gate.then(fn, fn);
+    // Keep the chain alive even when an action rejects.
+    this.gate = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   /** Pull remote, merge with local, apply, then push the merged result. */
   async syncNow(force = false): Promise<void> {
     if (!this.state.token) return;
-    if (syncPromise) return syncPromise;
+    if (syncPromise && !force) return syncPromise;
     if (!force && Date.now() < backoffUntil) return;
-    syncPromise = (async () => {
+    syncPromise = this.runExclusive(async () => {
       this.set({ status: 'syncing', error: null });
       try {
         const { owner, token } = this.state;
@@ -162,24 +245,28 @@ class AccountStore {
       } finally {
         syncPromise = null;
       }
-    })();
+    });
     return syncPromise;
   }
 
   /** Replace the cloud copy with this device's library (manual). */
   async forcePush(): Promise<void> {
     if (!this.state.token) return;
-    this.set({ status: 'syncing', error: null });
-    try {
-      const { owner, token } = this.state;
-      const remote = await pullCloud(token, owner);
-      const sha = await pushCloud(token, owner, { ...library.exportBackup(), exportedAt: Date.now() }, remote.sha);
-      backoffStep = 0; backoffUntil = 0;
-      this.set({ status: 'signed-in', remoteSha: sha, lastPushAt: Date.now(), error: null });
-      toast('This device uploaded to the cloud', 'success');
-    } catch (e: any) {
-      this.set({ status: 'error', error: e instanceof CloudError ? e.message : 'Upload failed' });
-    }
+    return this.runExclusive(async () => {
+      this.set({ status: 'syncing', error: null });
+      try {
+        const { owner, token } = this.state;
+        const remote = await pullCloud(token, owner);
+        // exportBackup() is already redacted (buildBackup); redactBackup() here
+        // would be a second pass. One is enough, and it is covered by a test.
+        const sha = await pushCloud(token, owner, { ...library.exportBackup(), exportedAt: Date.now() }, remote.sha);
+        backoffStep = 0; backoffUntil = 0;
+        this.set({ status: 'signed-in', remoteSha: sha, lastPushAt: Date.now(), error: null });
+        toast('This device uploaded to the cloud', 'success');
+      } catch (e: any) {
+        this.set({ status: 'error', error: e instanceof CloudError ? e.message : 'Upload failed' });
+      }
+    });
   }
 
   /** Replace this device's library with the cloud copy (manual). */

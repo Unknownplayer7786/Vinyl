@@ -1,5 +1,9 @@
 name: Deploy Vinyl to GitHub Pages
 
+# A deployment used to be gated only on "the build compiles". Type errors, a
+# broken test or a leaked credential could all ship. Every deterministic check
+# now runs first, and `deploy` needs all of them.
+
 on:
   push:
     branches: [main]
@@ -15,7 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  verify:
+    name: Typecheck, unit tests, build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,17 +29,54 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run
       - run: npm run build
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@v4
         with:
+          name: dist
           path: dist
+
+  browser:
+    name: Browser gates (a11y, secrets, bar)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: npx playwright install --with-deps chromium
+      - name: Serve the built app
+        run: |
+          npm run preview > /tmp/preview.log 2>&1 &
+          npx wait-on http://localhost:4173 --timeout 60000
+      # The two gates that must never be skipped: no credential on disk, and the
+      # core accessibility contract still holds on the built bundle.
+      - run: node tests/secrets_e2e.mjs
+      - run: node tests/a11y_audit.mjs
+      - run: node tests/time_of_day_bar_e2e.mjs
+
   deploy:
-    needs: build
+    needs: [verify, browser]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
       - id: deployment
         uses: actions/deploy-pages@v4

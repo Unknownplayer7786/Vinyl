@@ -4,7 +4,7 @@
  * 1366x620, 1366x768, 1536x720, 1920x1080 & 2560x1440) so Play / Backward / Forward, Turntable,
  * Waveform, Lyrics, Modals, Context Menus, and Floating Mini-Player NEVER clip or disappear.
  */
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PW_MODULE || 'playwright');
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const results = [];

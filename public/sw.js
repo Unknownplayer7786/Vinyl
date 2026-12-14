@@ -31,8 +31,10 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           if (res && res.status === 200 && res.type === 'basic') {
+            // event.waitUntil keeps the worker alive until the write lands; a
+            // bare .then() lets the browser terminate it mid-put.
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
+            event.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {}));
           }
           return res;
         })
@@ -46,7 +48,7 @@ self.addEventListener('fetch', (event) => {
       const network = fetch(req).then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+          event.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {}));
         }
         return res;
       }).catch(() => cached);
