@@ -120,7 +120,11 @@ jobs:
   webkit-smoke:
     name: WebKit smoke (non-gating until promoted)
     needs: verify
-    runs-on: ubuntu-latest
+    # ubuntu-latest moved to 26.04 (resolute); playwright is pinned at 1.49.1
+    # and its WebKit dependency list targets <=24.04 package names (libicu74,
+    # libvpx9, libx264-164). Pin the runner instead of churning the pin the
+    # whole browser matrix is validated against.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
