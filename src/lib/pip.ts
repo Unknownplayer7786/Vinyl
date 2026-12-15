@@ -34,6 +34,15 @@ const pausedByUserRef = { current: false };
  *  used to leave Vinyl convinced the mini-player was still up — and that stale
  *  flag blocked every later auto-open. This interval is the source of truth. */
 let pipWatchTimer: any = null;
+/* V-16: these used to be anonymous inside startPipWatch(), so closeMiniPlayer
+   could never remove them — every open/close cycle leaked two document/window
+   listeners for the life of the tab. Named + bound-flag = symmetric lifecycle. */
+const onPipVisibility = () => reconcileMiniState('visibility');
+/** The video-PiP path used to add ANOTHER anonymous visibilitychange every time
+ *  it opened (V-16 class) — stored ref so open/close stays balanced. */
+let videoPiPVisHandler: (() => void) | null = null;
+const onPipFocus = () => reconcileMiniState('focus');
+let pipWatchBound = false;
 
 let miniState: MiniPlayerState = { open: false, mode: 'idle', notchStyle: false, dragged: false };
 const miniListeners = new Set<() => void>();
@@ -98,17 +107,31 @@ function startPipWatch() {
     if (!miniState.open) return;
     reconcileMiniState('watch');
   }, 700);
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => reconcileMiniState('visibility'));
+  if (!pipWatchBound) {
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onPipVisibility);
+    if (typeof window !== 'undefined') window.addEventListener('focus', onPipFocus);
+    pipWatchBound = true;
   }
-  if (typeof window !== 'undefined') {
-    window.addEventListener('focus', () => reconcileMiniState('focus'));
+}
+
+/** Exact inverse of startPipWatch — same refs, same targets. Used by both the
+ *  close path and the auto-init disposer so neither can strand a listener. */
+function stopPipWatch() {
+  if (pipWatchTimer) { clearInterval(pipWatchTimer); pipWatchTimer = null; }
+  if (pipWatchBound) {
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onPipVisibility);
+    if (typeof window !== 'undefined') window.removeEventListener('focus', onPipFocus);
+    pipWatchBound = false;
   }
 }
 
 export function closeMiniPlayer() {
   autoOpenedFloating = false;
-  if (pipWatchTimer) { clearInterval(pipWatchTimer); pipWatchTimer = null; }
+  stopPipWatch();
+  if (videoPiPVisHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', videoPiPVisHandler);
+  }
+  videoPiPVisHandler = null;
   unsubPip?.();
   unsubPip = null;
   clearInterval(fallbackTimer);
@@ -398,7 +421,8 @@ async function openVideoPip(): Promise<boolean> {
     setMiniState({ open: true, mode: 'video-pip', notchStyle: false });
     // Pause the ambient canvas loop while the tab is hidden AND PiP is embedded.
     if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
+      if (videoPiPVisHandler) document.removeEventListener('visibilitychange', videoPiPVisHandler);
+      videoPiPVisHandler = () => {
         if (!fallbackVideo) return;
         if (document.visibilityState === 'hidden' && document.pictureInPictureElement) {
           clearInterval(fallbackTimer);
@@ -407,7 +431,8 @@ async function openVideoPip(): Promise<boolean> {
           clearInterval(fallbackTimer);
           fallbackTimer = setInterval(cs.draw, 100);
         }
-      });
+      };
+      document.addEventListener('visibilitychange', videoPiPVisHandler);
     }
     startPipWatch();
     video.addEventListener('leavepictureinpicture', () => {
@@ -551,9 +576,10 @@ export function initAutoMiniPlayer(): () => void {
     }
   });
 
+  const onMiniClosed = () => syncAutoArmVideo();
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('vinyl:auto-pip', onAutoPipEvent);
-  window.addEventListener('vinyl:mini-player-closed', () => syncAutoArmVideo());
+  window.addEventListener('vinyl:mini-player-closed', onMiniClosed);
 
   return () => {
     autoInitDone = false;
@@ -561,6 +587,7 @@ export function initAutoMiniPlayer(): () => void {
     uLib();
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('vinyl:auto-pip', onAutoPipEvent);
-    if (pipWatchTimer) { clearInterval(pipWatchTimer); pipWatchTimer = null; }
+    window.removeEventListener('vinyl:mini-player-closed', onMiniClosed);
+    stopPipWatch();
   };
 }

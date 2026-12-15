@@ -22,13 +22,23 @@ export default function PlayerBar() {
   return (
     <div className="player-bar glass" data-ctx-track-id={t?.id || ''}>
       <div className="pb-mobile-progress" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
-      <div className="pb-left" onClick={() => t && ui.setFullPlayerOpen(true)}>
-        {t ? <Artwork className="pb-art" track={t} /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
-        <div className="pb-meta">
-          <div className="pb-title">{t ? t.title : 'Nothing playing'}</div>
-          <div className="pb-artist">{t ? t.artist : 'Pick a song to start'}</div>
-        </div>
-        {t && <button className={`icon-btn ${liked ? 'liked' : ''} desktop-only`} onClick={(e) => { e.stopPropagation(); library.toggleLike(t.id, t); }} aria-label="Like"><Heart size={17} fill={liked ? 'currentColor' : 'none'} /></button>}
+      {/* V-19: the open-player action is a real <button> with an accessible
+          name — a clickable div was invisible to Tab, Enter/Space and screen
+          readers. Like stays a SIBLING (never a button inside a button). */}
+      <div className="pb-left">
+        <button
+          type="button"
+          className="pb-open"
+          onClick={() => t && ui.setFullPlayerOpen(true)}
+          aria-label={t ? `Open now playing — ${t.title} by ${t.artist}` : 'Open now playing'}
+        >
+          {t ? <Artwork className="pb-art" track={t} /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
+          <div className="pb-meta">
+            <div className="pb-title">{t ? t.title : 'Nothing playing'}</div>
+            <div className="pb-artist">{t ? t.artist : 'Pick a song to start'}</div>
+          </div>
+        </button>
+        {t && <button className={`icon-btn ${liked ? 'liked' : ''} desktop-only`} onClick={(e) => { e.stopPropagation(); library.toggleLike(t.id, t); }} aria-label="Like" aria-pressed={liked}><Heart size={17} fill={liked ? 'currentColor' : 'none'} /></button>}
       </div>
       <div className="pb-center">
         <div className="pb-controls">

@@ -6,6 +6,8 @@ import { UIProvider } from './state/ui';
 import { onSaveError, getSaveError } from './lib/storage';
 import { toast } from './state/toast';
 import { navigate } from './state/router';
+import { migrateInlineArtwork } from './lib/artwork';
+import { library } from './state/library';
 
 /**
  * Storage that refuses a write must say so.
@@ -23,6 +25,19 @@ onSaveError((e) => {
     { label: 'Backup', onClick: () => { navigate('/settings'); } },
   );
 });
+/**
+ * A blob that only fits in memory is gone when the tab closes. Say it the
+ * first time it happens — the track list must never look "saved offline" when
+ * nothing was written to disk (audit V-05).
+ */
+window.addEventListener('vinyl:storage-degraded', () => {
+  toast(
+    'Durable storage is unavailable — imported audio lives in memory only and will be lost when this tab closes.',
+    'error',
+    { label: 'Storage', onClick: () => navigate('/settings') },
+  );
+});
+
 if (getSaveError()) {
   // A failure that happened before this listener existed still deserves a note.
   const e = getSaveError()!;
@@ -38,6 +53,19 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </UIProvider>
   </React.StrictMode>,
 );
+
+// Oversized Base64 artwork already in the library moves into IndexedDB on the
+// first healthy boot (audit V-06). Delayed so the startup paint wins, and
+// idempotent: after one successful pass there is nothing left to move. A
+// browser with broken IndexedDB keeps its inline art — never memory-only.
+setTimeout(() => {
+  void migrateInlineArtwork(
+    () => Object.values(library.getSnapshot().tracks),
+    (id, thumbnail) => library.updateTrack(id, { thumbnail }),
+  )
+    .then((n) => { if (n > 0) console.info(`[vinyl] moved ${n} artwork blob(s) into IndexedDB`); })
+    .catch(() => { /* migration must never break boot */ });
+}, 8000);
 
 // Safari (and any browser with service workers switched off) exposes
 // `navigator.serviceWorker` as undefined even though the property exists, so

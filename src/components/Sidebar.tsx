@@ -4,6 +4,7 @@ import { useAccount } from '../state/account';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
 import { useListenRoom } from '../lib/listenTogether';
+import ArtImg from './ArtImg';
 
 export default function Sidebar() {
   const lib = useLibrary();
@@ -63,7 +64,7 @@ export default function Sidebar() {
             className={`sidebar-pl ${route.path === `/playlist/${p.id}` ? 'active' : ''}`}
             onClick={() => go(`/playlist/${encodeURIComponent(p.id)}`)}
           >
-            {p.cover || p.trackIds[0] ? <img src={p.cover || lib.tracks[p.trackIds[0]]?.thumbnail || './vinyl.svg'} alt="" /> : <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--surface2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ListMusic size={16} /></span>}
+            {p.cover || p.trackIds[0] ? <ArtImg src={p.cover || lib.tracks[p.trackIds[0]]?.thumbnail} alt="" /> : <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--surface2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ListMusic size={16} /></span>}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
           </button>
         ))}

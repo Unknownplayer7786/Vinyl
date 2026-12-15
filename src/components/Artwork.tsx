@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Track } from '../lib/types';
 import { ytThumb } from '../lib/api';
+import { useArtworkSrc } from '../lib/artwork';
 
 /**
  * Track artwork with a dependable source chain and hung-CDN watchdog.
@@ -23,6 +24,9 @@ export default function Artwork({ track, className = '', large = false, style, a
   const [stage, setStage] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+  // Resolves `idb:art:` references out of IndexedDB (audit V-06); http and
+  // data URLs come back unchanged on the first render.
+  const resolvedThumb = useArtworkSrc(track?.thumbnail);
 
   useEffect(() => {
     setStage(0);
@@ -33,7 +37,7 @@ export default function Artwork({ track, className = '', large = false, style, a
   if (vid) {
     src = stage === 0 ? ytThumb(vid, large ? 'maxres' : 'mq') : stage === 1 ? ytThumb(vid, 'hq') : './vinyl.svg';
   } else {
-    src = stage === 0 ? (track?.thumbnail || './vinyl.svg') : './vinyl.svg';
+    src = stage === 0 ? (resolvedThumb || './vinyl.svg') : './vinyl.svg';
   }
   const cropped = !!vid && stage === 1;
 

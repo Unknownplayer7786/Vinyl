@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { library } from './library';
 import { toast } from './toast';
 import { loadJSON, saveJSON } from '../lib/storage';
+import { cloudSignature } from '../lib/signature';
 import { mergeBackup } from '../lib/merge';
 import { getViewer, ensureRepo, pullCloud, pushCloud, CloudError, CLOUD_REPO } from '../lib/cloud';
 
@@ -59,45 +60,17 @@ let backoffStep = 0;
  * (sync seen-state, a re-added track that did not change) must not look like
  * user activity, or the pusher and the home feed end up waking each other.
  */
+/**
+ * Debounced push gate: a fingerprint of the ENTIRE redacted cloud payload.
+ * Canonical serialization (audit N-01) — every BackupData field is covered by
+ * construction, including fields added after this comment was written, and a
+ * playlist reorder now fires a push. `exportedAt` is zeroed inside
+ * cloudSignature so the wall-clock export stamp cannot fake a change.
+ */
 function librarySignature(): string {
-  const l = library.getSnapshot();
-  let seconds = 0, plays = 0;
-  for (const s of Object.values(l.stats)) { seconds += s.seconds; plays += s.count; }
-  // Aggregate counts cannot see a same-count edit: retitle one of ten tracks,
-  // or swap one like for another, and every number below is identical — so the
-  // push never fired and the other device never learned. Add a cheap content
-  // digest over exactly the fields a same-count edit can change.
-  let content = 0;
-  for (const t of Object.values(l.tracks)) {
-    content = (content * 31 + hashStr(t.id + '\u0000' + (t.title || '') + '\u0000' + (t.artist || '') + '\u0000' + (t.updatedAt || 0))) | 0;
-  }
-  content = (content * 31 + hashStr(l.liked.join(','))) | 0;
-  content = (content * 31 + hashStr(Object.keys(l.tombstones).join(','))) | 0;
-  content = (content * 31 + hashStr(Object.entries(l.likedAt).map(([k, v]) => `${k}:${v}`).join(','))) | 0;
-  return [
-    Object.keys(l.tracks).length,
-    l.liked.length,
-    l.history.length,
-    Math.round(seconds),
-    plays,
-    l.playlists.map((p) => `${p.id}:${p.updatedAt}:${p.trackIds.length}`).join(','),
-    l.following.length,
-    l.drops.length,
-    l.settingsUpdatedAt,
-    Object.keys(l.tombstones).length,
-    content,
-  ].join('|');
+  return cloudSignature(library.exportBackup());
 }
 
-/** 32-bit FNV-1a — a fingerprint only needs to change when content changes. */
-function hashStr(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
 
 class AccountStore {
   private state: AccountState;

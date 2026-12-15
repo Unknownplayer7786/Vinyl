@@ -296,6 +296,19 @@ for (const engine of ENGINES) {
       return `${genre} shuffled · reaction +`;
     });
 
+    await check('the tab title follows the playing track (desktop platforms)', async () => {
+      // PB-06: the taskbar, tab strip and alt-tab switcher are where a desktop
+      // user sees what is playing without focusing the window.
+      await page.waitForFunction(
+        () => document.title !== 'Vinyl — Open Music Player',
+        null, { timeout: 10000 },
+      ).catch(() => {});
+      const t = await page.evaluate(() => document.title);
+      assert(t && t !== 'Vinyl — Open Music Player', `document.title never left the app name (got "${t}")`);
+      assert(/\| Vinyl$/.test(t), `title is not track-formatted: "${t}"`);
+      return `title "${t}"`;
+    });
+
     await check('every chip names a category and how much of it you own', async () => {
       const chips = await page.$$eval('.todbar-chip', (els) => els.map((e) => ({
         label: e.textContent.trim(), depth: Number(e.dataset.depth), title: e.getAttribute('title'),

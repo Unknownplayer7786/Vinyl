@@ -16,6 +16,7 @@ import { useHomeFeed, refreshHomeFeed, type ArtistSpotlight } from '../lib/feed'
 import { hasTasteSignal, buildTasteProfile, frequentArtists } from '../lib/taste';
 import { toast } from '../state/toast';
 import TimeOfDayBar from '../components/TimeOfDayBar';
+import ArtImg from '../components/ArtImg';
 
 function CardSkeletons({ n = 6 }: { n?: number }) {
   return (
@@ -163,7 +164,7 @@ function ArtistSpotlightSection({ spot, onOpen }: { spot: ArtistSpotlight; onOpe
         <div className="spot-albums">
           {spot.albums.slice(0, 6).map((a) => (
             <button key={a.id} className="spot-album" onClick={() => navigate(`/album/${encodeURIComponent(a.id)}`)}>
-              {a.thumbnail ? <img src={a.thumbnail} alt="" loading="lazy" decoding="async" /> : <Disc3 size={18} />}
+              {a.thumbnail ? <ArtImg src={a.thumbnail} loading="lazy" /> : <Disc3 size={18} />}
               <span className="spot-album-title">{a.title}</span>
             </button>
           ))}

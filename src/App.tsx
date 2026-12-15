@@ -16,6 +16,8 @@ import PlaylistImportModal from './components/PlaylistImportModal';
 import ListenTogetherModal from './components/ListenTogetherModal';
 import FloatingMiniPlayer from './components/FloatingMiniPlayer';
 import RouteBoundary from './components/RouteBoundary';
+import { isArrowKey, uiOwnsArrowKey } from './lib/shortcuts';
+import { createOverlayHistory, type OverlayHistory } from './lib/overlayHistory';
 import SearchBar from './components/SearchBar';
 import Home from './pages/Home';
 // Pages are code-split: Home is the only route that must be in the initial
@@ -250,6 +252,11 @@ export default function App() {
       if (isRangeInput && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
       if (e.key === 'Enter' && target.closest('button, a, [role="button"], select, summary')) return;
       if (e.key === ' ' && target.closest('button, [role="button"], select, summary')) return;
+      // Arrows belong to the platform while focus is on UI: TV browsers and
+      // Steam Deck move the D-pad cursor with them, and a focused button must
+      // not stop the page scrolling. The media shortcuts own the arrows only
+      // when focus is on the page background.
+      if (isArrowKey(e.key) && uiOwnsArrowKey(target)) return;
       switch (e.key) {
         case ' ': e.preventDefault(); player.toggle(); break;
         case 'ArrowRight': if (e.shiftKey) player.next(); else player.seek(snap.time + 5); break;
@@ -270,6 +277,36 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Android back-gesture / browser Back closes overlays before leaving the
+  // route: the first overlay pushes one history entry, Back pops it and closes
+  // the group, and an in-UI close pops our own entry so the next Back still
+  // means "close". Without this, Back under the queue sheet navigated away.
+  const anyOverlay =
+    ui.fullPlayerOpen || ui.queueOpen || ui.sidebarOpen ||
+    ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen;
+  const overlayHistRef = useRef<OverlayHistory | null>(null);
+  if (!overlayHistRef.current) {
+    overlayHistRef.current = createOverlayHistory(
+      window.history,
+      () => {
+        ui.setFullPlayerOpen(false);
+        ui.setQueueOpen(false);
+        ui.setSidebarOpen(false);
+        ui.setCommandOpen(false);
+        ui.setImportModalOpen(false);
+        ui.setListenRoomOpen(false);
+      },
+      (fn) => {
+        window.addEventListener('popstate', fn);
+        return () => window.removeEventListener('popstate', fn);
+      },
+    );
+  }
+  useEffect(() => {
+    overlayHistRef.current?.onOverlayChange(anyOverlay);
+  }, [anyOverlay]);
+  useEffect(() => () => overlayHistRef.current?.dispose(), []);
 
   // drag & drop local files
   useEffect(() => {

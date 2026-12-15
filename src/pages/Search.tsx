@@ -11,6 +11,7 @@ import TrackRow from '../components/TrackRow';
 import Section from '../components/Section';
 import { CATEGORIES } from '../lib/categories';
 import Artwork from '../components/Artwork';
+import ArtImg from '../components/ArtImg';
 
 type SearchSource = 'catalog' | 'audius' | 'jamendo' | 'server';
 
@@ -208,7 +209,7 @@ export default function Search() {
                 onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/${r.kind}/${encodeURIComponent(r.id)}${r.kind === 'artist' ? `?name=${encodeURIComponent(r.title)}` : ''}`); }}>
                 <div className="card-art-wrap" style={r.kind === 'artist' ? { borderRadius: '50%' } : undefined}>
                   {r.track ? <Artwork className="card-art" track={r.track} />
-                    : <img className="card-art" src={r.thumbnail || './vinyl.svg'} alt="" loading="lazy"
+                    : <ArtImg className="card-art" src={r.thumbnail} loading="lazy"
                         onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />}
                 </div>
                 <div className="card-title">{r.title}</div>

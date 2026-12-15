@@ -1,5 +1,22 @@
 import type { Settings } from './types';
 
+/** First-boot chart region (audit V-27): use the browser's locale region so
+ * trending/creator charts start in the user's own country instead of a hardcoded
+ * one. Existing users keep whatever region they already saved — this only fills
+ * settings that do not exist yet. Unresolvable locale falls back to 'US'. */
+function detectCountry(): string {
+  try {
+    const lang = typeof navigator !== 'undefined' ? navigator.language : '';
+    if (lang) {
+      const region = new Intl.Locale(lang).region;
+      if (region && /^[A-Z]{2}$/.test(region)) return region;
+    }
+  } catch {
+    /* unsupported locale tag — fall through */
+  }
+  return 'US';
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   accent: '#ff7a59',
@@ -23,7 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sponsorblockEnabled: true,
   sponsorblockCategories: ['music_offtopic', 'sponsor', 'intro', 'outro', 'selfpromo', 'interaction'],
   sponsorblockApiUrl: 'https://sponsor.ajay.app',
-  country: 'US',
+  country: detectCountry(),
   language: 'en',
   hideExplicit: false,
   safeSearch: false,

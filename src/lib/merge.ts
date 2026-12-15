@@ -1,8 +1,18 @@
 import type { BackupData, Track, Playlist, HistoryEntry, PlayStat, FollowedArtist, Drop, SyncState } from './types';
 
 const DAY = 86400000;
-const TOMBSTONE_TTL = 90 * DAY;
-const MAX_TOMBSTONES = 2000;
+/* Audit N-02: a device offline longer than the retention window reconnects
+   with its old copy of a deleted item and the merge has no marker left to
+   suppress it — the deletion resurrects. 90 days / 2 000 markers was tight
+   enough that a busy account (bulk unfollows, playlist cleanup) could evict a
+   marker before every device had pulled it. 180 days covers a phone left in a
+   drawer over a summer; 10 000 markers costs ~1 MB of JSON at worst and only
+   prunes once the window itself has expired first (TTL filter runs before the
+   cap, so the cap can only ever evict markers that were already near expiry).
+   Acknowledgement-based deletion vectors would be strictly better; for the
+   no-backend architecture this is the documented trade-off. */
+const TOMBSTONE_TTL = 180 * DAY;
+const MAX_TOMBSTONES = 10000;
 
 /** Merge two tombstone maps, keeping the newest deletion per key and pruning old ones. */
 export function mergeTombstones(a: Record<string, number> = {}, b: Record<string, number> = {}, now = Date.now()): Record<string, number> {

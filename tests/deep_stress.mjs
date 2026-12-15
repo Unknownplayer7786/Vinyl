@@ -185,7 +185,7 @@ const overlapAudit = (page) => page.evaluate(() => {
       const pos = getComputedStyle(sm.el).position;
       const contained = sm.r.left >= lg.r.left - 1 && sm.r.right <= lg.r.right + 1 && sm.r.top >= lg.r.top - 1 && sm.r.bottom <= lg.r.bottom + 1;
       if (contained && (pos === 'absolute' || pos === 'fixed')) { insets.push(name(sm.el)); continue; }
-      hits.push(`${name(live[i].el)} ∩ ${name(live[j].el)}`);
+      hits.push(`${name(live[i].el)}@${Math.round(live[i].r.left)},${Math.round(live[i].r.top)} ${Math.round(live[i].r.width)}x${Math.round(live[i].r.height)} ∩ ${name(live[j].el)}@${Math.round(live[j].r.left)},${Math.round(live[j].r.top)} ${Math.round(live[j].r.width)}x${Math.round(live[j].r.height)} vh=${window.innerHeight}`);
     }
   }
   return { count: hits.length, sample: hits.slice(0, 4), buried: buried.slice(0, 5), sampled: live.length, insets: insets.slice(0, 4) };

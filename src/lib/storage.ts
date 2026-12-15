@@ -156,6 +156,26 @@ export function saveSettings(s: Settings): void {
 }
 
 // ---------- IndexedDB blobs with in-memory fallback ----------
+/**
+ * True when blob storage is actually durable (IndexedDB reachable and never
+ * failed this session). Audit V-05: the app must not present a memory-only
+ * fallback as safely saved offline content — the UI asks this before claiming
+ * anything is stored, and Settings shows the answer.
+ */
+export function idbHealthy(): boolean {
+  return !_idbBroken && getIdbStore() !== null;
+}
+
+let degradedNotified = false;
+/** One-shot: the first time a blob falls back to memory, tell the user. */
+function notifyDegraded() {
+  if (degradedNotified || typeof window === 'undefined') return;
+  degradedNotified = true;
+  try { window.dispatchEvent(new CustomEvent('vinyl:storage-degraded')); } catch { /* no window */ }
+}
+/** Test hook — lets a suite exercise the first-fallback path twice. */
+export function __resetDegradedNotice() { degradedNotified = false; }
+
 export async function putFile(id: string, blob: Blob): Promise<void> {
   // A re-imported file must not keep serving the old bytes from the URL cache.
   revokeFileUrl(id);
@@ -169,6 +189,7 @@ export async function putFile(id: string, blob: Blob): Promise<void> {
       _idbBroken = true;
     }
   }
+  notifyDegraded();
   memoryFiles.set(id, blob);
 }
 

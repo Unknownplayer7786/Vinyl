@@ -13,6 +13,7 @@ import { shuffleArray } from '../lib/format';
 import { cleanArtistName } from '../lib/taste';
 import type { Playlist } from '../lib/types';
 import { copyTextWithToast } from '../lib/clipboard';
+import ArtImg from './ArtImg';
 
 /**
  * Entity-level contextual menu (item #12). Cards anywhere in the app advertise
@@ -291,7 +292,7 @@ export default function GlobalContextMenu() {
   return createPortal(
     <div className="ctx-menu global-ctx" style={pos} ref={ref} role="menu" aria-label="More options">
       <div className="ctx-head">
-        {target.thumbnail ? <img src={target.thumbnail} alt="" /> : <Disc3 size={16} />}
+        {target.thumbnail ? <ArtImg src={target.thumbnail} alt="" /> : <Disc3 size={16} />}
         <div>
           <div className="ctx-title" title={target.title}>{target.title || 'More options'}</div>
           {target.subtitle && <div className="ctx-sub" title={target.subtitle}>{target.subtitle}</div>}

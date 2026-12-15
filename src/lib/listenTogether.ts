@@ -1,20 +1,10 @@
 import { useSyncExternalStore } from 'react';
-import type { Track } from './types';
+import { guardRoomPacket, PacketRateLimiter, randomId, roomCodeFrom, type RoomPacket } from './roomGuard';
 import { player } from '../player/controller';
 import { library } from '../state/library';
 import { toast } from '../state/toast';
 
-export interface RoomSyncPayload {
-  type: 'state' | 'reaction' | 'hello';
-  senderId: string;
-  senderName: string;
-  sentAt: number;
-  track?: Track | null;
-  queue?: Track[];
-  playing?: boolean;
-  time?: number;
-  emoji?: string;
-}
+export type RoomSyncPayload = RoomPacket;
 
 export interface ListenRoomState {
   active: boolean;
@@ -40,7 +30,7 @@ let state: ListenRoomState = {
 };
 
 const listeners = new Set<() => void>();
-const selfId = Math.random().toString(36).slice(2, 10);
+const selfId = randomId(8); // crypto.getRandomValues — room identity must not be guessable
 
 let bc: BroadcastChannel | null = null;
 let ws: WebSocket | null = null;
@@ -49,6 +39,7 @@ let heartbeatTimer: any = null;
 let applyingRemoteUntil = 0;
 let lastBroadcastSnap = '';
 
+const rateLimiter = new PacketRateLimiter();
 const dataChannels = new Map<string, RTCDataChannel>();
 const peerConns = new Map<string, RTCPeerConnection>();
 const knownLocalPeers = new Map<string, number>();
@@ -71,10 +62,7 @@ export function useListenRoom(): ListenRoomState {
 }
 
 export function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
+  return roomCodeFrom(6);
 }
 
 export function computeExpectedRemoteTime(remoteTime: number, playing: boolean, sentAt: number, now = Date.now()): number {
@@ -112,11 +100,13 @@ function broadcastCurrentPlayerState(force = false) {
   if (!force && sig === lastBroadcastSnap) return;
   lastBroadcastSnap = sig;
 
+  if (state.role !== 'host') return; // guests are "Synced to room": only the host drives
   sendPacket({
     type: 'state',
     senderId: selfId,
     senderName: state.nickname,
     sentAt: Date.now(),
+    role: 'host',
     track: snap.current,
     queue: snap.queue.slice(0, 40),
     playing: snap.playing,
@@ -124,10 +114,24 @@ function broadcastCurrentPlayerState(force = false) {
   });
 }
 
-async function handleIncomingPacket(raw: string) {
-  let pkt: RoomSyncPayload;
-  try { pkt = JSON.parse(raw); } catch { return; }
-  if (!pkt || pkt.senderId === selfId || !state.active) return;
+async function handleIncomingPacket(raw: string, channelPeerId?: string) {
+  // Cheap pre-gate: size + shape + per-sender rate limit BEFORE the full
+  // validation walk, so a spammer cannot use validation itself as the DoS.
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2 * 1024 * 1024 || !state.active) return;
+  let probe: any;
+  try { probe = JSON.parse(raw); } catch { return; }
+  if (!probe || typeof probe.senderId !== 'string' || probe.senderId.length > 64) return;
+  if (!rateLimiter.allow(probe.senderId)) return;
+
+  const guarded = guardRoomPacket(raw, {
+    selfId,
+    active: state.active,
+    myRole: state.role,
+    channelPeerId,
+    hostPeerId: state.code ? `vinylrm-${state.code.toLowerCase()}-host` : undefined,
+  });
+  if (!guarded.ok) return;
+  const pkt = guarded.pkt;
 
   knownLocalPeers.set(pkt.senderId, Date.now());
   recountPeers();
@@ -172,10 +176,12 @@ function wireDataChannel(remotePeerId: string, dc: RTCDataChannel) {
     dataChannels.set(remotePeerId, dc);
     recountPeers();
     if (state.role === 'host') broadcastCurrentPlayerState(true);
-    else sendPacket({ type: 'hello', senderId: selfId, senderName: state.nickname, sentAt: Date.now() });
+    else sendPacket({ type: 'hello', senderId: selfId, senderName: state.nickname, sentAt: Date.now(), role: 'guest' });
   };
   dc.onmessage = (ev) => {
-    if (typeof ev.data === 'string') void handleIncomingPacket(ev.data);
+    // The channel's peer id is the identity the host-authority check needs:
+    // it is assigned by the signalling room, not chosen by the sender.
+    if (typeof ev.data === 'string') void handleIncomingPacket(ev.data, remotePeerId);
   };
   dc.onclose = () => {
     dataChannels.delete(remotePeerId);
@@ -187,7 +193,7 @@ function connectPeerSignaling(code: string, role: 'host' | 'guest') {
   if (typeof WebSocket === 'undefined' || typeof RTCPeerConnection === 'undefined') return;
   const hostPeerId = `vinylrm-${code.toLowerCase()}-host`;
   const myPeerId = role === 'host' ? hostPeerId : `vinylrm-${code.toLowerCase()}-${selfId}`;
-  const token = Math.random().toString(36).slice(2, 10);
+  const token = randomId(8);
 
   try {
     const sock = new WebSocket(`${PEER_WS_BASE}&id=${encodeURIComponent(myPeerId)}&token=${encodeURIComponent(token)}&version=1.5.4`);
@@ -279,6 +285,7 @@ export function startListenRoom(opts: { code?: string; role: 'host' | 'guest'; n
     return;
   }
   const nickname = (opts.nickname || state.nickname || 'Listener').trim().slice(0, 24) || 'Listener';
+  const optsRoleRef: 'host' | 'guest' = opts.role;
 
   emit({
     active: true,
@@ -304,14 +311,14 @@ export function startListenRoom(opts: { code?: string; role: 'host' | 'guest'; n
   });
 
   heartbeatTimer = setInterval(() => {
-    sendPacket({ type: 'hello', senderId: selfId, senderName: nickname, sentAt: Date.now() });
+    sendPacket({ type: 'hello', senderId: selfId, senderName: nickname, sentAt: Date.now(), role: optsRoleRef });
     if (state.role === 'host') broadcastCurrentPlayerState(true);
     recountPeers();
   }, 4500);
 
   // Initial announce
   setTimeout(() => {
-    sendPacket({ type: 'hello', senderId: selfId, senderName: nickname, sentAt: Date.now() });
+    sendPacket({ type: 'hello', senderId: selfId, senderName: nickname, sentAt: Date.now(), role: optsRoleRef });
     if (opts.role === 'host') broadcastCurrentPlayerState(true);
   }, 80);
 
@@ -330,6 +337,7 @@ export function sendRoomReaction(emoji: string) {
     senderId: selfId,
     senderName: state.nickname,
     sentAt: Date.now(),
+    role: state.role ?? undefined,
     emoji,
   };
   sendPacket(pkt);
@@ -351,6 +359,7 @@ export function leaveListenRoom(silent = false) {
   for (const pc of peerConns.values()) { try { pc.close(); } catch { /* ignore */ } }
   peerConns.clear();
   knownLocalPeers.clear();
+  rateLimiter.reset();
   lastBroadcastSnap = '';
 
   emit({

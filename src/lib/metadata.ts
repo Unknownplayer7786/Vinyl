@@ -1,6 +1,8 @@
 import type { Track } from './types';
 import { uid } from './format';
-import { putFile } from './storage';
+import { putFile, idbHealthy } from './storage';
+import { storeArtwork } from './artwork';
+import { toast } from '../state/toast';
 
 // @ts-ignore - browser UMD build (package "browser" field points to a missing file)
 import 'jsmediatags/dist/jsmediatags.min.js';
@@ -39,13 +41,16 @@ export async function parseLocalFile(file: File): Promise<LocalParseResult> {
   });
 
   const fallbackTitle = file.name.replace(/\.[^.]+$/, '');
+  const inlineArt = pictureToDataUrl(tags.picture);
   const track: Track = {
     id,
     title: tags.title || fallbackTitle,
     artist: tags.artist || 'Local file',
     album: tags.album || undefined,
     duration,
-    thumbnail: pictureToDataUrl(tags.picture),
+    // Oversized covers go to IndexedDB instead of riding inside every
+    // library JSON save (audit V-06); small ones stay inline.
+    thumbnail: inlineArt ? await storeArtwork(id, inlineArt) : undefined,
     source: 'local',
     url: `idb:${id}`,
     mime: file.type || 'audio/mpeg',
@@ -56,6 +61,15 @@ export async function parseLocalFile(file: File): Promise<LocalParseResult> {
 }
 
 export async function importLocalFiles(files: FileList | File[]): Promise<Track[]> {
+  // Warn BEFORE the import (audit V-05): once the files are in the list the
+  // user believes they are stored; memory-only storage must be visible at the
+  // moment the decision is made, not discovered after the tab closes.
+  if (!idbHealthy()) {
+    toast(
+      'This browser is blocking durable storage — imported files will live in memory only and disappear when this tab closes. Export a backup of your library settings.',
+      'error',
+    );
+  }
   const out: Track[] = [];
   for (const file of Array.from(files)) {
     if (!/^audio\//.test(file.type) && !/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|webm)$/i.test(file.name)) continue;

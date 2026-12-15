@@ -62,9 +62,96 @@ jobs:
       - run: node tests/secrets_e2e.mjs
       - run: node tests/a11y_audit.mjs
       - run: node tests/time_of_day_bar_e2e.mjs
+      # Real service worker: install, offline reload, cold-route deep link,
+      # relaunch — the release-gate items the UI matrix never covers (N-03).
+      - run: node tests/pwa_offline_e2e.mjs
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-chromium-logs
+          path: |
+            tests/*.json
+            /tmp/preview.log
+          if-no-files-found: ignore
+
+  # Audit N-04/N-05: Firefox and WebKit used to run only in the nightly, so a
+  # change could deploy before a cross-engine regression was seen. These run on
+  # every push. Firefox gates the deploy (verified to pass on the maintainer's
+  # host first); WebKit is reported on every run but does not yet gate, because
+  # this author has not been able to execute WebKit locally — promote it to a
+  # deploy `needs` entry once it has been green for several consecutive runs.
+  browser-alt:
+    name: Browser gates (Firefox)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: npx playwright install --with-deps firefox
+      - name: Serve the built app
+        run: |
+          npm run preview > /tmp/preview.log 2>&1 &
+          npx wait-on http://localhost:4173 --timeout 60000
+      - run: node tests/a11y_audit.mjs
+        env:
+          ENGINES: firefox
+      - run: node tests/pwa_offline_e2e.mjs
+        env:
+          ENGINES: firefox
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-firefox-logs
+          path: |
+            tests/*.json
+            /tmp/preview.log
+          if-no-files-found: ignore
+
+  webkit-smoke:
+    name: WebKit smoke (non-gating until promoted)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: npx playwright install --with-deps webkit
+      - name: Serve the built app
+        run: |
+          npm run preview > /tmp/preview.log 2>&1 &
+          npx wait-on http://localhost:4173 --timeout 60000
+      - run: node tests/a11y_audit.mjs
+        env:
+          ENGINES: webkit
+      - name: Upload failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-webkit-logs
+          path: |
+            tests/*.json
+            /tmp/preview.log
+          if-no-files-found: ignore
 
   deploy:
-    needs: [verify, browser]
+    needs: [verify, browser, browser-alt]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

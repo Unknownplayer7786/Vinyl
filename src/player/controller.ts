@@ -5,6 +5,7 @@ import { YouTubeEngine, StalePlayback } from './youtube';
 import { ListenTracker } from './listen';
 import { library } from '../state/library';
 import { publishLiveActivity } from '../lib/liveActivity';
+import { syncDocumentTitle } from '../lib/title';
 import { toast } from '../state/toast';
 import { resolveDirectAudio, relatedTracks, directStreamsEnabled, search, invalidateStreamUrl } from '../lib/api';
 import { resolveAudiusStreamUrl, resolveJamendoStreamUrl } from '../lib/openmusic';
@@ -231,6 +232,12 @@ class PlayerController {
    * changes; the cheap position update is throttled to twice a second.
    */
   private updateMediaSession(force = false) {
+    // The tab/taskbar title is a browser platform surface of its own. Sync it
+    // BEFORE the MediaSession guard so it also works where mediaSession is
+    // missing, and so a queue that empties through this path resets the title.
+    // syncDocumentTitle only writes on change, so the 2 Hz keepalive costs a
+    // string compare.
+    syncDocumentTitle(this.state.current);
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !this.state.current) return;
     const t = this.state.current;
     try {
@@ -1059,6 +1066,7 @@ class PlayerController {
     this.listen.clear();
     this.set({ queue: [], index: 0, current: null, time: 0, duration: 0 });
     this.saveQueue();
+    syncDocumentTitle(null);
   }
   async jumpTo(index: number) {
     if (index < 0 || index >= this.state.queue.length) return;

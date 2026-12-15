@@ -38,6 +38,31 @@ mkdir -p "$DEST"
 cd "$TMP"
 for p in "${LIBS[@]}"; do apt-get download "$p" >/dev/null 2>&1 || true; done
 for f in *.deb; do [[ -e "$f" ]] && dpkg -x "$f" "$ROOT/.pw-libs" 2>/dev/null; done
+# Workspace snapshots keep regular files but drop symlinks, which leaves every
+# libfoo.so.N soname link missing and the loader unable to find the library
+# (the .so.N.M.P file is there; the name the binary asks for is not). Recreate
+# all soname links after every extraction.
+python3 - "$DEST" <<'LINKS'
+import os, re, sys, glob
+dest = sys.argv[1]
+os.chdir(dest)
+created = 0
+for f in glob.glob('*.so.*'):
+    if os.path.islink(f):
+        continue
+    m = re.match(r'^(.*\.so)\.(\d+)(\.\d+)*$', f)
+    if not m:
+        continue
+    base, parts = m.group(1), f.split('.so.')[1].split('.')
+    acc = base
+    for i, p in enumerate(parts):
+        acc += '.' + p
+        if not os.path.exists(acc) and not os.path.islink(acc):
+            os.symlink(f, acc)
+            created += 1
+print(f'soname links: {created} recreated')
+LINKS
+
 if [[ -f "$DEST/libnss3.so" ]]; then
   echo "PW_DEPS_OK — libraries unpacked into .pw-libs/"
   echo "Run browser tests with: LD_LIBRARY_PATH=$ROOT/.pw-libs/usr/lib/x86_64-linux-gnu npm run test:matrix"

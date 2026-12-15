@@ -19,7 +19,8 @@
     "test:matrix": "node tests/matrix_full.mjs",
     "test:stress": "node tests/deep_stress.mjs && node tests/ui_stress_e2e.mjs",
     "test:latency": "node tests/interaction_latency.mjs",
-    "verify": "tsc --noEmit && vitest run && npm run build"
+    "verify": "tsc --noEmit && vitest run && npm run build",
+    "test:pwa": "node tests/pwa_offline_e2e.mjs"
   },
   "dependencies": {
     "@audio/decode-aac": "^1.6.0",
@@ -34,7 +35,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
-    "playwright": "^1.49.1",
+    "playwright": "1.49.1",
     "typescript": "^5.6.3",
     "vite": "^6.0.3",
     "vitest": "^2.1.8"

@@ -172,6 +172,37 @@ for (const engine of ENGINES) {
         bad(name, String(e?.message || e).slice(0, 200));
       }
     }
+
+    // Audit V-19: the now-playing region must be a real <button> with an
+    // accessible name (a clickable div is invisible to Tab, Enter/Space and
+    // screen readers), and Like must be a SIBLING — never a button inside a
+    // button, which is invalid HTML and drops one of the two controls out of
+    // the accessibility tree in some engines.
+    const v19 = 'player bar open action is keyboard-semantic';
+    try {
+      await page.evaluate(() => { location.hash = '/'; });
+      await page.waitForSelector('.pb-left', { timeout: 8000 });
+      const sem = await page.evaluate(() => {
+        const open = document.querySelector('.pb-left .pb-open');
+        const like = document.querySelector('.pb-left button[aria-label="Like"], .pb-left button[aria-label="Unlike"]');
+        return {
+          isButton: !!open && open.tagName === 'BUTTON',
+          name: (open && open.getAttribute('aria-label')) || '',
+          // Like only exists while a track is loaded; when present it must be
+          // a sibling of the open button, never nested inside it.
+          likeOutside: !like || !like.closest('.pb-open'),
+          nested: !!open && !!open.querySelector('button'),
+        };
+      });
+      if (sem.isButton && sem.name && sem.likeOutside && !sem.nested) {
+        ok(v19, `aria-label "${sem.name.slice(0, 48)}"`);
+      } else {
+        bad(v19, JSON.stringify(sem));
+      }
+    } catch (e) {
+      bad(v19, String(e?.message || e).slice(0, 200));
+    }
+
     await ctx.close();
   } catch (e) {
     bad(`${engine} run`, String(e?.message || e).slice(0, 300));

@@ -31,9 +31,14 @@ describe('mergeTombstones', () => {
     expect(m['track:a']).toBe(NOW - 200);
     expect(m['track:b']).toBe(NOW - 500);
   });
-  it('prunes tombstones older than 90 days', () => {
-    const m = mergeTombstones({ 'track:old': NOW - 100 * 86400000, 'track:new': NOW - 86400000 }, {}, NOW);
-    expect(m['track:old']).toBeUndefined();
+  it('keeps deletions for 180 days (N-02: a 120-day-offline device must not resurrect), prunes beyond', () => {
+    const m = mergeTombstones({
+      'track:offline120d': NOW - 120 * 86400000, // survives: was pruned at 90d before N-02
+      'track:expired': NOW - 200 * 86400000,     // beyond the documented 180-day window
+      'track:new': NOW - 86400000,
+    }, {}, NOW);
+    expect(m['track:offline120d']).toBeTruthy();
+    expect(m['track:expired']).toBeUndefined();
     expect(m['track:new']).toBeTruthy();
   });
 });

@@ -17,6 +17,7 @@ import {
   type ServerPlaylistSummary,
 } from '../lib/mediaserver';
 import { toast } from '../state/toast';
+import ArtImg from '../components/ArtImg';
 
 export default function LibraryPage() {
   const lib = useLibrary();
@@ -271,7 +272,7 @@ export default function LibraryPage() {
       {tab === 'albums' && (
         albums.length ? <div className="card-grid">{albums.map((a) => (
           <div key={a.title + a.artist} className="card" data-ctx-entity-kind="album" data-ctx-entity-title={a.title} data-ctx-entity-sub={a.artist} data-ctx-entity-thumb={a.thumbnail || ''} onClick={() => player.playTracks(library.getTracks(a.ids))}>
-            <div className="card-art-wrap"><img className="card-art" src={a.thumbnail || './vinyl.svg'} alt="" loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.title}</div><div className="card-sub">{a.artist}</div>
+            <div className="card-art-wrap"><ArtImg className="card-art" src={a.thumbnail} loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} /></div><div className="card-title">{a.title}</div><div className="card-sub">{a.artist}</div>
           </div>
         ))}</div> : <div className="empty"><Disc3 size={36} /><div>Albums from artists you listen to appear here as you save and play their music.</div></div>
       )}
@@ -294,7 +295,7 @@ export default function LibraryPage() {
           >
             <div className="card-art-wrap" style={{ borderRadius: '50%' }}>
               {a.thumbnail
-                ? <img className="card-art" src={a.thumbnail} alt="" loading="lazy" decoding="async" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
+                ? <ArtImg className="card-art" src={a.thumbnail} loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
                 : <img className="card-art" src="./vinyl.svg" alt="" loading="lazy" />}
             </div>
             <div className="card-title">{a.name}</div>

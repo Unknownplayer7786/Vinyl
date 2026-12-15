@@ -8,6 +8,7 @@ import TrackRow from '../components/TrackRow';
 import { shuffleArray, plural, formatDurationLong } from '../lib/format';
 import { pinTracksOffline } from '../lib/offlineVault';
 import { toast } from '../state/toast';
+import ArtImg from '../components/ArtImg';
 
 export default function AlbumPage({ id }: { id: string }) {
   const [data, setData] = useState<{ title: string; author: string; thumbnail?: string; tracks: Track[] } | null>(null);
@@ -25,7 +26,7 @@ export default function AlbumPage({ id }: { id: string }) {
   return (
     <div>
       <div className="detail-header">
-        <img className="detail-art" src={data.thumbnail || './vinyl.svg'} alt="" />
+        <ArtImg className="detail-art" src={data.thumbnail} alt="" />
         <div className="detail-info">
           <div className="badge accent">Album</div>
           <h1>{data.title}</h1>

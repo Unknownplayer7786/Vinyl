@@ -8,7 +8,7 @@ import { useLibrary } from '../state/library';
 import { useSettings, library } from '../state/library';
 import { player } from '../player/controller';
 import { COUNTRIES, SB_CATEGORIES } from '../lib/defaults';
-import { downloadBackup, inspectBackup, clearFiles, storageEstimate } from '../lib/storage';
+import { downloadBackup, inspectBackup, clearFiles, storageEstimate, idbHealthy } from '../lib/storage';
 import { clearApiCache } from '../lib/api';
 import { clearLyricsCache } from '../lib/lyrics';
 import { clearSbCache } from '../lib/sponsorblock';
@@ -92,6 +92,8 @@ export default function Settings() {
   const [lfmPassword, setLfmPassword] = useState('');
   const [lfmBusy, setLfmBusy] = useState(false);
   React.useEffect(() => { storageEstimate().then((e) => setUsage(e.usage)); }, []);
+  const [durable, setDurable] = React.useState<boolean | null>(null);
+  React.useEffect(() => { setDurable(idbHealthy()); }, []);
   const set = library.updateSettings.bind(library);
   const connectLastFm = async () => {
     setLfmBusy(true);
@@ -434,12 +436,26 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Database size={17} /> Storage & backup</h3>
         <Row label="Browser storage used"><span className="badge">{(usage / 1048576).toFixed(1)} MB</span></Row>
+        <Row
+          label="Offline audio durability"
+          desc={durable === false
+            ? 'This browser is blocking IndexedDB: imported audio lives in memory only and is lost when the tab closes.'
+            : 'Imported audio is written to IndexedDB and survives reloads and restarts.'}
+        >
+          <span className={`badge${durable === false ? ' danger' : ''}`}>{durable === null ? '…' : durable ? 'Durable' : 'Memory only'}</span>
+        </Row>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
           <button className="btn secondary" onClick={() => { downloadBackup(library.exportBackup()); toast('Backup exported', 'success'); }}><Download size={15} /> Export backup</button>
           <button className="btn secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import backup</button>
           <input ref={fileRef} type="file" accept="application/json" hidden tabIndex={-1} aria-hidden="true" onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
           <button className="btn ghost" onClick={async () => { await clearFiles(); toast('Offline audio cache cleared', 'success'); storageEstimate().then((e) => setUsage(e.usage)); }}><Trash2 size={15} /> Clear offline cache</button>
         </div>
+        {/* iOS: Safari evicts script-writable storage (IndexedDB included) after
+            7 days without a visit — the one platform where this library can
+            vanish while nothing is wrong. Say it where the backup button is. */}
+        <p style={{ marginTop: 10, fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.55 }}>
+          On iPhone and iPad, Safari may clear this site’s data after 7 days without a visit. If Vinyl lives there, export a backup every few weeks.
+        </p>
       </div>
 
       <div className="settings-section">
