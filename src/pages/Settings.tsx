@@ -177,7 +177,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
-        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC.">
+        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. FLAC comes from community lossless mirrors — coverage varies by song and mirror, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served).">
           <Toggle
             checked={s.preferLossless && !s.lowDataMode}
             onChange={(v) => {
@@ -189,7 +189,7 @@ export default function Settings() {
         <Row label="Adaptive network quality" info={`When ON, a weak link or a buffer dip drops the next song to JioSaavn and goes back to FLAC when speed recovers. When OFF, Vinyl only leaves FLAC if that song is not in the lossless catalogue — never because of speed. Now: ${net.reason}`}>
           <Toggle checked={s.adaptiveQuality} onChange={(v) => set({ adaptiveQuality: v })} />
         </Row>
-        <Row label="FLAC tier" info="CD Lossless (16-bit / 44.1 kHz) starts fastest and is audibly identical. Hi-Res Max (24-bit / up to 192 kHz) is the largest file and buffers the most.">
+        <Row label="FLAC tier" info="CD Lossless (16-bit / 44.1 kHz) starts fastest and is audibly identical to the original master. Hi-Res Max (24-bit / up to 192 kHz) is the largest file and buffers the most. Tiers are only offered when a mirror reports that format for the song — this is not a guarantee that every song has a mirror.">
           <select className="select" value={s.losslessQuality} onChange={(e) => set({ losslessQuality: e.target.value as 'lossless' | 'hires' })}>
             <option value="lossless">CD Lossless (16-bit / 44.1 kHz · Zero-buffer)</option>
             <option value="hires">Hi-Res Max (24-bit / up to 192 kHz)</option>

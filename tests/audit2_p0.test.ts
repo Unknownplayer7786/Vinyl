@@ -157,6 +157,9 @@ describe('Listen Together packet guard (V-13/V-14)', () => {
       expect(guardTrack(baseTrack({ duration: -5 }))).toBeNull();
       expect(guardTrack(baseTrack({ duration: 999999 }))).toBeNull();
       expect(guardTrack(baseTrack({ source: 'evil' as Track['source'] }))).toBeNull();
+      // Saavn-rescued catalogue hits carry a truthful 'saavn' source now (F-07)
+      // and must stay valid room payload alongside the other public sources.
+      expect(guardTrack(baseTrack({ source: 'saavn' as Track['source'] }))).not.toBeNull();
     });
 
     it('bounds queue length and drops malformed members', () => {

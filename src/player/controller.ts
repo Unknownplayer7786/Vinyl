@@ -431,6 +431,9 @@ class PlayerController {
       steps.push({ skipLossless: true, skipSaavn: true });
     } else if (failedTier === 'saavn') {
       steps.push({ skipLossless: true, skipSaavn: true });
+    } else if (failedTier === 'piped') {
+      // One fresh Piped/Invidious resolve (URLs expire), then the embed.
+      steps.push({ skipLossless: true, skipSaavn: true });
     }
     for (const step of steps) {
       try {
@@ -736,7 +739,12 @@ class PlayerController {
       if (!track || this.state.engine !== 'audio') return;
       const cached = this.resolvedCache.get(track.id);
       const resumeAt = Math.max(0, Number(e.time) || this.engineTime());
-      if (track.source === 'youtube' && (cached?.tier === 'lossless' || cached?.tier === 'saavn')) {
+      // Recovery follows the ACTIVE resolved tier for any public-source track
+      // (audit F-06): Piped/Invidious/Audius/Jamendo stalls enter the same
+      // bounded path; private media-server tracks never silently switch.
+      const recoverableTier = cached && (cached.tier === 'lossless' || cached.tier === 'saavn' || cached.tier === 'piped');
+      const privateSource = track.source === 'subsonic' || track.source === 'jellyfin' || track.source === 'local';
+      if (recoverableTier && !privateSource) {
         // The URL that just died must never be handed back by the sourcing
         // cache. Dropping it here means the recovery re-resolves a *fresh* URL
         // from the same tier; if the provider keeps failing, the next attempt
@@ -787,13 +795,15 @@ class PlayerController {
       const token = this.playToken;
       const track = this.state.current;
       if (!track) return;
-      if (this.state.engine === 'audio' && track.source === 'youtube') {
+      if (this.state.engine === 'audio') {
         const cached = this.resolvedCache.get(track.id);
         const resumeAt = Math.max(0, (this.state.time || this.audio.getTime() || 0) - 0.15);
         this.audio.stop();
         const altId = this.altIds.get(track.id);
         (async () => {
-          if (cached?.tier === 'lossless' || cached?.tier === 'saavn') {
+          const errRecoverable = cached && (cached.tier === 'lossless' || cached.tier === 'saavn' || cached.tier === 'piped');
+          const errPrivate = track.source === 'subsonic' || track.source === 'jellyfin' || track.source === 'local';
+          if (errRecoverable && !errPrivate) {
             const recovered = await this.escalateDirectFallback(cached.tier, track, altId, token, resumeAt > 1 ? resumeAt : 0);
             if (recovered) return;
           }

@@ -323,7 +323,7 @@ async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
             album: it.album?.name ? decodeHtml(String(it.album.name)) : undefined,
             duration: dur,
             thumbnail: art,
-            source: 'youtube',
+            source: 'saavn',
             url: String(bestDl).replace(/^http:\/\//i, 'https://'),
             mime: 'audio/mp4',
           };
@@ -660,19 +660,29 @@ async function resolveLosslessVerified(
   // the healthy one has already answered. Results land in `shelves` as they
   // arrive and the gather stops at a wall clock, keeping whatever is in hand.
   const shelves: { base: string; items: any[] }[] = [];
+  // Outcome accounting (audit F-04): a wall-clock abandon or a transport
+  // error is NOT proof the song is absent — only a gather where every query
+  // completed successfully with no match earns a 30-minute catalogue miss.
+  let okRuns = 0;
+  let errRuns = 0;
+  let pendingRuns = 0;
   const runs = catalogues.flatMap((base) => queries.map(async (qq: string) => {
+    pendingRuns += 1;
     try {
       const data = await fetchJSON(`${base}/search?q=${encodeURIComponent(qq)}&quality=${qTier}`, SEARCH_BUDGET_MS);
       noteSuccess(`lossless:${base.replace(/\/c$/, '')}`);
+      okRuns += 1;
       const items = Array.isArray(data?.tracks) ? data.tracks : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
       if (items.length) shelves.push({ base, items });
-    } catch { /* a slow or dead variant costs nothing — others are in flight */ }
+    } catch { errRuns += 1; /* a slow or dead variant costs nothing — others are in flight */ }
+    finally { pendingRuns -= 1; }
   }));
   await Promise.race([
     Promise.allSettled(runs),
     new Promise((r) => setTimeout(r, GATHER_WALL_MS)),
   ]);
   const searches = shelves.slice();
+  const catalogueDefinitive = pendingRuns === 0 && errRuns === 0 && okRuns === runs.length;
 
   type Cand = { id: string; base: string; directUrl?: string };
   const seen = new Set<string>();
@@ -709,30 +719,47 @@ async function resolveLosslessVerified(
           }
           if (!rawUrl || meta?.encrypted === true || meta?.manifest === 'dash' || meta?.manifest === 'hls') return null;
           if (meta?.format && !/flac|alac|wav|x-flac/i.test(String(meta.format))) return null;
-          // The verification that was missing: this is where a 401 / 404 / JSON
-          // error body is caught instead of being cached as a success.
-          const kind = await probeAudioUrl(rawUrl, Math.min(4200, Math.max(700, remaining())), fetch);
-          if (kind === 'flac' || kind === 'mp4' || kind === 'ogg') {
-            return { cand: c, rawUrl, meta, kind };
+          // Probe the exact URL that will be played (the proxy rewrote it),
+          // not the raw upstream (audit F-01).
+          const finalUrl = proxied(rawUrl);
+          const corsReadable = isLosslessCorsSafe(finalUrl, c.base, ctx.customProxy);
+          if (corsReadable) {
+            // The verification that was missing: this is where a 401 / 404 /
+            // JSON error body is caught instead of being cached as a success.
+            const kind = await probeAudioUrl(finalUrl, Math.min(4200, Math.max(700, remaining())), fetch);
+            if (kind === 'flac' || kind === 'mp4' || kind === 'ogg' || kind === 'wav') {
+              return { cand: c, rawUrl: finalUrl, meta, kind, probed: true };
+            }
+            return null;
           }
-          return null;
+          // Non-CORS URL: fetch can never read it, but a cross-origin <audio>
+          // deck can still play it. Rejecting here would kill playable FLAC
+          // (e.g. NetEase CDN) before the deck ever sees it. Accept on the
+          // catalogue's format metadata; the deck's error event is the
+          // validation path, and the label never claims byte-verified depth.
+          const fmt = String(meta?.format || (c.directUrl ? 'flac' : ''));
+          if (!/flac|alac|wav|x-flac/i.test(fmt)) return null;
+          return { cand: c, rawUrl: finalUrl, meta, kind: /wav/i.test(fmt) ? 'wav' : 'flac', probed: false };
         } catch {
           return null;
         }
       }),
     );
-    const winner = results.find(Boolean) as { cand: Cand; rawUrl: string; meta: any; kind: string } | undefined;
+    const winner = results.find(Boolean) as { cand: Cand; rawUrl: string; meta: any; kind: string; probed: boolean } | undefined;
     if (winner) {
       groupAbort.abort();
-      const finalUrl = proxied(winner.rawUrl);
+      const finalUrl = winner.rawUrl;
       rememberVerified(track.id, winner.cand.id);
       const good = winner.kind === 'flac';
+      const mime = good ? 'audio/flac' : winner.kind === 'mp4' ? 'audio/mp4' : winner.kind === 'wav' ? 'audio/wav' : 'audio/ogg';
       return {
         url: finalUrl,
-        mime: good ? 'audio/flac' : winner.kind === 'mp4' ? 'audio/mp4' : 'audio/ogg',
+        mime,
         bitrate: Number(winner.meta?.bitrate) || (qTier === 'hires' ? 2304000 : 1050000),
         source: good ? 'FLAC' : 'Hi-quality',
-        label: good ? formatLosslessLabel(winner.meta) : 'Hi-quality · lossless unavailable',
+        // Byte-probed results may advertise measured depth; a catalogue-only
+        // accept (non-CORS deck path) keeps the claim generic (audit F-13).
+        label: good ? (winner.probed ? formatLosslessLabel(winner.meta) : 'FLAC · Lossless') : 'Hi-quality · lossless unavailable',
         corsSafe: isLosslessCorsSafe(finalUrl, winner.cand.base, ctx.customProxy),
         tier: 'lossless',
       } satisfies ResolvedStream;
@@ -740,9 +767,14 @@ async function resolveLosslessVerified(
     if (remaining() <= 250) break;
   }
 
-  // 3. Nothing playable. This is a *song* fact, not a mirror failure — so the
-  //    mirror keeps its health and only this query is remembered as a miss.
-  streamSession.noteMiss(`lossless:${q}`);
+  // 3. Nothing playable. A catalogue miss may only be cached when EVERY
+  //    search completed successfully and returned no match (audit F-04):
+  //    a timeout, CORS failure or outage is a transient error, not absence,
+  //    and candidates whose stream probes failed are a provider problem —
+  //    neither earns the 30-minute definitive-miss TTL.
+  if (catalogueDefinitive && ordered.length === 0) {
+    streamSession.noteMiss(`lossless:${q}`);
+  }
   return null;
 }
 
@@ -930,7 +962,20 @@ const startupCalib: StartupCalibration = {
 };
 
 const prewarmedStreams = new Map<string, { at: number; promise: Promise<ResolvedStream | null> }>();
-const PREWARM_TTL_MS = 8 * 60_000;
+// Never outlive the resolved-URL cache (5 min): a prewarm hit older than the
+// underlying signed URL would hand the deck a dead link (audit F-05).
+const PREWARM_TTL_MS = 5 * 60_000;
+
+/** Config signature: quality / data mode / proxy / tier prefs invalidate prewarms. */
+function prewarmConfigKey(): string {
+  return [
+    ctx.lowDataMode ? 'ld' : 'n',
+    ctx.losslessQuality || '',
+    ctx.customProxy || '',
+    ctx.preferLossless ? 'pl' : '-',
+    ctx.adaptiveQuality ? 'aq' : '-',
+  ].join('|');
+}
 
 function isMobileClient(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -1066,7 +1111,10 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
 export function prewarmTrackStream(track: Track): Promise<ResolvedStream | null> {
   if (!track?.id || track.source === 'local') return Promise.resolve(null);
   const now = Date.now();
-  const existing = prewarmedStreams.get(track.id);
+  // The key carries the resolver configuration, so flipping quality, low-data
+  // mode, proxy or lossless prefs can never reuse a stale prewarm (F-05).
+  const key = `${track.id}::${prewarmConfigKey()}`;
+  const existing = prewarmedStreams.get(key);
   if (existing && now - existing.at < PREWARM_TTL_MS) return existing.promise;
   // Prune stale entries so map stays tiny
   if (prewarmedStreams.size > 48) {
@@ -1075,7 +1123,7 @@ export function prewarmTrackStream(track: Track): Promise<ResolvedStream | null>
     }
   }
   const p = resolveDirectAudioInternal(track).catch(() => null);
-  prewarmedStreams.set(track.id, { at: now, promise: p });
+  prewarmedStreams.set(key, { at: now, promise: p });
   return p;
 }
 

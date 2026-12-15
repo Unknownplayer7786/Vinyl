@@ -117,3 +117,41 @@ describe('query variants', () => {
     expect(losslessQueryVariants(t)[0]).toBe(buildLosslessQuery(t));
   });
 });
+
+describe('sniff/probe hardening (second-pass review F-02/F-03)', () => {
+  it('reads MP4 ftyp at offset 4, where ISO-BMFF puts it (F-02)', () => {
+    // bytes 0-3 = box size, 4-7 = 'ftyp'. The old check looked at offset 1
+    // and could never match, so MP4 responses were mislabelled 'unknown'.
+    expect(sniffAudioKind(flac(0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70))).toBe('mp4');
+  });
+
+  it('recognises RIFF/WAVE at its real offsets', () => {
+    const wav = flac(0x52, 0x49, 0x46, 0x46, 0x24, 0x08, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45);
+    expect(sniffAudioKind(wav)).toBe('wav');
+    // RIFF without WAVE (e.g. an AVI) is not audio.
+    expect(sniffAudioKind(flac(0x52, 0x49, 0x46, 0x46, 0x24, 0x08, 0x00, 0x00, 0x41, 0x56, 0x49, 0x20))).toBe('unknown');
+  });
+
+  it('asks for a byte range and reads a single bounded chunk (F-03)', async () => {
+    let seen: RequestInit | undefined;
+    const fake = (async (_url: string, init?: RequestInit) => {
+      seen = init;
+      return new Response(flac(0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22, 1, 2, 3, 4), { status: 206 });
+    }) as unknown as typeof fetch;
+    expect(await probeAudioUrl('https://mirror/x.flac', 500, fake)).toBe('flac');
+    const headers = (seen?.headers || {}) as Record<string, string>;
+    expect(headers.Range || headers.range).toBe('bytes=0-63');
+  });
+
+  it('rejects a JSON error body even when it arrives with a 2xx status (F-03)', async () => {
+    const body = new TextEncoder().encode('{"error":"SESSION_REQUIRED"}');
+    const fake = (async () => new Response(body, { status: 206 })) as unknown as typeof fetch;
+    expect(await probeAudioUrl('https://mirror/x.flac', 500, fake)).toBe('unknown');
+  });
+
+  it('recognises MP4 audio served by a 2xx probe', async () => {
+    const body = flac(0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70);
+    const fake = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+    expect(await probeAudioUrl('https://mirror/x.m4a', 500, fake)).toBe('mp4');
+  });
+});

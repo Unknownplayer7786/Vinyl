@@ -1,4 +1,4 @@
-export type SourceKind = 'youtube' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin';
+export type SourceKind = 'youtube' | 'saavn' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin';
 export type MediaServerKind = 'subsonic' | 'jellyfin';
 export type EngineKind = 'audio' | 'youtube' | 'none';
 export type RepeatMode = 'off' | 'all' | 'one';

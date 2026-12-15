@@ -247,32 +247,74 @@ export function losslessQueryVariants(track: Track): string[] {
  * A JSON/HTML body is a rejection no matter what content-type claims (the CDN
  * serves FLAC as `audio/mpeg`, so headers are useless here too).
  */
-export function sniffAudioKind(bytes: Uint8Array): 'flac' | 'mp3' | 'ogg' | 'mp4' | 'unknown' {
+export type AudioKind = 'flac' | 'mp3' | 'ogg' | 'mp4' | 'wav' | 'unknown';
+
+/**
+ * Bytes needed for every signature: RIFF/WAVE needs offset 8-11, ISO-BMFF
+ * needs the `ftyp` marker at offset 4-7.
+ */
+export const PROBE_MAX_BYTES = 64;
+
+export function sniffAudioKind(bytes: Uint8Array): AudioKind {
   if (!bytes || bytes.length < 4) return 'unknown';
   const tag = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
   if (tag === 'fLaC') return 'flac';
+  if (tag === 'RIFF' && bytes.length >= 12) {
+    const wave = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (wave === 'WAVE') return 'wav';
+  }
   if (tag.startsWith('ID3')) return 'mp3';
   if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return 'mp3';
   if (tag === 'OggS') return 'ogg';
-  if (tag.slice(1) === 'ftyp') return 'mp4';
+  // ISO-BMFF: 4-byte box size, `ftyp` marker at bytes 4-7. The previous
+  // `tag.slice(1) === 'ftyp'` compared three characters against four and
+  // could never pass, so every MP4/M4A candidate was rejected as unknown.
+  if (bytes.length >= 8) {
+    const box = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+    if (box === 'ftyp') return 'mp4';
+  }
   return 'unknown';
 }
 
-/** Resolve (or reject) a candidate by asking the network for its first bytes. */
+/**
+ * Resolve (or reject) a candidate from its first bytes.
+ *
+ * Bounded by design: `Range: bytes=0-63` is requested, the response stream is
+ * read at most once and cancelled immediately — a server that ignores Range
+ * and answers 200 with the whole track never gets buffered (audit F-03).
+ * Non-2xx (401/403/404/5xx) and JSON/HTML error bodies sniff to `unknown`.
+ */
 export async function probeAudioUrl(
   url: string,
   timeoutMs = 5000,
   fetchImpl: typeof fetch = fetch,
-): Promise<'flac' | 'mp3' | 'ogg' | 'mp4' | 'unknown'> {
+): Promise<AudioKind> {
   if (!/^https?:\/\//i.test(url)) return 'unknown';
   try {
     const res = await fetchImpl(url, {
-      headers: { Range: 'bytes=0-3' },
+      headers: { Range: `bytes=0-${PROBE_MAX_BYTES - 1}` },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return 'unknown';
-    const buf = new Uint8Array(await res.arrayBuffer());
-    return sniffAudioKind(buf);
+    let buf: Uint8Array;
+    if (res.body && typeof (res.body as any).getReader === 'function') {
+      const reader = (res.body as any).getReader() as ReadableStreamDefaultReader<Uint8Array>;
+      const { value, done } = await reader.read();
+      buf = done || !value ? new Uint8Array(0) : value.subarray(0, PROBE_MAX_BYTES);
+      try { await reader.cancel(); } catch { /* stream already closed */ }
+    } else {
+      // Environments (and test doubles) without streams: bound the copy.
+      const ab = await res.arrayBuffer();
+      buf = new Uint8Array(ab).subarray(0, PROBE_MAX_BYTES);
+    }
+    if (!buf.length) return 'unknown';
+    const kind = sniffAudioKind(buf);
+    if (kind === 'unknown' && buf.length >= 1) {
+      const head = String.fromCharCode(buf[0], buf.length > 1 ? buf[1] : 0, buf.length > 2 ? buf[2] : 0, buf.length > 3 ? buf[3] : 0).trim();
+      // A 200 that is really JSON/HTML (error page, API envelope) is not audio.
+      if (head.startsWith('{') || head.startsWith('[') || head.startsWith('<')) return 'unknown';
+    }
+    return kind;
   } catch {
     return 'unknown';
   }

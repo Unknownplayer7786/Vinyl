@@ -33,7 +33,7 @@ export const MAX_QUEUE = 50;
 export const MAX_CLOCK_SKEW = 24 * 3600 * 1000; // sentAt more than a day off = garbage
 const MAX_TRACK_SECS = 24 * 3600; // longest accepted track: 24 h (audiobook-scale)
 
-const SOURCES = new Set(['youtube', 'local', 'audius', 'jamendo', 'subsonic', 'jellyfin']);
+const SOURCES = new Set(['youtube', 'saavn', 'local', 'audius', 'jamendo', 'subsonic', 'jellyfin']);
 const URL_SCHEMES = /^(https?:|idb:)/i;
 const THUMB_SCHEMES = /^(https?:|idb:|data:image\/)/i;
 
