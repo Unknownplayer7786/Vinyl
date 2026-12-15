@@ -214,6 +214,7 @@ class LibraryStore {
   // ---- history / stats ----
   recordPlay(track: Track, seconds: number, meta?: { duration?: number; completed?: number }) {
     if (seconds < 3) return;
+    if (this.state.settings.sessionPrivate) return; // private session: taste learns nothing
     const entry: HistoryEntry = {
       trackId: track.id, at: Date.now(), seconds,
       duration: meta?.duration, completed: meta?.completed, skipped: false,
@@ -239,6 +240,7 @@ class LibraryStore {
    * survive a pause, a tab switch or a closed window.
    */
   recordListen(track: Track, s: { at: number; seconds: number; duration?: number; completed?: number; skipped?: boolean }) {
+    if (this.state.settings.sessionPrivate) return;
     if (!s.at || s.seconds < 1) return;
     // The user wiped their listening data while this song was playing: the
     // session that is still running must not immediately put itself back.
@@ -269,6 +271,7 @@ class LibraryStore {
     this.set({ history, stats: { ...this.state.stats, [track.id]: stat } });
   }
   recordSkip(track: Track, seconds: number, duration: number) {
+    if (this.state.settings.sessionPrivate) return;
     const entry: HistoryEntry = {
       trackId: track.id, at: Date.now(), seconds, duration,
       completed: duration > 0 ? Math.min(1, seconds / duration) : 0, skipped: true,

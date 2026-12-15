@@ -94,6 +94,7 @@ export const DEFAULT_SETTINGS: Settings = {
   marquee: true,
   personalization: true,
   timeOfDayBar: true,
+  sessionPrivate: false,
   tasteHalfLifeDays: 21,
   discoveryIntensity: 0.5,
   mixRefreshMinutes: 1,

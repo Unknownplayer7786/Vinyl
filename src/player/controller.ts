@@ -476,6 +476,7 @@ class PlayerController {
     const index = clamp(startIndex, 0, tracks.length - 1);
     this.errorCount = 0;
     this.set({ queue: tracks, index, current: tracks[index], error: null });
+    this.queueInsertCursor = null;
     this.saveQueue();
     this.prewarmQueueEntry(tracks[index + 1]?.id);
     await this.playCurrent(0, 'user');
@@ -512,6 +513,8 @@ class PlayerController {
 
     const track = this.state.current;
     if (!track) return;
+    // A new song starts a fresh add-run: prioritised adds target index+1 again.
+    this.queueInsertCursor = null;
     // Loudness album continuity (LastWave parity): same album keeps the gain,
     // a new album or 'track' mode re-clamps to unity.
     this.audio.setLoudnessTrack(track.album ? `${track.album}|${track.artist}` : `${track.id}`);
@@ -1019,16 +1022,27 @@ class PlayerController {
   setShuffle(on: boolean) { this.set({ shuffle: on }); this.shuffleSeed = []; saveJSON('shuffle', on); }
   setRepeat(mode: RepeatMode) { this.set({ repeat: mode }); saveJSON('repeat', mode); }
 
+  /** Where successive prioritised adds land, so A then B plays A, B (FIFO). */
+  private queueInsertCursor: number | null = null;
+
   addToQueue(tracks: Track[]) {
     if (!tracks.length) return;
     library.addTracks(tracks);
     if (!this.state.queue.length || !this.state.current) {
       this.set({ queue: tracks.slice(), index: 0, current: tracks[0] });
+      this.queueInsertCursor = null;
     } else {
-      this.set({ queue: [...this.state.queue, ...tracks] });
+      // Prioritised adds: land directly after the current song so they play
+      // the moment it finishes, before the rest of the queue continues.
+      const q = this.state.queue.slice();
+      let at = this.queueInsertCursor;
+      if (at == null || at <= this.state.index || at > q.length) at = this.state.index + 1;
+      q.splice(at, 0, ...tracks);
+      this.queueInsertCursor = at + tracks.length;
+      this.set({ queue: q });
     }
     this.saveQueue();
-    toast(`Added ${tracks.length} to queue`, 'success');
+    toast(`Added ${tracks.length} to queue — plays after this song`, 'success');
   }
   playNext(tracks: Track[]) {
     if (!tracks.length) return;
@@ -1039,6 +1053,7 @@ class PlayerController {
     }
     const q = this.state.queue.slice();
     q.splice(this.state.index + 1, 0, ...tracks);
+    this.queueInsertCursor = this.state.index + 1 + tracks.length;
     this.set({ queue: q });
     this.saveQueue();
     toast(`Playing next: ${tracks[0]?.title || ''}`, 'success');

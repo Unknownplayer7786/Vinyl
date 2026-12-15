@@ -3,6 +3,7 @@ import { Search as SearchIcon, Music2, Disc3, User, ListMusic, Video, Clock, Rad
 import { useRoute, navigate } from '../state/router';
 import { useLibrary, library } from '../state/library';
 import { search, prewarmSearchTracks } from '../lib/api';
+import { parseSearchOperators, hasOperators, matchesOperators, operatorChips } from '../lib/searchOperators';
 import { audiusSearch, audiusTrending, jamendoSearch, jamendoTrending } from '../lib/openmusic';
 import { isMediaServerConfigured, searchMediaServer } from '../lib/mediaserver';
 import type { SearchFilter, SearchResult, Track } from '../lib/types';
@@ -54,10 +55,11 @@ export default function Search() {
       if (!q.trim()) { setResults([]); setLoading(false); return; }
       setLoading(true); setError(null);
       library.addSearchHistory(q);
-      search(q, filter)
+      const ops = parseSearchOperators(q);
+      search(ops.providerQuery, filter)
         .then((r) => {
           if (cancelled) return;
-          setResults(r);
+          setResults(hasOperators(ops) ? r.filter((x) => !x.track || matchesOperators(x.track, ops)) : r);
           setLoading(false);
           if (filter === 'songs' || filter === 'videos') {
             const topTracks = r.map((x) => x.track).filter((t): t is Track => Boolean(t));
@@ -176,12 +178,13 @@ export default function Search() {
   }
 
   const songs = results.filter((r) => r.track);
+  const ops = parseSearchOperators(q);
   const playAll = () => player.playTracks(songs.map((r) => r.track!));
 
   return (
     <div>
       <div className="page-header">
-        <div><h1 className="page-title">Results for “{q}”</h1><div className="page-sub">{results.length} results · {filter}</div></div>
+        <div><h1 className="page-title">Results for “{q}”</h1><div className="page-sub">{results.length} results · {filter}{hasOperators(ops) ? ` · ${operatorChips(ops).join(' · ')}` : ''}</div></div>
         {songs.length > 0 && <button className="btn" onClick={playAll}>Play all</button>}
       </div>
       {sourceBar}

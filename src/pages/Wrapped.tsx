@@ -43,7 +43,8 @@ export default function Wrapped() {
   const thisYear = new Date().getFullYear();
   const [year, setYear] = useState(thisYear);
 
-  const wrapped = useMemo(() => buildWrapped(lib.history, lib.tracks, year), [lib.history, lib.tracks, year]);
+  const [month, setMonth] = useState<number | null>(null);
+  const wrapped = useMemo(() => buildWrapped(lib.history, lib.tracks, year, month ?? undefined), [lib.history, lib.tracks, year, month]);
   const years = useMemo(() => {
     const seen = new Set<number>();
     for (const h of lib.history) seen.add(new Date(h.at).getFullYear());
@@ -63,20 +64,28 @@ export default function Wrapped() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">{year} in sound</h1>
-          <div className="page-sub">Your year, computed from plays stored on this device.</div>
+          <h1 className="page-title">{wrapped.periodLabel} in sound</h1>
+          <div className="page-sub">Computed from plays stored on this device — a full year, or any single month.</div>
         </div>
         <div className="chips">
           {years.map((y) => (
-            <button key={y} className={`chip ${year === y ? 'active' : ''}`} onClick={() => setYear(y)}>{y}</button>
+            <button key={y} className={`chip ${year === y ? 'active' : ''}`} onClick={() => { setYear(y); setMonth(null); }}>{y}</button>
           ))}
         </div>
+      </div>
+
+      {/* Monthly Recap: same engine, narrowed to one month. */}
+      <div className="chips" style={{ marginBottom: 14, overflowX: 'auto', flexWrap: 'nowrap', paddingBottom: 4 }}>
+        <button className={`chip ${month === null ? 'active' : ''}`} onClick={() => setMonth(null)}>Full year</button>
+        {['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m, i) => (
+          <button key={m} className={`chip ${month === i ? 'active' : ''}`} onClick={() => setMonth(i)}>{m}</button>
+        ))}
       </div>
 
       {wrapped.isEmpty ? (
         <div className="empty">
           <Sparkles size={26} style={{ opacity: 0.6 }} />
-          <div>No plays recorded in {year} yet — your year in sound starts with the next song.</div>
+          <div>No plays recorded in {wrapped.periodLabel} yet — it starts with the next song.</div>
         </div>
       ) : (
         <>

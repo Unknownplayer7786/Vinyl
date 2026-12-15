@@ -11,6 +11,8 @@ import SuggestionCard, { SuggestionSkeleton } from '../components/SuggestionCard
 import DropsFeed from '../components/DropsFeed';
 import TrackRow from '../components/TrackRow';
 import Section from '../components/Section';
+import MoodGrid from '../components/MoodGrid';
+import CategoriesByTime from '../components/CategoriesByTime';
 import { plural } from '../lib/format';
 
 export default function ForYou() {
@@ -86,6 +88,18 @@ export default function ForYou() {
         ) : (
           <div className="empty"><Sparkles size={34} /><div>No mixes yet. Play some music and refresh.</div></div>
         )}
+      </Section>
+
+      {/* Moods & genres + when-you-listen stats moved here from Home so the
+          home screen stays a recommendations-only surface. */}
+      <Section title="Moods & genres" action={<button className="section-link" onClick={() => navigate('/stats')}>When you listen</button>}>
+        <div className="row-sub">The same 16 categories the time-of-day bar offers, ordered for this time of day; a tile plays a queue.</div>
+        <MoodGrid />
+      </Section>
+
+      <Section title="When you listen" action={<button className="section-link" onClick={() => navigate('/stats')}>Full stats</button>}>
+        <div className="row-sub">Your categories by time of day — where your taste actually lands across the clock.</div>
+        <CategoriesByTime />
       </Section>
 
       <div className="radio-hint">

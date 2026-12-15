@@ -6,7 +6,7 @@ import { useSettings } from '../state/library';
  * Full-screen spectrum bars.
  *
  * - Pill-shaped bars with a glass sheen (white gloss cap → accent → shaded
- *   base) sitting on a frosted tray.
+ *   base) floating directly on the background — no frame/outline box.
  * - Temporal smoothing: fast attack, floaty release, so heights bounce
  *   instead of jumping frame-to-frame.
  * - Colour follows the track: the album palette hint from FullPlayer wins,
@@ -62,16 +62,6 @@ export default function Visualizer({ playing, trackId, colorHint }: { playing: b
       const bw = barW - 3;
       const bh = Math.max(6, v * (h - 4));
       const y = h - bh;
-
-      // The tray the bars sit in — frosted glass, one shared rounded rect.
-      if (i === 0) {
-        roundRect(0.5, 0.5, w - 1, h - 1, 8);
-        ctx.fillStyle = 'rgba(255,255,255,0.055)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
 
       const r = bw / 2;
       roundRect(x, y, bw, bh, r);

@@ -5,7 +5,6 @@ import { useAccount } from '../state/account';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
 import type { Track } from '../lib/types';
-import MoodGrid from '../components/MoodGrid';
 import Section from '../components/Section';
 import TrackCard from '../components/TrackCard';
 import TrackRow from '../components/TrackRow';
@@ -273,6 +272,9 @@ export default function Home() {
 
   return (
     <div className="home">
+      {/* Mood & genre chips first — the bar leads the page now. */}
+      {lib.settings.timeOfDayBar !== false && lib.settings.personalization !== false && <TimeOfDayBar />}
+
       <div className="hero">
         {/* Square sleeve (the look the vinyl had before) with the record itself
             spinning inside it: the platter is a circle with no shadow of its
@@ -311,9 +313,6 @@ export default function Home() {
           </div>
         </div>
       </div>
-
-      {/* Time-of-day strip: one line, sits between hero and the shelves. */}
-      {lib.settings.timeOfDayBar !== false && lib.settings.personalization !== false && <TimeOfDayBar />}
 
       {/* Made for you — only once real taste exists (item #8). */}
       {showMixes && sug.suggestions.length > 0 && (
@@ -405,14 +404,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* The same 16 categories the time-of-day bar offers, ordered for this
-          time of day; a tile plays a queue, it does not open a search box. */}
-      <Section
-        title="Moods & genres"
-        action={<button className="section-link" onClick={() => navigate('/stats')}>When you listen</button>}
-      >
-        <MoodGrid />
-      </Section>
     </div>
   );
 }

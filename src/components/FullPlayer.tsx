@@ -25,6 +25,7 @@ export default function FullPlayer() {
   const [palette, setPalette] = useState<AlbumPalette | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const leftRef = useRef<HTMLDivElement>(null);
+  const swipeX = useRef<number | null>(null);
   const drag = useRef<{ startX: number; startY: number; lastY: number; lastT: number; v: number; p: number; pointerId: number; active: boolean; fromBody: boolean } | null>(null);
   // Keep the body mounted through the close transition, then unmount it: a
   // closed sheet must not run lyrics timers, a long queue or a canvas loop.
@@ -205,7 +206,20 @@ export default function FullPlayer() {
         </div>
       </div>
       {renderBody && <div className="fp-body" ref={bodyRef} onPointerDown={onUpperBodyPointerDown}>
-        <div className="fp-left" ref={leftRef}>
+        <div
+          className="fp-left"
+          ref={leftRef}
+          style={{ touchAction: 'pan-y' }}
+          onPointerDown={(e) => { swipeX.current = e.clientX; }}
+          onPointerUp={(e) => {
+            const start = swipeX.current; swipeX.current = null;
+            if (start == null) return;
+            const dx = e.clientX - start;
+            if (Math.abs(dx) < 60) return;          // a tap, not a swipe
+            if (dx < 0) player.next(); else player.prev();  // swipe ↙ next, swipe → back
+          }}
+          onPointerCancel={() => { swipeX.current = null; }}
+        >
           <VinylTurntable
             track={t}
             playing={snap.playing}

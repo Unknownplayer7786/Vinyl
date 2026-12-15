@@ -21,10 +21,19 @@ export default function TrackMenu({ track, x, y, onClose, onRemove }: { track: T
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
-    const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 12));
-    setPos({ left, top });
+    const clamp = () => {
+      const rect = el.getBoundingClientRect();
+      const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+      const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 12));
+      setPos((p) => (p.left === left && p.top === top ? p : { left, top }));
+    };
+    clamp();
+    // The menu is wider once the web font swaps in — without a second pass it
+    // stayed clamped against the narrow fallback width and hung off the edge.
+    const ro = new ResizeObserver(clamp);
+    ro.observe(el);
+    document.fonts?.ready.then(clamp).catch(() => {});
+    return () => ro.disconnect();
   }, [x, y]);
 
   useEffect(() => {

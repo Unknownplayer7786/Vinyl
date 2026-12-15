@@ -18,6 +18,8 @@ import {
 } from '../lib/mediaserver';
 import { toast } from '../state/toast';
 import ArtImg from '../components/ArtImg';
+import SmartPlaylistEditor from '../components/SmartPlaylistEditor';
+import { loadSmartPlaylists, saveSmartPlaylists, evaluateSmart, newSmartPlaylist, summarizeRule, type SmartPlaylist } from '../lib/smart';
 
 export default function LibraryPage() {
   const lib = useLibrary();
@@ -33,6 +35,10 @@ export default function LibraryPage() {
   const [srvPlaylists, setSrvPlaylists] = useState<ServerPlaylistSummary[]>([]);
   const [srvActivePl, setSrvActivePl] = useState<{ id: string; name: string } | null>(null);
   const [srvQuery, setSrvQuery] = useState('');
+  // Smart playlists (research shortlist): rules over local listening data.
+  const [smart, setSmart] = useState<SmartPlaylist[]>(() => loadSmartPlaylists());
+  const [smartEditing, setSmartEditing] = useState<SmartPlaylist | null>(null);
+  const commitSmart = (list: SmartPlaylist[]) => { setSmart(list); saveSmartPlaylists(list); };
 
   const urlTab = route.query.get('tab');
   useEffect(() => { if (urlTab && urlTab !== tab) setTab(urlTab); }, [urlTab]);
@@ -186,6 +192,7 @@ export default function LibraryPage() {
       </div>
 
       {tab === 'playlists' && (
+        <>
         <div className="card-grid">
           <div className="card" onClick={() => setTab('liked')}>
             <div className="card-art-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a' }}>
@@ -245,7 +252,47 @@ export default function LibraryPage() {
             );
           })}
         </div>
-      )}
+
+        <div style={{ marginTop: 26 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, letterSpacing: .2 }}>Smart playlists</h3>
+            <button className="btn secondary" onClick={() => setSmartEditing(newSmartPlaylist())}><Plus size={15} /> New</button>
+          </div>
+          <div className="page-sub" style={{ marginBottom: 12 }}>
+            Rules over your library and listening history — they re-evaluate every time you open them.
+          </div>
+          {smart.length === 0 ? (
+            <div className="empty" style={{ padding: '22px 12px' }}>
+              <ListMusic size={30} />
+              <div>No smart playlists yet. Try “liked, played at least 5 times, in the last 7 days”.</div>
+            </div>
+          ) : (
+            <div className="card-grid">
+              {smart.map((sp) => {
+                const matches = evaluateSmart(sp, { tracks: lib.tracks, stats: lib.stats, liked: lib.liked, history: lib.history });
+                return (
+                  <div key={sp.id} className="card" onClick={() => { if (matches.length) player.playTracks(matches); }}
+                    title={sp.rules.map(summarizeRule).join(' AND ')}>
+                    <div className="card-art-wrap" style={{ display: 'grid', placeItems: 'center', background: 'linear-gradient(135deg, var(--accent), #7dd3fc)', color: '#14101a' }}>
+                      <Disc3 size={42} />
+                      <button type="button" className="card-more"
+                        onClick={(e) => { e.stopPropagation(); setSmartEditing(sp); }}
+                        aria-label={`Edit ${sp.name}`} title="Edit rules"><MoreHorizontal size={17} /></button>
+                      {matches.length > 0 && (
+                        <button type="button" className="card-play"
+                          onClick={(e) => { e.stopPropagation(); player.playTracks(matches); }}
+                          aria-label={`Play ${sp.name}`}><Play size={20} fill="currentColor" /></button>
+                      )}
+                    </div>
+                    <div className="card-title">{sp.name}</div>
+                    <div className="card-sub">{plural(matches.length, 'match')} · {sp.rules.length} rule{sp.rules.length === 1 ? '' : 's'}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </>)}
 
       {plMenu && (
         <PlaylistMenu
@@ -254,6 +301,15 @@ export default function LibraryPage() {
           x={plMenu.x}
           y={plMenu.y}
           onClose={() => setPlMenu(null)}
+        />
+      )}
+
+      {smartEditing && (
+        <SmartPlaylistEditor
+          initial={smartEditing}
+          onCancel={() => setSmartEditing(null)}
+          onSave={(sp) => { commitSmart(smart.some((x) => x.id === sp.id) ? smart.map((x) => (x.id === sp.id ? sp : x)) : [...smart, sp]); setSmartEditing(null); }}
+          onDelete={(sp) => { commitSmart(smart.filter((x) => x.id !== sp.id)); setSmartEditing(null); }}
         />
       )}
 

@@ -18,6 +18,8 @@ export interface WrappedRanked {
 
 export interface WrappedYear {
   year: number;
+  /** Display label for the period: "2026" or "March 2026". */
+  periodLabel: string;
   plays: number;
   totalSeconds: number;
   totalMinutes: number;
@@ -44,13 +46,20 @@ const rank = (entries: Map<string, { label: string; sub?: string; trackId?: stri
     .sort((a, b) => b.seconds - a.seconds || b.count - a.count)
     .slice(0, limit);
 
-export function buildWrapped(history: HistoryEntry[], tracks: Record<string, Track>, year: number): WrappedYear {
-  const from = new Date(year, 0, 1).getTime();
-  const to = new Date(year + 1, 0, 1).getTime();
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * Year view, or a single month when `month` (0-11) is given — the monthly
+ * Recap from the competitor research (Apple's monthly Replay), same engine.
+ */
+export function buildWrapped(history: HistoryEntry[], tracks: Record<string, Track>, year: number, month?: number): WrappedYear {
+  const from = month == null ? new Date(year, 0, 1).getTime() : new Date(year, month, 1).getTime();
+  const to = month == null ? new Date(year + 1, 0, 1).getTime() : new Date(year, month + 1, 1).getTime();
+  const periodLabel = month == null ? String(year) : `${MONTHS_LONG[month]} ${year}`;
   const rows = history.filter((h) => h && h.at >= from && h.at < to && h.seconds > 0);
 
   const empty: WrappedYear = {
-    year, plays: 0, totalSeconds: 0, totalMinutes: 0, equivalentDays: 0,
+    year, periodLabel, plays: 0, totalSeconds: 0, totalMinutes: 0, equivalentDays: 0,
     uniqueTracks: 0, uniqueArtists: 0, activeDays: 0, streakDays: 0,
     peakDay: null, nightPct: 0, topHour: null,
     topTracks: [], topArtists: [], topAlbums: [], isEmpty: true,
@@ -133,7 +142,7 @@ export function buildWrapped(history: HistoryEntry[], tracks: Record<string, Tra
     .slice(0, 10);
 
   return {
-    year,
+    year, periodLabel,
     plays: rows.length,
     totalSeconds,
     totalMinutes: Math.max(1, Math.round(totalSeconds / 60)),
