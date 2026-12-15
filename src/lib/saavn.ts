@@ -1,8 +1,15 @@
 import type { Track } from './types';
 import type { ResolvedStream } from './api';
 
+/**
+ * JioSaavn mirrors, verified 15 Dec 2026 (search 200 + `data.results` shape,
+ * `access-control-allow-origin: *`, real `_320.mp4` AAC bytes from
+ * aac.saavncdn.com with CDN CORS `*`, catalogs checked for international and
+ * Indian queries). The previous primary (saavnx.vercel.app) and saavn.sumit.co
+ * are down/limited — sumit.co kept as secondary pending recovery.
+ */
 export const DEFAULT_SAAVN_INSTANCES = [
-  'https://saavnx.vercel.app',
+  'https://saavn.vercel.app',
   'https://saavn.sumit.co',
 ];
 
