@@ -2756,6 +2756,9 @@ html[data-platform="ios"] .fp-vinyl-label { animation: none !important; }
    it pulse or jump on WebKit. */
 .vinyl-spin { animation: spin 1.1s linear infinite; transform-origin: 50% 50%; }
 html[data-platform="ios"] .vinyl-spin { animation: spin 1.1s linear infinite !important; will-change: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .vinyl-spin, html[data-platform="ios"] .vinyl-spin { animation: none !important; }
+}
 
 
 /* ================================================================== */
@@ -2937,7 +2940,8 @@ html[data-perf="lite"] .hero-spinner { animation-duration: 12s; }
 html[data-animations="false"] .hero-spinner,
 html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .hero-spinner { animation: none !important; }
+  .hero-spinner,
+  html[data-platform="ios"] .hero-spinner { animation: none !important; }
 }
 
 /* ------------------------------------------------------------------ */
