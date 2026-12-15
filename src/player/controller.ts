@@ -1035,8 +1035,7 @@ class PlayerController {
       // Prioritised adds: land directly after the current song so they play
       // the moment it finishes, before the rest of the queue continues.
       const q = this.state.queue.slice();
-      let at = this.queueInsertCursor;
-      if (at == null || at <= this.state.index || at > q.length) at = this.state.index + 1;
+      const at = resolveQueueInsert(this.queueInsertCursor, this.state.index, q.length);
       q.splice(at, 0, ...tracks);
       this.queueInsertCursor = at + tracks.length;
       this.set({ queue: q });
@@ -1334,6 +1333,18 @@ class PlayerController {
 
   isBitPerfect(): boolean { return this.state.engine === 'audio' && this.audio.isBitPerfect(); }
   getAnalyser(): AnalyserNode | null { return this.state.engine === 'audio' ? this.audio.activeAnalyser() : null; }
+}
+
+/**
+ * Where a prioritised `addToQueue` batch lands: right after the current song,
+ * then FIFO behind earlier pending adds (the cursor walks forward). The cursor
+ * is re-targeted whenever it would collide with the current index — e.g. after
+ * the queue advanced — so an add never lands behind the song that is playing.
+ * Pure and exported so the semantics are unit-testable without an audio deck.
+ */
+export function resolveQueueInsert(cursor: number | null, index: number, length: number): number {
+  if (cursor == null || cursor <= index || cursor > length) return index + 1;
+  return cursor;
 }
 
 export const player = new PlayerController();
