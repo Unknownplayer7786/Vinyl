@@ -7,7 +7,8 @@ on:
 
 jobs:
   health:
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04; playwright 1.49.1 webkit deps need <=24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -69,9 +70,10 @@ jobs:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: node tests/platform_stress.mjs
 
-      - name: Live iPhone / High-mode rendering suite
+      - name: Live iPhone / High-mode rendering suite (real WebKit engine)
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
+          ENGINE: webkit
         run: node tests/ios_safari_e2e.mjs
 
       - name: Live UI polish suite (account guides, inline errors, PiP reconcile, hero sleeve)

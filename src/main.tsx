@@ -6,7 +6,7 @@ import { UIProvider } from './state/ui';
 import { onSaveError, getSaveError } from './lib/storage';
 import { toast } from './state/toast';
 import { navigate } from './state/router';
-import { migrateInlineArtwork } from './lib/artwork';
+import { migrateInlineArtwork, adaptInlineArtLimit } from './lib/artwork';
 import { library } from './state/library';
 
 /**
@@ -59,10 +59,12 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 // idempotent: after one successful pass there is nothing left to move. A
 // browser with broken IndexedDB keeps its inline art — never memory-only.
 setTimeout(() => {
-  void migrateInlineArtwork(
+  void adaptInlineArtLimit()
+    .then(() => migrateInlineArtwork(
     () => Object.values(library.getSnapshot().tracks),
     (id, thumbnail) => library.updateTrack(id, { thumbnail }),
   )
+    )
     .then((n) => { if (n > 0) console.info(`[vinyl] moved ${n} artwork blob(s) into IndexedDB`); })
     .catch(() => { /* migration must never break boot */ });
 }, 8000);

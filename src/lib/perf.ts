@@ -261,12 +261,16 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
    * and on a borderline machine that meant re-styling the whole app every 20 s
    * forever — which *is* the "everything feels laggy" report.
    */
-  const WINDOW_FRAMES = 240;      // ~4 s at 60 fps
-  const COMFORTABLE_MS = 19;      // 52 fps or better
-  const BAD_MS = 34;              // 29 fps or worse
+  const WINDOW_FRAMES = 240;      // 4 s at 60 fps, 2 s at 120 Hz
+  // Refresh-aware budgets (audit: a flat 19 ms average cannot see 120 Hz
+  // jank). Per window we take p50 to classify the display (<=11 ms → 120 Hz
+  // class, budget 8.33 ms) and judge health by p95 against that class:
+  //   comfortable: p95 <= 1.4x budget (≈11.7 ms @120 / 23.3 ms @60)
+  //   bad:         p95 >= max(25 ms, 2x budget)  (≈25 ms @120 / 33 ms @60)
+  // so a ProMotion device downshifts on real dropped frames, and a 60 Hz
+  // device keeps its old 34 ms behaviour.
   let healthLast = 0;
-  let healthSum = 0;
-  let healthSamples = 0;
+  const healthDts: number[] = [];
   let comfortableStreak = 0;
   let watchdogRunning = true;
   let rafBudget = 0;
@@ -279,31 +283,38 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
   const healthLoop = (now: number) => {
     if (!watchdogRunning) return;
     if (document.visibilityState === 'hidden') {
-      healthLast = 0; healthSum = 0; healthSamples = 0;
+      healthLast = 0; healthDts.length = 0;
       watchdogRaf = requestAnimationFrame(healthLoop);
       return;
     }
     if (healthLast > 0) {
       const dt = now - healthLast;
-      if (dt > 0 && dt < 1000) { healthSum += dt; healthSamples++; }
+      if (dt > 0 && dt < 1000) healthDts.push(dt);
     }
     healthLast = now;
     rafBudget++;
 
-    if (healthSamples >= WINDOW_FRAMES) {
-      const avg = healthSum / healthSamples;
-      healthSum = 0;
-      healthSamples = 0;
+    if (healthDts.length >= WINDOW_FRAMES) {
+      const sorted = [...healthDts].sort((a, b) => a - b);
+      const pct = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+      const p50 = pct(0.5);
+      const p95 = pct(0.95);
+      healthDts.length = 0;
+      // p50 classifies the display this window: <=11 ms is a 120 Hz panel
+      // (a 60 Hz panel's ideal frame is 16.7 ms, well above the line).
+      const budget = p50 <= 11 ? 8.33 : 16.67;
+      const comfortableP95 = budget * 1.4;
+      const badP95 = Math.max(25, budget * 2);
       if (currentMode === 'auto') {
-        if (avg < COMFORTABLE_MS) {
+        if (p95 <= comfortableP95) {
           comfortableStreak++;
-          // Three comfortable windows (~12 s) with nothing to fix: the app is
+          // Three comfortable windows with nothing to fix: the app is
           // healthy, so stop paying for measurement at all.
           if (comfortableStreak >= 3 && activeTier !== 'lite') { stopWatchdog(); return; }
         } else {
           comfortableStreak = 0;
         }
-        if (avg > BAD_MS) {
+        if (p95 >= badP95) {
           if (activeTier === 'high') applyTierToDOM('balanced');
           else if (activeTier === 'balanced') { applyTierToDOM('lite'); stopWatchdog(); return; }
         }
@@ -317,7 +328,7 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
   watchdogRaf = requestAnimationFrame(healthLoop);
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { healthLast = 0; healthSum = 0; healthSamples = 0; }
+      if (document.visibilityState === 'visible') { healthLast = 0; healthDts.length = 0; }
     });
   }
 

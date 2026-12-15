@@ -63,9 +63,46 @@ export function clearSaveError() {
   saveErrorListeners.forEach((fn) => fn(null));
 }
 
+let lastPruneAt = 0;
+const PRUNE_COOLDOWN_MS = 30000;
+
+/**
+ * Free space when localStorage refuses a write. Two tiers:
+ *  A. regenerable caches — dropped outright (they rebuild from network/state);
+ *  B. bounded user data — shrunk to a still-generous floor (recent history,
+ *     recent stats, unexpired tombstones).
+ * Never touches tracks, playlists, likes, follows, settings, account or sync.
+ * Returns an estimate of bytes freed. Idempotent: a second pass frees ~0.
+ */
+export function pruneForQuota(): number {
+  let freed = 0;
+  const drop = (key: string) => {
+    try {
+      const raw = localStorage.getItem(LS_PREFIX + key);
+      if (raw) { freed += raw.length; localStorage.removeItem(LS_PREFIX + key); }
+    } catch { /* ignore */ }
+  };
+  const shrink = (key: string, limit: (v: any) => any) => {
+    try {
+      const raw = localStorage.getItem(LS_PREFIX + key);
+      if (!raw) return;
+      const next = JSON.stringify(limit(JSON.parse(raw)));
+      if (next.length < raw.length) { freed += raw.length - next.length; localStorage.setItem(LS_PREFIX + key, next); }
+    } catch { /* ignore — tier A already freed what it could */ }
+  };
+  // Tier A — feed/feature caches that regenerate.
+  for (const k of ['suggestions', 'drops', 'searchHistory', 'mini-player-opened', 'mini-player-closed', 'mini-player-resumed', 'mini-player-reinit', 'auto-pip', 'timebar-learned', 'storage-degraded']) drop(k);
+  // Tier B — shrink bounded histories, keep the recent half at minimum.
+  shrink('history', (h) => (Array.isArray(h) ? h.slice(0, 300) : h));
+  shrink('stats', (st) => (Array.isArray(st) ? [...st].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 2000) : st));
+  shrink('drops', (d) => (Array.isArray(d) ? d.slice(0, 100) : d));
+  return freed;
+}
+
 export function saveJSON(key: string, value: unknown): boolean {
+  const payload = JSON.stringify(value);
   try {
-    localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+    localStorage.setItem(LS_PREFIX + key, payload);
     if (lastSaveError && lastSaveError.reason !== 'warned') {
       // A later success means the pressure passed; clear the banner.
       lastSaveError = null;
@@ -74,6 +111,26 @@ export function saveJSON(key: string, value: unknown): boolean {
     return true;
   } catch (e: any) {
     const quota = e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22);
+    if (quota && Date.now() - lastPruneAt > PRUNE_COOLDOWN_MS) {
+      // Storage is full: clear regenerable caches and shrink bounded history
+      // first (the "old shit" — feed caches, stale flags, ancient stats), then
+      // retry the exact write once. A successful retry also clears the banner,
+      // so the user only ever sees "storage is full" when pruning could not
+      // recover the write. Never touches tracks, playlists, likes or settings.
+      lastPruneAt = Date.now();
+      const freed = pruneForQuota();
+      if (freed > 0) console.warn(`[vinyl] storage full — pruned ~${freed} bytes of stale data, retrying "${key}"`);
+      try {
+        localStorage.setItem(LS_PREFIX + key, payload);
+        if (lastSaveError) {
+          lastSaveError = null;
+          saveErrorListeners.forEach((fn) => fn(null));
+        }
+        return true;
+      } catch {
+        /* fall through to the error path — pruning was not enough */
+      }
+    }
     const reason = quota ? 'storage is full' : 'this browser is blocking local storage';
     // Keep only the latest failure, and notify at most once per 30s so a
     // persist loop cannot flood the UI.

@@ -144,6 +144,10 @@ jobs:
       - run: node tests/a11y_audit.mjs
         env:
           ENGINES: webkit
+      - name: iOS suite on the real WebKit engine
+        run: node tests/ios_safari_e2e.mjs
+        env:
+          ENGINE: webkit
       - name: Upload failure evidence
         if: always()
         uses: actions/upload-artifact@v4

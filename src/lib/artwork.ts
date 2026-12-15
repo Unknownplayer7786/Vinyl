@@ -29,7 +29,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { getFile, putFile, idbHealthy } from './storage';
+import { getFile, putFile, idbHealthy, storageEstimate } from './storage';
 
 /** Data URLs at or below this size stay inline in the JSON. */
 export const INLINE_ART_LIMIT = 16 * 1024;
@@ -44,6 +44,23 @@ export function shouldInlineArtwork(dataUrl: string): boolean {
   return dataUrl.length <= INLINE_ART_LIMIT;
 }
 
+/**
+ * Runtime inline limit. WebKit (iOS Safari / every iOS browser) gives localStorage
+ * roughly 5 MB per origin — far below what a real library needs — so once the
+ * origin quota is small, ALL artwork goes to IndexedDB and the JSON library
+ * keeps only metadata. Set by adaptInlineArtLimit() at boot.
+ */
+let inlineLimit = INLINE_ART_LIMIT;
+export function setInlineArtLimit(bytes: number): void { inlineLimit = bytes; }
+export function getInlineArtLimit(): number { return inlineLimit; }
+export async function adaptInlineArtLimit(): Promise<number> {
+  try {
+    const { quota } = await storageEstimate();
+    inlineLimit = quota > 0 && quota < 64 * 1024 * 1024 ? 0 : INLINE_ART_LIMIT;
+  } catch { inlineLimit = INLINE_ART_LIMIT; }
+  return inlineLimit;
+}
+
 /** session cache: idb: ref -> object URL (revoked only when the tab dies). */
 const urlCache = new Map<string, string>();
 
@@ -54,7 +71,7 @@ const urlCache = new Map<string, string>();
  */
 export async function storeArtwork(trackId: string, dataUrl: string): Promise<string> {
   if (!dataUrl.startsWith('data:image/')) return dataUrl;
-  if (shouldInlineArtwork(dataUrl)) return dataUrl;
+  if (dataUrl.length <= inlineLimit) return dataUrl;
   if (!idbHealthy()) return dataUrl; // durable inline beats memory-only blob
 
   const comma = dataUrl.indexOf(',');
@@ -138,7 +155,7 @@ export async function migrateInlineArtwork(
   let migrated = 0;
   for (const t of getTracks()) {
     const th = t.thumbnail;
-    if (!th || !th.startsWith('data:image/') || shouldInlineArtwork(th)) continue;
+    if (!th || !th.startsWith('data:image/') || th.length <= inlineLimit) continue;
     const stored = await storeArtwork(t.id, th);
     if (stored !== th) {
       rewrite(t.id, stored);

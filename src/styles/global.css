@@ -1209,7 +1209,7 @@ html[data-sheet-dragging="true"] { transition: none; }
   /* card blur is dropped on phones to keep scrolling at 60fps */
   [data-blur="true"] .card, [data-blur="true"] .suggestion-card { backdrop-filter: none; -webkit-backdrop-filter: none; }
   .mobile-nav {
-    left: var(--island-inset); right: var(--island-inset); bottom: calc(var(--island-inset) + env(safe-area-inset-bottom));
+    left: max(var(--island-inset), var(--sal, 0px)); right: max(var(--island-inset), var(--sar, 0px)); bottom: calc(var(--island-inset) + env(safe-area-inset-bottom));
     height: var(--nav-h); border-radius: var(--r-pill); border: 1px solid var(--glass-hairline);
     background: var(--haze-tint); box-shadow: 0 14px 36px -14px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.12);
     padding: 0 6px; justify-content: space-between;
@@ -1217,7 +1217,7 @@ html[data-sheet-dragging="true"] { transition: none; }
   [data-blur="true"] .mobile-nav { backdrop-filter: blur(var(--blur-overlay)) saturate(1.6); -webkit-backdrop-filter: blur(var(--blur-overlay)) saturate(1.6); }
   .mobile-nav button { flex: 1; min-height: 52px; gap: 2px; padding: 4px 2px; border-radius: var(--r-outer); }
   .player-bar {
-    left: var(--island-inset); right: var(--island-inset);
+    left: max(var(--island-inset), var(--sal, 0px)); right: max(var(--island-inset), var(--sar, 0px));
     bottom: calc(var(--nav-h) + var(--island-gap) + var(--island-inset) + env(safe-area-inset-bottom));
     height: var(--player-h); border-radius: var(--r-outer); border: 1px solid var(--glass-hairline);
     box-shadow: 0 14px 32px -14px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.12);
@@ -2493,10 +2493,14 @@ html[data-platform="ios"] .fp-vinyl-disc.is-loading .fp-tonearm { opacity: .78; 
 
 /* 2. Loaders: identical look, rendered without a compositor animation. */
 @keyframes vinyl-ring-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-html[data-platform="ios"] .vinyl-spin,
-html[data-platform="ios"] .spin {
-  animation: vinyl-ring-rotate 1.15s linear infinite !important;
-  transform: rotate(0.001deg); /* forces the element onto its own layer */
+/* Scoped so Reduce Motion and the app's animations-off toggle always win:
+   the rule only exists while motion is allowed and animations are on. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-platform="ios"]:not([data-animations="false"]) .vinyl-spin,
+  html[data-platform="ios"]:not([data-animations="false"]) .spin {
+    animation: vinyl-ring-rotate 1.15s linear infinite !important;
+    transform: rotate(0.001deg); /* forces the element onto its own layer */
+  }
 }
 /* A control that is still spinning after a connection attempt would look like
    a stuck request: the ring stops the moment the call settles. */

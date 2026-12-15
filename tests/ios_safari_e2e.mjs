@@ -9,7 +9,7 @@
  *   · the full-player label stays a perfect circle inside the turntable
  *   · no runtime errors, no horizontal overflow
  *
- * Run: BASE=http://localhost:4173 node tests/ios_safari_e2e.mjs
+ * Run: ENGINE=webkit BASE=http://localhost:4173 node tests/ios_safari_e2e.mjs
  */
 import { chromium, webkit, devices } from 'playwright';
 
@@ -28,11 +28,17 @@ const check = async (name, fn) => {
 };
 const assert = (c, m) => { if (!c) throw new Error(m); };
 
-// WebKit's Linux build needs older system libs than this sandbox ships, so the
-// suite runs the app in Chromium driven by an iPhone user agent + touch. The
-// behaviour under test (platform flag, tier gating, loader lifetime, DOM/class
-// contracts) is engine independent; set ENGINE=webkit where the binary exists.
-const engine = process.env.ENGINE === 'webkit' ? webkit : chromium;
+// ENGINE is mandatory — a silent Chromium default would let an "iOS Safari"
+// run be Chromium with a spoofed UA (audit finding). Select explicitly:
+//   ENGINE=webkit    → Playwright WebKit (Safari's engine; still not a device)
+//   ENGINE=chromium  → iPhone viewport emulation only, never called Safari
+const ENGINE = process.env.ENGINE;
+if (ENGINE !== 'webkit' && ENGINE !== 'chromium') {
+  console.error('ENGINE required: ENGINE=webkit (Safari engine) or ENGINE=chromium (iPhone viewport emulation, NOT Safari).');
+  process.exit(1);
+}
+const engine = ENGINE === 'webkit' ? webkit : chromium;
+console.log(`engine: ${ENGINE}${ENGINE === 'webkit' ? ' (Playwright WebKit — not a physical iPhone)' : ' (Chromium + iPhone UA — viewport emulation, NOT Safari)'}`);
 const browser = await engine.launch();
 const iphone = devices['iPhone 13'];
 const ctx = await browser.newContext({
@@ -54,7 +60,7 @@ console.log('\n── 1. Platform + tier detection ──');
 await page.goto(`${BASE}/#/home`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(600);
 
-await check('iPhone Safari is detected and labelled ios', async () => {
+await check('iPhone profile detected and labelled ios', async () => {
   const flags = await page.evaluate(() => ({
     platform: document.documentElement.dataset.platform,
     perf: document.documentElement.dataset.perf,
@@ -192,4 +198,4 @@ await ctx.close();
 await browser.close();
 console.log(`\n${pass}/${pass + failures.length} passed`);
 if (failures.length) { console.log(failures.join('\n')); process.exit(1); }
-console.log('IOS_SAFARI_OK');
+console.log(ENGINE === 'webkit' ? 'IOS_WEBKIT_OK' : 'IPHONE_EMULATION_OK');
