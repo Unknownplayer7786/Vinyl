@@ -48,7 +48,14 @@ const ctx = await browser.newContext({
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
-page.on('console', (m) => { if (m.type() === 'error' && /Uncaught|TypeError|Cannot read/.test(m.text())) errors.push(m.text()); });
+page.on('console', (m) => {
+  const t = m.text();
+  // Provider reachability probes legitimately fail from CI runners (CORS /
+  // blocked egress) — the app is built to survive them; they are not JS defects.
+  if (m.type() !== 'error') return;
+  if (/Fetch API cannot load|access control checks|Failed to load resource|net::ERR_/.test(t)) return;
+  if (/Uncaught|TypeError|Cannot read/.test(t)) errors.push(t);
+});
 
 await page.addInitScript(() => {
   localStorage.setItem('vinyl:boot-calibrated', '1');
