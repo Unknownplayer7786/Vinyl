@@ -22,18 +22,24 @@ export default function TrackMenu({ track, x, y, onClose, onRemove }: { track: T
     const el = ref.current;
     if (!el) return;
     const clamp = () => {
-      const rect = el.getBoundingClientRect();
-      const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
-      const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 12));
+      // offsetWidth/Height are layout sizes — getBoundingClientRect() lies
+      // here because .ctx-menu opens with a scale (pop-in) animation, and a
+      // scaled rect under-measures the menu (the original off-screen bug:
+      // clamped at ~197px during the animation, real width 210px).
+      const w = el.offsetWidth || 210;
+      const h = el.offsetHeight || 340;
+      const left = Math.max(8, Math.min(x, window.innerWidth - w - 8));
+      const top = Math.max(8, Math.min(y, window.innerHeight - h - 12));
       setPos((p) => (p.left === left && p.top === top ? p : { left, top }));
     };
     clamp();
-    // The menu is wider once the web font swaps in — without a second pass it
-    // stayed clamped against the narrow fallback width and hung off the edge.
+    // Re-clamp when the web font swaps in (text reflows wider) and once the
+    // pop-in animation settles, in case either changes after the first pass.
     const ro = new ResizeObserver(clamp);
     ro.observe(el);
     document.fonts?.ready.then(clamp).catch(() => {});
-    return () => ro.disconnect();
+    const settle = window.setTimeout(clamp, 300);
+    return () => { ro.disconnect(); window.clearTimeout(settle); };
   }, [x, y]);
 
   useEffect(() => {
