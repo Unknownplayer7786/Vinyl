@@ -41,14 +41,24 @@ servers, and local-first players, cross-checked against Vinyl's actual code
 - **Scrobbling to Last.fm *and* ListenBrainz** — parity with Navidrome/Funkwhale.
 - **Zero accounts, zero servers, works offline** — matches the self-hosted crowd without requiring a VPS.
 
-## 4. Recommended build order (pending your verification, per the standing rule)
+## 4. Build order — ALL SIX BUILT (awaiting your verification, per the standing rule)
 
-1. Smart playlists (rules engine over local stats/history)
-2. Search operators in the search bar
-3. Swipe-artwork-to-skip in the fullscreen player
-4. One-file backup export/import
-5. Monthly Recap (Wrapped with a month period)
-6. Session-level "don't count" toggle for taste learning
+1. **Smart playlists** — `src/lib/smart.ts` + `src/components/SmartPlaylistEditor.tsx`,
+   surfaced as cards in Library → Playlists. AND-rules over liked/plays/skips/
+   recency/artist/album/title/duration with sort + cap and a live match count.
+   Covered by `tests/shortlist_features.test.ts`.
+2. **Search operators** — `src/lib/searchOperators.ts`, wired into the Search page:
+   `artist:"x"`, `album:"x"`, `"exact phrase"` filter results locally (works on
+   every source); the results header shows the active filters.
+3. **Swipe-artwork-to-skip** — horizontal swipe (≥60px) on the fullscreen
+   player's artwork area advances/goes back (`src/components/FullPlayer.tsx`).
+4. **One-file backup export/import** — already present in Settings → Data
+   (`Export backup` + import with a preview confirm); verified intact.
+5. **Monthly Recap** — `buildWrapped(history, tracks, year, month)` plus
+   Full-year / Jan–Dec chips on the Wrapped page.
+6. **Session "don't count" toggle** — `sessionPrivate` setting (Settings →
+   Personalization) gates `recordPlay`/`recordListen`/`recordSkip`, so history,
+   stats and the taste profile stop learning until it is switched back off.
 
 Items 5–6 of the earlier review §8.1 list (queue undo, rec feedback, etc.)
 remain queued for the same verification pass.
