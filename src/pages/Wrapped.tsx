@@ -20,7 +20,7 @@ function RankedCard({ title, rows, onPlay }: { title: string; rows: WrappedRanke
       <div className="track-list">
         {rows.slice(0, 5).map((r, i) => (
           <div key={r.key} className="track-row" style={{ cursor: onPlay ? 'pointer' : 'default' }} onClick={() => onPlay?.(r)}>
-            <div className="track-index" style={{ fontWeight: 800, color: i === 0 ? 'var(--accent)' : undefined }}>{i + 1}</div>
+            <div className="track-index" style={{ fontWeight: 800 }}>{i + 1}</div>
             <div className="track-art" style={{ display: 'grid', placeItems: 'center', background: 'var(--surface-2, rgba(128,128,128,.14))', borderRadius: 8 }}>
               {i === 0 ? <Trophy size={15} /> : <Music2 size={15} />}
             </div>
@@ -28,7 +28,7 @@ function RankedCard({ title, rows, onPlay }: { title: string; rows: WrappedRanke
               <div className="track-title">{r.label}</div>
               {r.sub ? <div className="track-artist">{r.sub}</div> : null}
             </div>
-            <div className="track-duration" style={{ fontSize: 12, opacity: 0.75 }}>
+            <div className="track-duration" style={{ fontSize: 12 }}>
               {r.count} play{r.count === 1 ? '' : 's'} · {Math.round(r.seconds / 60)}m
             </div>
           </div>

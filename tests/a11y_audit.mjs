@@ -17,7 +17,7 @@ const pw = await import(process.env.PW_MODULE || 'playwright')
 
 const BASE = process.env.BASE || 'http://localhost:4173';
 const ENGINES = (process.env.ENGINES || 'chromium').split(',').map((s) => s.trim());
-const ROUTES = ['/', '/search', '/foryou', '/library', '/stats', '/settings', '/account', '/about', '/history', '/downloads', '/local'];
+const ROUTES = ['/', '/search', '/foryou', '/library', '/stats', '/wrapped', '/settings', '/account', '/about', '/history', '/downloads', '/local'];
 
 const results = [];
 const ok = (n, i = '') => { results.push({ n, s: 'PASS' }); console.log(`  ✓ ${n}${i ? ' — ' + i : ''}`); };

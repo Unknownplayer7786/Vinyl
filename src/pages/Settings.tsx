@@ -173,7 +173,7 @@ export default function Settings() {
         <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away.">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              <input type="color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
+              <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
               <button className="btn secondary small" title="Roll a random accent" onClick={() => {
                 const h = Math.floor(Math.random() * 360);
                 const sat = 58 + Math.random() * 36;
@@ -193,14 +193,14 @@ export default function Settings() {
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {ACCENT_PRESETS.map(([name, hex]) => (
                 <button key={hex} title={name} onClick={() => set({ accent: hex, dynamicTheme: false })}
-                  style={{ width: 22, height: 22, borderRadius: '50%', background: hex, cursor: 'pointer', border: s.accent.toLowerCase() === hex ? '2px solid var(--fg, #fff)' : '2px solid transparent', outline: '1px solid rgba(128,128,128,.45)' }} />
+                  style={{ width: 26, height: 26, borderRadius: '50%', background: hex, cursor: 'pointer', border: s.accent.toLowerCase() === hex ? '2px solid var(--fg, #fff)' : '2px solid transparent', outline: '1px solid rgba(128,128,128,.45)' }} />
               ))}
               {s.accentPresets.map((p, i) => (
                 <span key={p.hex + i} title={`${p.name} — ${p.hex}`} onClick={() => set({ accent: p.hex, dynamicTheme: false })}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 4px 2px 6px', borderRadius: 10, cursor: 'pointer', background: p.hex, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,.55)' }}>
                   {p.name}
                   <button aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); set({ accentPresets: s.accentPresets.filter((_, j) => j !== i) }); }}
-                    style={{ background: 'transparent', border: 0, color: '#fff', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>×</button>
+                    style={{ background: 'transparent', border: 0, color: '#fff', cursor: 'pointer', fontSize: 13, lineHeight: 1, minWidth: 24, minHeight: 24, padding: 0 }}>×</button>
                 </span>
               ))}
             </div>
