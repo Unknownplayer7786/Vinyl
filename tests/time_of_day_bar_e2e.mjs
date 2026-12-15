@@ -2,7 +2,7 @@
  * Time-of-day genre bar — end-to-end behaviour.
  *
  * Covers the four things the brief asks for:
- *   1. it is a *bar*: one slim line under the hero, not a section;
+ *   1. it is a *bar*: one slim line at the top of Home, above the hero;
  *   2. it suggests genres by the actual time of day (clock is faked per run);
  *   3. it personalises from listening — same clock, different taste => different chips;
  *   4. it can be switched off in Settings and stays off after a reload.
@@ -93,22 +93,25 @@ for (const engine of ENGINES) {
 
     const morningChips = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
 
-    await check('bar renders under the hero, above the shelves', async () => {
+    // The mood/time-of-day bar leads the page now (home redesign): it sits
+    // ABOVE the hero as the first child of .home, still a sibling of the hero.
+    await check('bar renders at the top of Home, above the hero', async () => {
       const pos = await page.evaluate(() => {
         const bar = document.querySelector('.todbar');
         const hero = document.querySelector('.hero');
-        const next = bar?.nextElementSibling;
+        const home = document.querySelector('.home');
         return {
           insideHome: !!document.querySelector('.home .todbar'),
-          afterHero: hero && bar ? bar.getBoundingClientRect().top >= hero.getBoundingClientRect().bottom - 2 : false,
-          nextIsSection: !!next && (next.classList.contains('section') || next.tagName === 'SECTION' || next.className === ''),
+          beforeHero: hero && bar ? bar.getBoundingClientRect().bottom <= hero.getBoundingClientRect().top + 2 : false,
+          barFirst: !!(bar && home && bar === home.firstElementChild),
           siblingsOfBar: bar?.parentElement === hero?.parentElement,
         };
       });
       assert(pos.insideHome, 'bar is not inside Home');
-      assert(pos.afterHero, 'bar is not below the hero');
+      assert(pos.beforeHero, 'bar is not above the hero');
+      assert(pos.barFirst, 'bar is not the first element on Home');
       assert(pos.siblingsOfBar, 'bar is not a sibling of the hero');
-      return 'below hero, inside home';
+      return 'first in home, above hero';
     });
 
     await check('it is a one-line bar, not a section', async () => {

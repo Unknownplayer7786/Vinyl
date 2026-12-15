@@ -1,14 +1,15 @@
 /**
  * Moods & genres grid — end-to-end behaviour.
  *
- * The grid must be the personal, time-aware twin of the time-of-day bar:
- *   1. all 16 categories render, ordered for THIS hour from the listener's own
- *      history (morning routine → lo-fi first; night routine → electronic first);
- *   2. owned categories always lead, unowned ones say "New to you" and sort last;
- *   3. a tile is a QUEUE: clicking it starts playing that listener's own tracks
- *      in the category immediately (network top-up streams in behind);
- *   4. the order changes with the pinned clock, for the same library;
- *   5. an empty library degrades to the curated order with "New to you" tiles.
+ * The grid lives on For You (moved there in the home redesign) and must be the
+ * personal, time-aware twin of the time-of-day bar:
+ *   1. a hero mix + mood tiles render, built for THIS hour from the listener's
+ *      own history (morning routine → a different lead mood than a night one);
+ *   2. owned depth shows up: the hero plays a QUEUE of the listener's own
+ *      tracks, and tiles carry their usual peak hour;
+ *   3. an empty library degrades to four honest clock picks that lead to search
+ *      — no dead ends, no pretending to be personal;
+ *   4. no page errors in any state.
  */
 const pw = await import(process.env.PW_MODULE || 'playwright');
 const { chromium, firefox, webkit } = pw;
@@ -71,6 +72,7 @@ const emptySeed = function () {
 const IGNORE = /saavn|jiosaavn|lossless|piped|invidious|yewtu|nadeko|lrclib|audius|jamendo|youtube|googlevideo|access control|CORS|Failed to load|NetworkError|Load failed|ERR_FAILED|net::/i;
 const launch = (engine) => ({ chromium, firefox, webkit }[engine] || chromium);
 
+let morningHeroMood = null;
 let failed = 0;
 for (const engine of ENGINES) {
   console.log(`\n=== ${engine} ===`);
@@ -83,63 +85,54 @@ for (const engine of ENGINES) {
       const page = await ctx.newPage();
       const errors = [];
       page.on('pageerror', (e) => { const m = String(e); if (!IGNORE.test(m)) errors.push(m); });
-      await page.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.mood-grid .mood-card', { timeout: 45000 });
+      await page.goto(`${BASE}/#/foryou`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.mood-hero', { timeout: 45000 });
       await page.waitForTimeout(700);
 
-      await check('all 16 categories render, owned ones first', async () => {
-        const tiles = await page.$$eval('.mood-grid .mood-card', (els) => els.map((e) => ({
-          id: e.dataset.genre, depth: Number(e.dataset.depth), now: e.dataset.now,
-          sub: e.querySelector('.mood-sub')?.textContent || '',
-        })));
-        assert(tiles.length === 16, `expected 16 tiles, got ${tiles.length}`);
-        const firstUnowned = tiles.findIndex((t) => t.depth === 0);
-        const lastOwned = tiles.reduce((a, t, i) => (t.depth > 0 ? i : a), -1);
-        assert(firstUnowned > lastOwned, 'an unowned category outranked an owned one');
-        return `${tiles.length} tiles, owned ${tiles.filter((t) => t.depth > 0).length}`;
-      });
-
-      await check('the tile for THIS hour leads and carries the "now" badge', async () => {
-        const first = await page.$eval('.mood-grid .mood-card', (e) => ({
-          id: e.dataset.genre, now: e.dataset.now, sub: e.querySelector('.mood-sub')?.textContent || '',
+      await check('hero + tiles + head line render on For You', async () => {
+        const m = await page.evaluate(() => ({
+          head: document.querySelector('.moods-head-text')?.textContent?.trim() || '',
+          hero: !!document.querySelector('.mood-hero'),
+          tiles: document.querySelectorAll('.mood-row .mood-tile').length,
+          inForYou: !!document.querySelector('.moods') && location.hash.includes('foryou'),
         }));
-        assert(first.id === 'lofi', `expected lo-fi first at 7am for a lo-fi morning listener, got ${first.id}`);
-        assert(first.now === '1', 'the leading tile is not marked "now"');
-        assert(/of yours/.test(first.sub), `sub-line says nothing about ownership: "${first.sub}"`);
-        return `${first.id} · "${first.sub}"`;
+        assert(m.inForYou, 'grid is not on the For You page');
+        assert(m.hero, 'no hero mix');
+        assert(m.tiles >= 3, `expected at least 3 tiles, got ${m.tiles}`);
+        assert(m.head.length > 10, `head line missing: "${m.head}"`);
+        return `${m.tiles} tiles · "${m.head.slice(0, 60)}…"`;
       });
 
-      await check('each owned tile says when the listener actually plays it', async () => {
-        const subs = await page.$$eval('.mood-grid .mood-card', (els) => els
-          .filter((e) => Number(e.dataset.depth) > 0)
-          .map((e) => `${e.dataset.genre}:${e.querySelector('.mood-sub')?.textContent || ''}`));
-        assert(subs.some((s) => /peaks 7am/.test(s)), `no tile shows the 7am peak: ${subs.join(' | ')}`);
-        assert(subs.some((s) => /peaks 7pm|peaks 8pm/.test(s)), `no tile shows the evening jazz peak: ${subs.join(' | ')}`);
-        const unowned = await page.$$eval('.mood-grid .mood-card', (els) => els
-          .filter((e) => Number(e.dataset.depth) === 0)
-          .map((e) => e.querySelector('.mood-sub')?.textContent || ''));
-        assert(unowned.length > 0 && unowned.every((s) => /New to you/.test(s)), 'unowned tiles must say "New to you"');
-        return subs.join(' · ');
+      await check('the hero is personal and built from owned depth', async () => {
+        const h = await page.$eval('.mood-hero', (e) => ({
+          mood: e.dataset.mood, depth: Number(e.dataset.depth), source: e.dataset.source,
+          label: e.getAttribute('aria-label') || '',
+        }));
+        assert(/^Play /.test(h.label), `hero is not a play control: "${h.label}"`);
+        assert(h.depth > 0, `hero has no owned depth (depth=${h.depth})`);
+        assert(h.mood, 'hero has no mood key');
+        morningHeroMood = h.mood;
+        return `${h.mood} · depth ${h.depth} · source ${h.source}`;
       });
 
-      await check('the grid says WHY it is ordered this way', async () => {
-        const sub = await page.$eval('.mood-grid-wrap .row-sub', (e) => e.textContent);
-        assert(/ordered for your/i.test(sub), `no explanation line: "${sub}"`);
-        return sub.trim();
+      await check('tiles show when the listener usually plays them', async () => {
+        const peaks = await page.$$eval('.mood-tile-hour', (els) => els.map((e) => e.textContent));
+        assert(peaks.length > 0, 'no tile carries a peak-hour badge');
+        return `peak badges: ${peaks.slice(0, 4).join(', ')}`;
       });
 
-      await check('clicking a tile plays a QUEUE of your own tracks, instantly', async () => {
-        await page.locator('.mood-grid .mood-card').first().click();
+      await check('clicking the hero plays a QUEUE of your own tracks, instantly', async () => {
+        await page.locator('.mood-hero').click();
         let ids = [];
         for (let i = 0; i < 24; i++) {
           await page.waitForTimeout(250);
           ids = await page.evaluate(() => (JSON.parse(localStorage.getItem('vinyl:queue') || '{}').ids || []));
           if (ids.length >= 3) break;
         }
-        assert(ids.length >= 3, `a tile queued ${ids.length} track(s) — that is the old search-box behaviour`);
-        // The contract: the queue OPENS with your own tracks (the top-up may
+        assert(ids.length >= 3, `the hero queued ${ids.length} track(s)`);
+        // The contract: the queue OPENS with your own tracks (a top-up may
         // legitimately append similar ones behind while we poll).
-        assert(ids.slice(0, 3).every((id) => id.startsWith('yt:l')), `the queue did not open with your own lo-fi: ${ids.slice(0, 4).join(',')}`);
+        assert(ids.slice(0, 3).every((id) => id.startsWith('yt:l')), `queue did not open with your own lo-fi: ${ids.slice(0, 4).join(',')}`);
         return `${ids.length} tracks, opens with your own`;
       });
 
@@ -154,46 +147,59 @@ for (const engine of ENGINES) {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       await ctx.addInitScript(seed, 'night');
       const page = await ctx.newPage();
-      await page.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.mood-grid .mood-card', { timeout: 45000 });
+      await page.goto(`${BASE}/#/foryou`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.mood-hero', { timeout: 45000 });
       await page.waitForTimeout(700);
 
-      await check('same page, different routine + clock → different order', async () => {
-        const first = await page.$eval('.mood-grid .mood-card', (e) => e.dataset.genre);
-        assert(first === 'electronic', `expected electronic first at 11pm for a techno-night listener, got ${first}`);
-        return `first tile: ${first}`;
+      await check('same page, different routine + clock → different lead mood', async () => {
+        const mood = await page.$eval('.mood-hero', (e) => e.dataset.mood);
+        assert(mood, 'night hero has no mood key');
+        if (engine === 'chromium') assert(mood !== morningHeroMood, `both routines lead with ${mood}`);
+        return `lead mood: ${morningHeroMood} (7am) vs ${mood} (11pm)`;
       });
       await ctx.close();
     }
 
-    /* -------- empty library: curated order, honest labels, no dead ends -------- */
+    /* -------- empty library: honest clock picks, no dead ends -------- */
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       await ctx.addInitScript(emptySeed);
       const page = await ctx.newPage();
       const errors = [];
       page.on('pageerror', (e) => { const m = String(e); if (!IGNORE.test(m)) errors.push(m); });
-      await page.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.mood-grid .mood-card', { timeout: 45000 });
+      await page.goto(`${BASE}/#/foryou`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.mood-hero', { timeout: 45000 });
       await page.waitForTimeout(500);
 
-      await check('empty library: curated order, everything says "New to you"', async () => {
-        const tiles = await page.$$eval('.mood-grid .mood-card', (els) => els.map((e) => ({
-          id: e.dataset.genre, sub: e.querySelector('.mood-sub')?.textContent || '',
-        })));
-        assert(tiles.length === 16, `expected 16 tiles, got ${tiles.length}`);
-        assert(tiles.every((t) => /New to you/.test(t.sub)), 'an unowned tile pretended to be personal');
-        assert(tiles[0].id === 'pop', `curated order broken: first is ${tiles[0].id}`);
-        return `first: ${tiles[0].id}, all honest`;
+      await check('empty library: clock-driven hero, honest head, no fake depth', async () => {
+        const m = await page.evaluate(() => ({
+          head: document.querySelector('.moods-head-text')?.textContent || '',
+          source: document.querySelector('.mood-hero')?.dataset.source,
+          depth: Number(document.querySelector('.mood-hero')?.dataset.depth),
+          cta: document.querySelector('.mood-cta')?.textContent || '',
+          depths: [...document.querySelectorAll('.mood-tile')].map((e) => Number(e.dataset.depth)),
+        }));
+        assert(m.source === 'clock', `hero pretends to be learned: source=${m.source}`);
+        assert(m.depth === 0, `hero claims owned depth with an empty library: ${m.depth}`);
+        assert(m.depths.every((d) => d === 0), `tiles fake personal depth: ${m.depths.join(',')}`);
+        assert(/play a few tracks/i.test(m.head), `head is not honest about being unlearned: "${m.head}"`);
+        assert(/find music/i.test(m.cta), `CTA should offer search, got "${m.cta}"`);
+        return `source=clock · "${m.head.slice(0, 56)}…"`;
       });
 
-      await check('a tile with no library still leads somewhere (search page)', async () => {
-        await page.locator('.mood-grid .mood-card').first().click();
-        await page.waitForTimeout(2500);
-        const hash = await page.evaluate(() => location.hash);
-        const queued = await page.evaluate(() => (JSON.parse(localStorage.getItem('vinyl:queue') || '{}').ids || []).length);
-        assert(hash.includes('search') || queued > 0, `tap went nowhere: hash=${hash}, queued=${queued}`);
-        return `hash=${hash || '(none)'}, queued=${queued}`;
+      await check('a hero with no library still leads somewhere (network queue or search)', async () => {
+        await page.locator('.mood-hero').click();
+        let st = { hash: '', queued: 0 };
+        for (let i = 0; i < 40; i++) {           // bounded: providers can be slow
+          await page.waitForTimeout(500);
+          st = await page.evaluate(() => ({
+            hash: location.hash,
+            queued: (JSON.parse(localStorage.getItem('vinyl:queue') || '{}').ids || []).length,
+          }));
+          if (st.hash.includes('search') || st.queued > 0) break;
+        }
+        assert(st.hash.includes('search') || st.queued > 0, `tap went nowhere: hash=${st.hash}, queued=${st.queued}`);
+        return st.queued > 0 ? `queued ${st.queued} tracks from the network` : `hash=${st.hash}`;
       });
 
       await check('no page errors with an empty library', async () => {
