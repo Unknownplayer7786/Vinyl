@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BarChart3, Clock, Music2, User } from 'lucide-react';
 import { useLibrary, library } from '../state/library';
+import { navigate } from '../state/router';
 import { player } from '../player/controller';
 import { formatDurationLong, plural } from '../lib/format';
 import Section from '../components/Section';
@@ -56,6 +57,7 @@ export default function Stats() {
       <div className="page-header">
         <div><h1 className="page-title">Your stats</h1><div className="page-sub">Listening activity stored locally on this device.</div></div>
         <div className="chips">
+          <button className="chip" onClick={() => navigate('/wrapped')} title="Your year in music">Year in review ↗</button>
           {(['week', 'month', 'year', 'all'] as Period[]).map((p) => <button key={p} className={`chip ${period === p ? 'active' : ''}`} onClick={() => setPeriod(p)}>{p === 'all' ? 'All time' : p === 'year' ? `Year ${year}` : `Last ${p}`}</button>)}
         </div>
       </div>

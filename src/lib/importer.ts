@@ -12,10 +12,11 @@ export interface ImportSeed {
 }
 
 export interface ParsedImport {
-  format: 'youtube-url' | 'spotify-url' | 'm3u' | 'csv' | 'json' | 'text';
+  format: 'youtube-url' | 'spotify-url' | 'apple-url' | 'm3u' | 'csv' | 'json' | 'text';
   suggestedName?: string;
   youtubeListId?: string;
   spotifyId?: { kind: 'playlist' | 'album'; id: string };
+  appleUrl?: string;
   seeds: ImportSeed[];
 }
 
@@ -119,6 +120,12 @@ export function parsePlaylistInput(rawInput: string): ParsedImport {
         spotifyId: { kind: spMatch[1].toLowerCase() as 'playlist' | 'album', id: spMatch[2] },
         seeds: [],
       };
+    }
+    // Apple Music public playlist/album pages (scraped through a CORS relay —
+    // the iTunes lookup API cannot resolve `pl.` playlist ids at all).
+    const amMatch = /^https?:\/\/music\.apple\.com\/[a-z]{2}\/(playlist|album)\/[^\s?]+/i.exec(input);
+    if (amMatch) {
+      return { format: 'apple-url', appleUrl: input.split(/[?#]/)[0], seeds: [] };
     }
   }
 
@@ -333,6 +340,117 @@ async function fetchSpotifyEmbedSeeds(kind: 'playlist' | 'album', id: string, cu
   );
 }
 
+/**
+ * LastWave's Apple Music importer, ported: public page scrape, desktop UA,
+ * two-tier parse (serialized-server-data → ld+json), never throws.
+ * Returns null only when the page yields no recognizable track list.
+ */
+/** Apple serves durations as ISO-8601 ("PT3M7S") or raw ms — normalise to seconds. */
+function parseAppleDuration(val: unknown): number {
+  if (typeof val === 'string') {
+    const iso = /^PT?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/i.exec(val.trim());
+    if (iso && (iso[1] || iso[2] || iso[3])) {
+      return Math.round((+(iso[1] || 0)) * 3600 + (+(iso[2] || 0)) * 60 + parseFloat(iso[3] || '0'));
+    }
+  }
+  return parseDurationAny(val);
+}
+
+export function parseAppleMusicHtml(html: string): { name?: string; seeds: ImportSeed[] } | null {
+  if (!html || !html.includes('music.apple.com') && !/serialized-server-data|ld\+json/.test(html)) return null;
+  const seeds: ImportSeed[] = [];
+  let name: string | undefined;
+
+  // Tier 1 — the server-rendered JSON blob (has artist names + durations).
+  const blob = /<script[^>]+id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (blob) {
+    try {
+      const root = JSON.parse(blob[1]);
+      const seen = new Set<object>();
+      const walk = (node: any) => {
+        if (!node || typeof node !== 'object' || seen.has(node)) return;
+        seen.add(node);
+        if (Array.isArray(node)) { for (const v of node) walk(v); return; }
+        const t = String(node.trackName || node.title || '').trim();
+        const a = String(node.artistName || node.artist || '').trim();
+        if (t && (a || node.trackName)) {
+          seeds.push({
+            title: t,
+            artist: a,
+            album: typeof node.albumName === 'string' ? node.albumName : undefined,
+            duration: parseAppleDuration(node.durationInMillis ?? node.trackDurationMillis ?? node.trackDuration ?? node.duration),
+          });
+        }
+        const n = String(node.playlistName || '').trim();
+        if (n && !name) name = n;
+        for (const v of Object.values(node)) walk(v);
+      };
+      walk(root);
+    } catch { /* fall through to tier 2 */ }
+  }
+
+  // Tier 2 — JSON-LD MusicPlaylist (titles only, no artists).
+  if (!seeds.length) {
+    const ld = [...html.matchAll(/<script[^>]+type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)];
+    for (const m of ld) {
+      try {
+        const json = JSON.parse(m[1]);
+        const list = Array.isArray(json) ? json : [json];
+        for (const doc of list) {
+          if (!doc || typeof doc !== 'object') continue;
+          const items = Array.isArray(doc.itemListElement) ? doc.itemListElement : [];
+          for (const it of items) {
+            const item = it?.item || it;
+            const t = String(item?.name || '').trim();
+            if (t && !/^https?:/i.test(t)) {
+              seeds.push({ title: t, artist: String(item?.byArtist?.name || item?.artist || '').trim() });
+            }
+          }
+          if (!name && typeof doc.name === 'string' && doc['@type'] === 'MusicPlaylist') name = doc.name;
+        }
+      } catch { /* skip malformed ld+json */ }
+    }
+  }
+
+  if (!seeds.length) return null;
+  return { name, seeds };
+}
+
+async function fetchAppleSeeds(url: string, customProxy = ''): Promise<{ name?: string; seeds: ImportSeed[] }> {
+  const enc = encodeURIComponent(url);
+  const relays = [
+    customProxy
+      ? (customProxy.includes('{url}') ? customProxy.replace('{url}', enc) : customProxy + enc)
+      : '',
+    `https://api.allorigins.win/raw?url=${enc}`,
+    `https://corsproxy.io/?${enc}`,
+    `https://api.codetabs.com/v1/proxy?quest=${enc}`,
+    `https://whateverorigin.org/get?url=${enc}`,
+  ].filter(Boolean);
+  // Public relays are flaky (521/522 storms), so give each a second chance
+  // before moving on — one working relay is all the import needs.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const u of relays) {
+      const c = new AbortController();
+      const timer = setTimeout(() => c.abort(), 9000);
+      try {
+        const res = await fetch(u, { signal: c.signal });
+        if (!res.ok) continue;
+        let html = await res.text();
+        // whateverorigin wraps the page in {"contents":"..."}
+        if (html.startsWith('{"contents"')) {
+          try { html = JSON.parse(html).contents || html; } catch { /* keep raw */ }
+        }
+        const parsed = parseAppleMusicHtml(html);
+        if (parsed?.seeds.length) return parsed;
+      } catch { /* try the next relay */ }
+      finally { clearTimeout(timer); }
+    }
+    if (pass === 0) await new Promise((r) => setTimeout(r, 1200));
+  }
+  return { seeds: [] };
+}
+
 export async function executePlaylistImport(
   rawInput: string,
   opts: {
@@ -364,10 +482,17 @@ export async function executePlaylistImport(
     suggestedName = sp.name || suggestedName;
   }
 
+  if (parsed.format === 'apple-url' && parsed.appleUrl) {
+    opts.onProgress?.(0, 1, 'Reading Apple Music tracklist…');
+    const am = await fetchAppleSeeds(parsed.appleUrl, opts.customProxy);
+    seeds = am.seeds;
+    suggestedName = am.name || suggestedName;
+  }
+
   // Cap single import at 200 tracks to keep browser snappy and respectful of public APIs
   const capped = seeds.slice(0, 200);
   if (!capped.length) {
-    throw new Error('No recognizable tracks found. Paste a YouTube/Spotify playlist URL, M3U8, CSV, or “Artist - Song” lines.');
+    throw new Error('No recognizable tracks found. Paste a YouTube/Spotify/Apple Music playlist URL, M3U8, CSV, or “Artist - Song” lines.');
   }
 
   let done = 0;

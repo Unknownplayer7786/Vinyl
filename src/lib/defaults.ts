@@ -20,6 +20,7 @@ function detectCountry(): string {
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   accent: '#ff7a59',
+  accentPresets: [],
   dynamicTheme: true,
   pureBlack: false,
   animations: true,

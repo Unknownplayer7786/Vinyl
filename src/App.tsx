@@ -29,6 +29,7 @@ const PlaylistPage = React.lazy(() => import('./pages/PlaylistPage'));
 const AlbumPage = React.lazy(() => import('./pages/AlbumPage'));
 const ArtistPage = React.lazy(() => import('./pages/ArtistPage'));
 const Stats = React.lazy(() => import('./pages/Stats'));
+const Wrapped = React.lazy(() => import('./pages/Wrapped'));
 const Settings = React.lazy(() => import('./pages/Settings'));
 const LocalFiles = React.lazy(() => import('./pages/LocalFiles'));
 const Downloads = React.lazy(() => import('./pages/Downloads'));
@@ -85,6 +86,7 @@ const ROUTE_CHUNKS: Array<() => Promise<unknown>> = [
   () => import('./pages/PlaylistPage'),
   () => import('./pages/Settings'),
   () => import('./pages/Stats'),
+  () => import('./pages/Wrapped'),
   () => import('./pages/ForYou'),
   () => import('./pages/History'),
   () => import('./pages/Downloads'),
@@ -334,6 +336,7 @@ export default function App() {
   else if (seg[0] === 'album') page = <AlbumPage id={route.params.id} />;
   else if (seg[0] === 'artist') page = <ArtistPage id={route.params.id} />;
   else if (seg[0] === 'stats') page = <Stats />;
+  else if (seg[0] === 'wrapped') page = <Wrapped />;
   else if (seg[0] === 'settings') page = <Settings />;
   else if (seg[0] === 'local') page = <LocalFiles />;
   else if (seg[0] === 'downloads') page = <Downloads />;

@@ -87,7 +87,7 @@ export default function PlaylistImportModal() {
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Import playlist">
         <h3>Import playlist</h3>
         <div className="setting-desc" style={{ marginBottom: 14 }}>
-          Paste a <b>YouTube / YT Music</b> or <b>Spotify</b> playlist URL, or drop an <b>.m3u8 / .csv / .json</b> export or plain <code>Artist - Song</code> lines.
+          Paste a <b>YouTube / YT Music</b>, <b>Spotify</b> or <b>Apple Music</b> playlist/album URL, or drop an <b>.m3u8 / .csv / .json</b> export or plain <code>Artist - Song</code> lines.
         </div>
 
         <div className="form-field">

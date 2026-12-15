@@ -6,6 +6,12 @@ import { refreshSuggestions } from '../lib/recommend';
 import { formatRelative } from '../lib/format';
 import { useLibrary } from '../state/library';
 import { useSettings, library } from '../state/library';
+
+/** Built-in accent presets (ported from LastWave's AccentPresetGrid). */
+const ACCENT_PRESETS: ReadonlyArray<readonly [string, string]> = [
+  ['Crimson', '#E03030'], ['Violet', '#7C4DFF'], ['Ocean', '#2196C6'], ['Sage', '#6B9E6B'],
+  ['Amber', '#E0A030'], ['Rose', '#E0507A'], ['Vanilla Gold', '#D9BD82'],
+];
 import { player } from '../player/controller';
 import { COUNTRIES, SB_CATEGORIES } from '../lib/defaults';
 import { downloadBackup, inspectBackup, clearFiles, storageEstimate, idbHealthy } from '../lib/storage';
@@ -164,7 +170,42 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Palette size={17} /> Appearance</h3>
         <Row label="Theme"><select className="select" value={s.theme} onChange={(e) => set({ theme: e.target.value as ThemeMode })}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></Row>
-        <Row label="Accent color"><input type="color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} /></Row>
+        <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away.">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <input type="color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
+              <button className="btn secondary small" title="Roll a random accent" onClick={() => {
+                const h = Math.floor(Math.random() * 360);
+                const sat = 58 + Math.random() * 36;
+                const light = 38 + Math.random() * 28;
+                const a = sat / 100, l = light / 100;
+                const k = (n: number) => (n + h / 30) % 12;
+                const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+                const to2 = (x: number) => Math.round(255 * x).toString(16).padStart(2, '0');
+                set({ accent: `#${to2(f(0))}${to2(f(8))}${to2(f(4))}`, dynamicTheme: false });
+              }}>Roll</button>
+              <button className="btn secondary small" title="Save the current accent" onClick={() => {
+                const cur = (s.accent.startsWith('#') ? s.accent : '#ff7a59').toLowerCase();
+                if (s.accentPresets.some((p) => p.hex.toLowerCase() === cur)) return;
+                set({ accentPresets: [...s.accentPresets, { name: `Accent ${s.accentPresets.length + 1}`, hex: cur }] });
+              }}>Save</button>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {ACCENT_PRESETS.map(([name, hex]) => (
+                <button key={hex} title={name} onClick={() => set({ accent: hex, dynamicTheme: false })}
+                  style={{ width: 22, height: 22, borderRadius: '50%', background: hex, cursor: 'pointer', border: s.accent.toLowerCase() === hex ? '2px solid var(--fg, #fff)' : '2px solid transparent', outline: '1px solid rgba(128,128,128,.45)' }} />
+              ))}
+              {s.accentPresets.map((p, i) => (
+                <span key={p.hex + i} title={`${p.name} — ${p.hex}`} onClick={() => set({ accent: p.hex, dynamicTheme: false })}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 4px 2px 6px', borderRadius: 10, cursor: 'pointer', background: p.hex, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,.55)' }}>
+                  {p.name}
+                  <button aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); set({ accentPresets: s.accentPresets.filter((_, j) => j !== i) }); }}
+                    style={{ background: 'transparent', border: 0, color: '#fff', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>×</button>
+                </span>
+              ))}
+            </div>
+          </div>
+        </Row>
         <Row label="Dynamic theme"><Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} /></Row>
         <Row label="Pure black"><Toggle checked={s.pureBlack} onChange={(v) => set({ pureBlack: v })} /></Row>
         <Row label="Animations"><Toggle checked={s.animations} onChange={(v) => set({ animations: v })} /></Row>

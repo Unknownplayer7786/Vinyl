@@ -126,6 +126,8 @@ export interface EqSettings { enabled: boolean; bands: number[]; preamp: number;
 export interface Settings {
   theme: ThemeMode;
   accent: string;
+  /** User-saved accent presets (name + hex), ported from LastWave's accent studio. */
+  accentPresets: { name: string; hex: string }[];
   dynamicTheme: boolean;
   pureBlack: boolean;
   animations: boolean;
