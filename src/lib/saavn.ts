@@ -13,6 +13,24 @@ export const DEFAULT_SAAVN_INSTANCES = [
   'https://saavn.sumit.co',
 ];
 
+/** The default mirror that Vercel disabled (402 DEPLOYMENT_DISABLED). */
+export const DEAD_SAAVN_MIRROR = 'https://saavnx.vercel.app';
+/** Verified replacement (15 Dec 2026): shape, CORS and 320 kbps AAC bytes. */
+export const VERIFIED_SAAVN_MIRROR = 'https://saavn.vercel.app';
+
+/**
+ * Settings saved by an older build pin the old default mirror list, which would
+ * keep the dead host forever. Swap only that dead default for the verified one
+ * and keep every other entry (custom mirrors stay exactly as configured).
+ */
+export function swapDeadSaavnMirror(list: string[]): string[] {
+  if (!list.includes(DEAD_SAAVN_MIRROR)) return list;
+  return [
+    VERIFIED_SAAVN_MIRROR,
+    ...list.filter((b) => b !== DEAD_SAAVN_MIRROR && b !== VERIFIED_SAAVN_MIRROR),
+  ];
+}
+
 const VARIANT_PATTERNS: [string, RegExp][] = [
   ['remix', /\bremix\b/i],
   ['nightcore', /\bnightcore\b/i],

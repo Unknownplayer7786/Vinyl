@@ -1,6 +1,7 @@
 import { get, set, del, keys, createStore, type UseStore } from 'idb-keyval';
 import type { BackupData, Settings, Track, Playlist, HistoryEntry, PlayStat } from './types';
 import { DEFAULT_SETTINGS } from './defaults';
+import { swapDeadSaavnMirror } from './saavn';
 import { redactSettings } from './secrets';
 
 const LS_PREFIX = 'vinyl:';
@@ -180,9 +181,11 @@ export function loadSettings(): Settings {
     losslessInstances: Array.isArray(saved.losslessInstances) && saved.losslessInstances.length > 0
       ? saved.losslessInstances.filter((x): x is string => typeof x === 'string' && x.length > 0)
       : DEFAULT_SETTINGS.losslessInstances,
-    saavnInstances: Array.isArray(saved.saavnInstances) && saved.saavnInstances.length > 0
-      ? saved.saavnInstances.filter((x): x is string => typeof x === 'string' && x.length > 0)
-      : DEFAULT_SETTINGS.saavnInstances,
+    saavnInstances: swapDeadSaavnMirror(
+      Array.isArray(saved.saavnInstances) && saved.saavnInstances.length > 0
+        ? saved.saavnInstances.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : DEFAULT_SETTINGS.saavnInstances,
+    ),
     pipedInstances: Array.isArray(saved.pipedInstances) && saved.pipedInstances.length > 0
       ? saved.pipedInstances.filter((x): x is string => typeof x === 'string' && x.length > 0)
       : DEFAULT_SETTINGS.pipedInstances,

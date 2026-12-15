@@ -5,6 +5,7 @@ import {
   extractVariants,
   buildSaavnQuery,
   matchSaavnSong,
+  swapDeadSaavnMirror,
 } from '../src/lib/saavn';
 import type { Track } from '../src/lib/types';
 
@@ -149,5 +150,30 @@ describe('JioSaavn resolver & strict track matcher', () => {
   it('builds a clean search query without bracketed noise', () => {
     const track = mkTrack('Gehra Hua (From "Dhurandhar")', 'Shashwat Sachdev - Topic', 362);
     expect(buildSaavnQuery(track)).toBe('gehra hua shashwat sachdev');
+  });
+});
+
+describe('dead saavn mirror swap (saved settings migration)', () => {
+  it('replaces only the dead default and keeps custom mirrors', () => {
+    const out = swapDeadSaavnMirror([
+      'https://saavnx.vercel.app',
+      'https://saavn.sumit.co',
+      'https://my-private-saavn.example',
+    ]);
+    expect(out).toEqual([
+      'https://saavn.vercel.app',
+      'https://saavn.sumit.co',
+      'https://my-private-saavn.example',
+    ]);
+  });
+
+  it('is a no-op for lists that never pinned the dead default', () => {
+    const list = ['https://saavn.vercel.app', 'https://custom.example'];
+    expect(swapDeadSaavnMirror(list)).toBe(list);
+  });
+
+  it('dedupes if the verified mirror was already present', () => {
+    const out = swapDeadSaavnMirror(['https://saavnx.vercel.app', 'https://saavn.vercel.app']);
+    expect(out).toEqual(['https://saavn.vercel.app']);
   });
 });
