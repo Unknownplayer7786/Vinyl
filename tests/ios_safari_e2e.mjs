@@ -47,7 +47,13 @@ const ctx = await browser.newContext({
 });
 const page = await ctx.newPage();
 const errors = [];
-page.on('pageerror', (e) => errors.push(String(e)));
+page.on('pageerror', (e) => {
+  const t = String(e);
+  // Same environmental exemption as console: provider probes rejected by CORS
+  // surface as unhandled rejections in WebKit but are not application defects.
+  if (/Fetch API cannot load|access control checks|Failed to load resource/.test(t)) return;
+  errors.push(t);
+});
 page.on('console', (m) => {
   const t = m.text();
   // Provider reachability probes legitimately fail from CI runners (CORS /
