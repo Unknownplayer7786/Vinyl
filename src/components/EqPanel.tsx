@@ -1,5 +1,7 @@
 // Audio Lab / EQ controls
-import { SlidersHorizontal, Moon, Gauge, Sparkles, Wifi, Activity, Headphones } from 'lucide-react';
+import { useState } from 'react';
+import { SlidersHorizontal, Moon, Gauge, Sparkles, Wifi, Activity, Headphones, Search, Download } from 'lucide-react';
+import { fetchAutoEqIndex, fetchAutoEqProfile, searchAutoEq, type AutoEqEntry } from '../lib/autoeqCatalog';
 import { useSettings, library } from '../state/library';
 import { player, usePlayer } from '../player/controller';
 import { EQ_FREQS, EQ_PRESETS } from '../lib/defaults';
@@ -13,6 +15,42 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 
 export default function EqPanel() {
   const settings = useSettings();
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogResults, setCatalogResults] = useState<AutoEqEntry[] | null>(null);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [applyingId, setApplyingId] = useState<string | null>(null);
+
+  const runCatalogSearch = async () => {
+    const q = catalogQuery.trim();
+    if (!q) return;
+    setCatalogBusy(true);
+    setCatalogError(null);
+    try {
+      const entries = await fetchAutoEqIndex();
+      setCatalogResults(searchAutoEq(entries, q, 25));
+    } catch (e) {
+      setCatalogResults([]);
+      setCatalogError(e instanceof Error ? e.message : 'Catalog unavailable');
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+
+  const applyCatalogProfile = async (entry: AutoEqEntry) => {
+    setApplyingId(entry.encodedPath);
+    setCatalogError(null);
+    try {
+      const profile = await fetchAutoEqProfile(entry);
+      library.updateSettings({ autoEqProfile: 'custom', autoEqCustom: profile });
+      setCatalogResults(null);
+      setCatalogQuery('');
+    } catch (e) {
+      setCatalogError(e instanceof Error ? e.message : 'Download failed');
+    } finally {
+      setApplyingId(null);
+    }
+  };
   const snap = usePlayer();
   const net = useNetworkQuality();
   const eq = settings.eq;
@@ -69,9 +107,45 @@ export default function EqPanel() {
               {p.id === 'none' ? p.name : `${p.name} (${p.category})`}
             </option>
           ))}
+          {settings.autoEqCustom && <option value="custom">AutoEQ · {settings.autoEqCustom.name}</option>}
         </select>
         {settings.autoEqProfile && settings.autoEqProfile !== 'none' && (
-          <div className="setting-desc">{getAutoEqProfile(settings.autoEqProfile).note} · Clipping-safe headroom active</div>
+          <div className="setting-desc">{getAutoEqProfile(settings.autoEqProfile, settings.autoEqCustom).note} · Clipping-safe headroom active</div>
+        )}
+        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+          <input
+            className="input"
+            style={{ flex: 1 }}
+            placeholder="Search8000+ headphones in the AutoEQ catalog…"
+            aria-label="Search AutoEQ headphone catalog"
+            value={catalogQuery}
+            onChange={(e) => setCatalogQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void runCatalogSearch(); }}
+          />
+          <button className="btn secondary small" onClick={() => void runCatalogSearch()} disabled={catalogBusy}>
+            <Search size={13} /> {catalogBusy ? '…' : 'Search'}
+          </button>
+        </div>
+        {catalogError && <div className="setting-desc" style={{ color: 'var(--danger, #e05252)' }}>{catalogError}</div>}
+        {catalogResults && catalogResults.length === 0 && !catalogError && (
+          <div className="setting-desc">No matches — try the brand alone (e.g. “Beyerdynamic”).</div>
+        )}
+        {catalogResults && catalogResults.length > 0 && (
+          <div style={{ maxHeight: 180, overflowY: 'auto', marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {catalogResults.map((e) => (
+              <button
+                key={e.encodedPath}
+                className="chip"
+                style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                disabled={applyingId === e.encodedPath}
+                onClick={() => void applyCatalogProfile(e)}
+                title={`Download the measured curve for ${e.name} and fold it into the 5-band EQ`}
+              >
+                <Download size={12} /> {e.name} · {e.source}{e.rig ? ` · ${e.rig}` : ''}
+                {applyingId === e.encodedPath ? ' — downloading…' : ''}
+              </button>
+            ))}
+          </div>
         )}
       </div>
       <div className="toggle-row">
@@ -93,7 +167,7 @@ export default function EqPanel() {
         ))}
       </div>
       <div className="toggle-row">
-        <div><div className="setting-label">Loudness normalization</div><div className="setting-desc">Dynamic compression for consistent volume</div></div>
+        <div><div className="setting-label">Loudness normalization</div><div className="setting-desc">Live -14 LUFS levelling with safety limiter (Track / Album modes in Settings)</div></div>
         <Toggle checked={settings.normalize} onChange={(v) => library.updateSettings({ normalize: v })} />
       </div>
       <div className="form-field">

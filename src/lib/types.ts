@@ -139,6 +139,9 @@ export interface Settings {
   gapless: boolean;
   automix: boolean;
   normalize: boolean;
+  /** Loudness normalization flavour (LastWave parity): 'track' re-measures every
+   *  song, 'album' keeps the gain through consecutive tracks of one album. */
+  loudnessMode: 'track' | 'album';
   eq: EqSettings;
   tempo: number;
   pitch: number;
@@ -191,6 +194,8 @@ export interface Settings {
   autoMiniPlayer: boolean;
   perfMode: PerfMode;
   autoEqProfile: string;
+  /** Downloaded AutoEQ catalog profile (5-band), used when autoEqProfile==='custom'. */
+  autoEqCustom?: { name: string; bands: number[]; at: number };
   hidePlayerThumbnail: boolean;
   marquee: boolean;
   // Taste mapping / personalization (single-user, local only)

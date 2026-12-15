@@ -96,7 +96,18 @@ export const AUTOEQ_PROFILES: AutoEqProfile[] = [
   },
 ];
 
-export function getAutoEqProfile(id: string | undefined): AutoEqProfile {
+export function getAutoEqProfile(
+  id: string | undefined,
+  custom?: { name: string; bands: number[] },
+): AutoEqProfile {
+  if (id === 'custom' && custom && Array.isArray(custom.bands) && custom.bands.length === 5) {
+    return {
+      id: 'custom',
+      name: custom.name,
+      bands: custom.bands.map((b) => Number(b) || 0),
+      note: `AutoEQ catalog · ${custom.name}`,
+    } as AutoEqProfile;
+  }
   return AUTOEQ_PROFILES.find((p) => p.id === id) || AUTOEQ_PROFILES[0];
 }
 
@@ -105,8 +116,12 @@ export function getAutoEqProfile(id: string | undefined): AutoEqProfile {
  * an automatic negative preamp offset when any band boosts above 0 dB so the
  * WebAudio biquad chain never clips digital full-scale.
  */
-export function computeEffectiveEq(eq: EqSettings, autoEqId?: string): EqSettings {
-  const profile = getAutoEqProfile(autoEqId);
+export function computeEffectiveEq(
+  eq: EqSettings,
+  autoEqId?: string,
+  autoEqCustom?: { name: string; bands: number[] },
+): EqSettings {
+  const profile = getAutoEqProfile(autoEqId, autoEqCustom);
   const hasProfile = profile.id !== 'none';
   const enabled = Boolean(eq.enabled || hasProfile);
   if (!enabled) {

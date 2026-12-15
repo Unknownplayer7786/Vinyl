@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gapless: true,
   automix: true,
   normalize: true,
+  loudnessMode: 'track',
   eq: { enabled: false, bands: [0, 0, 0, 0, 0], preamp: 0 },
   tempo: 1,
   pitch: 1,
@@ -88,6 +89,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoMiniPlayer: true,
   perfMode: 'auto',
   autoEqProfile: 'none',
+  // autoEqCustom is optional — absent until the user downloads from the catalog
   hidePlayerThumbnail: false,
   marquee: true,
   personalization: true,
@@ -114,6 +116,11 @@ export const EQ_PRESETS: Record<string, number[]> = {
   Jazz: [3, 1, 0, 2, 3],
   Classical: [2, 1, 0, 2, 3],
   'Late Night': [-2, -1, 0, 1, 2],
+  // LastWave's Studio Master Clarity output presets, mapped onto the 5-band
+  // graph (their72 Hz / 3.4 kHz / 10.5 kHz stages land on60 / 3600 / 14000).
+  'Speaker (Clarity)': [-1.5, 0, 0, 0, -0.5],
+  'Headphone (Clarity)': [-0.5, 0, 0, -1, 0],
+  'DAC (Clarity)': [0, 0, 0, 0, -1.5],
 };
 
 export const SB_CATEGORIES = [

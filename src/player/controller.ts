@@ -163,9 +163,9 @@ class PlayerController {
     this.sourceConfigKey = cfgKey;
     this.audio.setVolume(this.state.volume, this.state.muted);
     this.yt.setVolume(this.state.volume, this.state.muted);
-    const effEq = computeEffectiveEq(s.eq, s.autoEqProfile);
+    const effEq = computeEffectiveEq(s.eq, s.autoEqProfile, s.autoEqCustom);
     this.audio.setEq(effEq.enabled, effEq.bands, effEq.preamp);
-    this.audio.setNormalize(s.normalize);
+    this.audio.setNormalize(s.normalize, s.loudnessMode);
     this.audio.setRate(s.tempo * s.pitch, s.preservesPitch);
     this.yt.setRate(s.tempo);
     // SponsorBlock applies strictly when playing YouTube's video/audio timeline
@@ -512,6 +512,9 @@ class PlayerController {
 
     const track = this.state.current;
     if (!track) return;
+    // Loudness album continuity (LastWave parity): same album keeps the gain,
+    // a new album or 'track' mode re-clamps to unity.
+    this.audio.setLoudnessTrack(track.album ? `${track.album}|${track.artist}` : `${track.id}`);
     // A brand-new (user-initiated) song must not inherit the previous engine's
     // timeupdate/ended events. Crossfades keep the old deck alive on purpose.
     if (crossfade <= 0) {

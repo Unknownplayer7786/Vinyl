@@ -189,9 +189,10 @@ export default function FullPlayer() {
       className={`full-player ${ui.fullPlayerOpen ? 'open' : ''}`}
       aria-hidden={!ui.fullPlayerOpen}
       data-ctx-track-id={t?.id || ''}
+      style={bgStyle}
       {...closedProps}
     >
-      <div className="fp-bg" style={bgStyle} />
+      <div className="fp-bg" />
       <div className="fp-top-drag-zone" onPointerDown={onTopZonePointerDown}>
         <div className="fp-grabber" aria-hidden="true" />
         <div className="fp-header">
@@ -217,7 +218,7 @@ export default function FullPlayer() {
             <h2 className="fp-title">{t?.title || 'Nothing playing'}</h2>
             <div className="fp-artist">{t?.artist || '—'}</div>
           </div>
-          <Visualizer playing={snap.playing} />
+          <Visualizer playing={snap.playing} trackId={t?.id} colorHint={palette?.accent} />
           <div className="fp-progress">
             <span className="time">{formatTime(snap.time)}</span>
             <WaveformBar

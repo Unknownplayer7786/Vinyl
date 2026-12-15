@@ -12,9 +12,9 @@ repositories. Verdicts decide what Vinyl ports — the winner's approach is impl
 | Catalogue | YouTube Music innertube (client contexts can break silently; no fallback chain documented) | Explicit tier cascade: FLAC mirrors → JioSaavn (3 mirrors, health-ranked) → Piped/Invidious (11) → YT Music embed | **Vinyl** — transparent, testable, survives individual provider death |
 | Lossless | None | FLAC/Hi-Res catalogue with byte-level verification, format-first acceptance, honest codec badge | **Vinyl** |
 | Invidious | None (music.youtube only) | Invidious search+stream (11 instances, health-ranked, quota-aware) as primary | **Vinyl** |
-| Skip-silence | Native `AudioTrack` silence detection, configurable threshold + recovery | Not present (would need Web Audio analysis) | **LastWave** (not portable to web audio element — deferred, documented) |
+| Skip-silence | Not user-facing — Media3's internal `setSkipSilenceEnabled` on the automix waveform decoder only | n/a | Not a real feature gap (source-verified correction) |
 | Auto-queue | `AutoQueue.next()` with mood/energy matching | Mood grid, For You, recommendation feed | Comparable — no port |
-| Ambience | Per-track volume-boost preset (native audio effects) | Not present | LastWave-only native feature — deferred |
+| Loudness normalization | BS.1770 live LUFS metering, -14 LUFS target, Track/Album modes, ReplayGain tags, +6 dB cap | Static compressor only | **LastWave** → **ported**: live -14 LUFS leveller + safety limiter, Track/Album modes (ReplayGain tag reading not portable — streams carry no tags) |
 
 ## 2. Resilience & failure handling
 
@@ -43,7 +43,7 @@ repositories. Verdicts decide what Vinyl ports — the winner's approach is impl
 | Apple Music | Public page scrape, desktop UA, two-tier parse (serialized-server-data → ld+json), never throws | **Missing** | **LastWave** → **ported** |
 | Local files | SAF picker + audio folder scan | IDB file vault + offline cache | Parity |
 | Subsonic/Jellyfin | None | Full media-server support | **Vinyl** |
-| AutoEQ | Network INDEX catalog (796+ devices, JSON-LD), remote fetch | Curated offline catalog + 5-band Harman correction | **Vinyl** for the EQ that matters offline; catalog enrichment optional |
+| AutoEQ | Network INDEX catalog (8000+ devices, `INDEX.md` + measurement CSVs, CORS-open), remote fetch | Curated offline catalog + 5-band Harman correction | Hybrid → **ported**: remote catalog search + CSV→5-band folding with offline curated fallback |
 
 ## 5. Accounts, sync, privacy
 
@@ -60,7 +60,7 @@ repositories. Verdicts decide what Vinyl ports — the winner's approach is impl
 | Theme | Dynamic wallpaper engine, accent + gradient presets, **19 named palettes** | Single accent color + dynamic theme toggle | **LastWave** → **ported** (palette presets) |
 | Wrapped | **2026 Wrapped** (streaks, minutes, top artists/genres, mood split, charts) — local-data repository | Stats page (session-level) only | **LastWave** → **ported** |
 | Queue | Swipe reorder, undo remove, play-next, shuffle restore | Queue with drag + categories | Parity |
-| Extras | Sleep timer, night mode, scrobble consent, skip-silence settings | Sleep timer, mood grid, For You, Listen Together | Parity (different bets) |
+| Extras | Sleep timer, night mode, scrobble consent, **Studio Master Clarity output presets** (Reference/Speaker/Headphone/DAC) | Sleep timer, mood grid, For You, Listen Together, 9 EQ presets | Clarity → **ported** (mapped onto the 5-band graph as 3 new presets) |
 | Platform | Android-only APK | PWA: installable, iOS/Android/desktop, WebKit CI | **Vinyl** |
 
 ## 7. Engineering
@@ -79,10 +79,14 @@ repositories. Verdicts decide what Vinyl ports — the winner's approach is impl
 | 2 | `WrappedRepository` year-in-review (local data only) | LastWave | **Implemented** — `src/lib/wrapped.ts` + `src/pages/Wrapped.tsx` |
 | 3 | Accent studio: 7 named presets + roll + save/delete | LastWave | **Implemented** — Settings swatch row |
 | 4 | `LyricsSanitizer` junk-line stripping | LastWave | **Implemented** — `src/lib/lyrics.ts` sanitizer applied on ingest |
-| 5 | JSON lenient-repair parser | LastWave | Deferred — Vinyl's fetch layer shape-guards instead; revisit if a provider proves flaky |
-| 6 | Skip-silence / ambience | LastWave | Deferred — native AudioTrack APIs, not available to web audio |
-| 7 | ListenBrainz scrobble | LastWave | Deferred — behind the feature bar (review §8.1) |
-| 8 | AutoEQ network catalog | Hybrid | Deferred — keep curated offline catalog; add fetch-on-demand later |
+| 5 | Loudness normalization Track/Album modes (-14 LUFS live leveller, +6 dB cap, safety limiter) | LastWave | **Implemented** — `src/player/audio.ts` loudness stage + Settings mode row |
+| 6 | AutoEQ remote catalog (INDEX.md search + CSV → 5-band) | LastWave | **Implemented** — `src/lib/autoeqCatalog.ts` + Audio Lab search UI |
+| 7 | Studio Master Clarity output presets | LastWave | **Implemented** — Speaker/Headphone/DAC entries in `EQ_PRESETS` |
+| — | JSON lenient-repair | — | **Withdrawn**: source verification found no such module in LastWave (doc error) |
+| — | Skip-silence | — | **Withdrawn**: only Media3's internal automix decoder flag, no user setting (doc error) |
+| — | Wrapped personality (1.9 MB character catalog) | LastWave | Deferred — needs bundled TMDB-backed catalog + genre inputs Vinyl doesn't collect |
+| — | Wrapped genre aggregation | LastWave | Deferred — requires Last.fm network API |
+| — | ListenBrainz extras | LastWave | Deferred — behind the feature bar (review §8.1) |
 
 Not ported by design: innertube sourcing, custom account server, YouTube Music
 login — Vinyl's cascade + GitHub sync win those aspects outright.

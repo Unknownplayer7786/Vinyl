@@ -84,6 +84,13 @@ export class AudioEngine {
   private eqBands = [0, 0, 0, 0, 0];
   private eqPreamp = 0;
   private normalize = false;
+  private loudnessMode: 'track' | 'album' = 'track';
+  private leveller: GainNode | null = null;
+  private loudnessTap: AnalyserNode | null = null;
+  private loudnessTimer: ReturnType<typeof setInterval> | null = null;
+  private loudnessGainDb = 0;
+  private loudnessAlbumKey: string | null = null;
+  private loudnessBuf = new Float32Array(1024);
   private listeners = new Set<(e: AudioEvent) => void>();
   private fadeTimer: any = null;
   private fadeInterval: any = null;
@@ -399,10 +406,18 @@ export class AudioEngine {
     this.master = this.ctx.createGain();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 256;
+    // Loudness stage (ported from LastWave's LoudnessStage): a pre-master tap
+    // measures level, a leveller gain glides toward -14 LUFS ≈ -18 dBFS RMS.
+    this.loudnessTap = this.ctx.createAnalyser();
+    this.loudnessTap.fftSize = 1024;
+    this.loudnessBuf = new Float32Array(this.loudnessTap.fftSize);
+    this.leveller = this.ctx.createGain();
     let node: AudioNode = this.preamp;
     for (const f of this.filters) { node.connect(f); node = f; }
     node.connect(this.compressor);
-    this.compressor.connect(this.master);
+    this.compressor.connect(this.loudnessTap);
+    this.loudnessTap.connect(this.leveller);
+    this.leveller.connect(this.master);
     this.master.connect(this.analyser);
     this.analyser.connect(this.ctx.destination);
     for (const deck of this.webDecks) {
@@ -424,6 +439,7 @@ export class AudioEngine {
 
   /** Parks the AudioContext while a bit-perfect deck plays on its own thread. */
   private suspendIdleCtx() {
+    this.stopLoudnessMeter();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'running' && !this.dspNeededByOtherDecks()) void this.ctx.suspend().catch(() => {});
@@ -458,15 +474,81 @@ export class AudioEngine {
   private applyNormalize() {
     if (!this.compressor || !this.ctx) return;
     if (this.normalize) {
-      this.compressor.threshold.value = -18;
-      this.compressor.knee.value = 20;
-      this.compressor.ratio.value = 4;
-      this.compressor.attack.value = 0.01;
-      this.compressor.release.value = 0.25;
+      // The leveller does the loudness work; the compressor is only a safety
+      // limiter catching peaks the +6 dB-capped boost could still clip.
+      this.compressor.threshold.value = -8;
+      this.compressor.knee.value = 10;
+      this.compressor.ratio.value = 6;
+      this.compressor.attack.value = 0.003;
+      this.compressor.release.value = 0.2;
+      this.startLoudnessMeter();
+      this.applyLoudnessGain(true);
     } else {
       this.compressor.threshold.value = 0;
       this.compressor.ratio.value = 1;
       this.compressor.knee.value = 0;
+      this.stopLoudnessMeter();
+      this.loudnessGainDb = 0;
+      if (this.leveller) this.leveller.gain.setTargetAtTime(1, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  /** 120 ms meter loop: glide the leveller toward -18 dBFS RMS (≈ -14 LUFS). */
+  private startLoudnessMeter() {
+    if (this.loudnessTimer || !this.loudnessTap) return;
+    this.loudnessTimer = setInterval(() => this.tickLoudness(), 120);
+  }
+
+  private stopLoudnessMeter() {
+    if (this.loudnessTimer) {
+      clearInterval(this.loudnessTimer);
+      this.loudnessTimer = null;
+    }
+  }
+
+  private applyLoudnessGain(immediate = false) {
+    if (!this.leveller || !this.ctx) return;
+    const g = Math.pow(10, this.loudnessGainDb / 20);
+    if (immediate) this.leveller.gain.value = g;
+    else this.leveller.gain.setTargetAtTime(g, this.ctx.currentTime, 0.3);
+  }
+
+  private tickLoudness() {
+    if (!this.normalize || !this.loudnessTap || !this.ctx || !this.leveller) return;
+    if (this.ctx.state !== 'running') return;
+    this.loudnessTap.getFloatTimeDomainData(this.loudnessBuf);
+    let sum = 0;
+    for (let i = 0; i < this.loudnessBuf.length; i++) sum += this.loudnessBuf[i] * this.loudnessBuf[i];
+    const rms = Math.sqrt(sum / this.loudnessBuf.length);
+    // Silence: hold the current gain — boosting the noise floor (or a quiet
+    // intro) up to target would slam into the drop, exactly what LastWave's
+    // LoudnessStage guards against.
+    if (rms < 1e-4) return;
+    const dbfs = 20 * Math.log10(rms);
+    // +6 dB cap matches LastWave's MAX_MEASURED_BOOST_DB.
+    const target = Math.max(-12, Math.min(6, -18 - dbfs));
+    const rate = target > this.loudnessGainDb ? 0.12 : 0.05; // fast up, slow down
+    this.loudnessGainDb += (target - this.loudnessGainDb) * rate;
+    this.applyLoudnessGain();
+  }
+
+  /**
+   * Called from the controller at every track start. 'track' mode re-clamps
+   * the boost to ≤ 0 dB so a new song never starts louder than unity; 'album'
+   * mode keeps the gain while consecutive tracks share one album key.
+   */
+  setLoudnessTrack(albumKey: string | null) {
+    if (!this.normalize) return;
+    if (this.loudnessMode === 'album') {
+      if (albumKey !== this.loudnessAlbumKey) {
+        this.loudnessAlbumKey = albumKey;
+        this.loudnessGainDb = Math.min(this.loudnessGainDb, 0);
+        this.applyLoudnessGain();
+      }
+    } else {
+      this.loudnessAlbumKey = null;
+      this.loudnessGainDb = Math.min(this.loudnessGainDb, 0);
+      this.applyLoudnessGain();
     }
   }
 
@@ -792,7 +874,18 @@ export class AudioEngine {
     this.allDecks().forEach((d) => { d.audio.playbackRate = r; (d.audio as any).preservesPitch = preservesPitch; });
   }
   setEq(enabled: boolean, bands: number[], preamp: number) { this.eqEnabled = enabled; this.eqBands = bands; this.eqPreamp = preamp; this.applyEq(); }
-  setNormalize(on: boolean) { this.normalize = on; this.applyNormalize(); }
+  setNormalize(on: boolean, mode: 'track' | 'album' = 'track') {
+    const modeChanged = mode !== this.loudnessMode;
+    this.loudnessMode = mode;
+    const wasOn = this.normalize;
+    this.normalize = on;
+    if (on && (!wasOn || modeChanged)) {
+      // A new mode starts from a safe point: never above unity.
+      this.loudnessGainDb = Math.min(this.loudnessGainDb, 0);
+      this.loudnessAlbumKey = null;
+    }
+    this.applyNormalize();
+  }
   isPlaying(): boolean { const a = this.live()?.audio; return !!a && !a.paused && !a.ended; }
   /**
    * Real-time RMS signal level in dBFS for the active WebAudio deck, or `null`

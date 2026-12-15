@@ -249,7 +249,13 @@ export default function Settings() {
         <Row label="Crossfade"><Range label="Crossfade" value={s.crossfade} min={0} max={12} step={1} onChange={(v) => set({ crossfade: v })} suffix="s" /></Row>
         <Row label="Gapless playback"><Toggle checked={s.gapless} onChange={(v) => set({ gapless: v })} /></Row>
         <Row label="Automix" info="Keeps the queue going with related tracks when it would otherwise end."><Toggle checked={s.automix} onChange={(v) => set({ automix: v })} /></Row>
-        <Row label="Loudness normalization"><Toggle checked={s.normalize} onChange={(v) => set({ normalize: v })} /></Row>
+        <Row label="Loudness normalization" info="Measures each song's real level and glides the gain toward -14 LUFS (capped at +6 dB), with a safety limiter on top."><Toggle checked={s.normalize} onChange={(v) => set({ normalize: v })} /></Row>
+        <Row label="Loudness mode" info="Track re-measures every song and never starts louder than unity. Album keeps the gain across consecutive tracks of one album, so quiet interludes stay quiet.">
+          <select className="select" value={s.loudnessMode} onChange={(e) => set({ loudnessMode: e.target.value as 'track' | 'album' })} disabled={!s.normalize}>
+            <option value="track">Track — measure each song</option>
+            <option value="album">Album — hold gain across one album</option>
+          </select>
+        </Row>
         <Row label="Prefetch next track" info="Resolves and buffers the next song while the current one plays, so gapless switches do not stall."><Toggle checked={s.prefetch} onChange={(v) => set({ prefetch: v })} /></Row>
         <Row label="Auto mini-player when minimized" info="Floats the mini-player / Picture-in-Picture when the tab goes to the background, and closes it again when you close the OS window.">
           <Toggle checked={s.autoMiniPlayer} onChange={(v) => set({ autoMiniPlayer: v })} />
