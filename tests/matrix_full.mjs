@@ -139,7 +139,9 @@ async function seed(page) {
 const ready = async (page) => {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await page.waitForSelector('.topbar', { state: 'visible', timeout: attempt ? 35000 : 20000 });
+      // Bounded so the prelude cannot starve the cell's own budget: the90s
+      // withTimeout wraps attempt() = prelude + cell together.
+      await page.waitForSelector('.topbar', { state: 'visible', timeout: attempt ? 25000 : 15000 });
       return true;
     } catch {
       await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -1116,23 +1118,23 @@ cell('theme, motion and perf tier apply live', async ({ page }) => {
   // cell budget when a prior cell left an overlay settling — a slow mount must
   // fail fast with a real message, not trip the budget guard.
   await page.keyboard.press('Escape').catch(() => {});
-  await page.waitForSelector('.setting-row', { timeout: 20000 }).catch(() => {});
+  await page.waitForSelector('.setting-row', { timeout: 10000 }).catch(() => {});
   const before = await page.evaluate(() => document.documentElement.dataset.theme);
   const themeSelect = page.locator('.setting-row:has-text("Theme") select').first();
   if (await themeSelect.count()) {
     const opts = await themeSelect.locator('option').evaluateAll((o) => o.map((x) => x.value));
     const next = opts.find((o) => o !== before) || opts[0];
-    await themeSelect.selectOption(next, { timeout: 8000 });
+    await themeSelect.selectOption(next, { timeout: 6000 });
     await page.waitForTimeout(350);
     const after = await page.evaluate(() => document.documentElement.dataset.theme);
     if (after === before) throw new Error('theme did not change the document');
   }
   const perf = page.locator('.setting-row:has-text("Device performance") select').first();
   if (await perf.count()) {
-    await perf.selectOption('lite', { timeout: 8000 }); await page.waitForTimeout(300);
+    await perf.selectOption('lite', { timeout: 6000 }); await page.waitForTimeout(300);
     const tier = await page.evaluate(() => document.documentElement.dataset.perf);
     if (tier !== 'lite') throw new Error(`perf tier not applied (${tier})`);
-    await perf.selectOption('auto', { timeout: 8000 });
+    await perf.selectOption('auto', { timeout: 6000 });
   }
   return 'theme + perf tier apply to the document live';
 });
