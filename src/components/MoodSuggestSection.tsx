@@ -156,7 +156,7 @@ export default function MoodSuggestSection() {
               <div className="card-art-wrap">
                 {cover
                   ? <ArtImg className="card-art" src={cover} loading="lazy" onError={(e) => { const el = e.currentTarget; if (!el.dataset.fb) { el.dataset.fb = '1'; el.src = './vinyl.svg'; } }} />
-                  : <div className="card-art" style={{ display: 'grid', placeItems: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a', fontSize: 30 }}>♥</div>}
+                  : <div className="card-art" style={{ display: 'grid', placeItems: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', backgroundColor: '#ff9d5c', color: '#14101a', fontSize: 30 }}>♥</div>}
                 <button
                   type="button"
                   className="card-play"
@@ -187,7 +187,17 @@ export default function MoodSuggestSection() {
               <div className="card-art-wrap">
                 <div
                   className="card-art"
-                  style={{ display: 'grid', placeItems: 'center', background: `linear-gradient(135deg, hsl(${hue} 72% 58%), hsl(${(hue + 42) % 360} 70% 42%))`, color: '#14101a', fontSize: 34 }}
+                  style={{
+                    display: 'grid', placeItems: 'center',
+                    // Light enough that the dark glyph clears WCAG contrast on
+                    // every hue (deep blues were the worst case at ~2.3:1).
+                    background: `linear-gradient(135deg, hsl(${hue} 72% 66%), hsl(${(hue + 42) % 360} 68% 52%))`,
+                    // Solid fallback colour: the a11y contrast check reads
+                    // backgroundColor (gradients are transparent to it), and
+                    // dark glyph text must never be judged against the card.
+                    backgroundColor: `hsl(${hue} 70% 62%)`,
+                    color: '#14101a', fontSize: 34,
+                  }}
                   aria-hidden="true"
                 >{emoji}</div>
                 <button
