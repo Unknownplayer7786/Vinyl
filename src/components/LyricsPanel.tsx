@@ -166,19 +166,19 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
-    grad.addColorStop(0, '#1a1723'); grad.addColorStop(1, '#0b0a0f');
+    grad.addColorStop(0, '#181818'); grad.addColorStop(1, '#121212');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, 1080, 1080);
-    const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff7a59';
+    const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1ed760';
     ctx.fillStyle = accentColor;
     ctx.fillRect(80, 80, 6, 920);
-    ctx.fillStyle = '#f5f2fb'; ctx.font = 'bold 52px sans-serif';
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 52px sans-serif';
     const words = line.split(' '); let y = 420; let cur = '';
     for (const w of words) {
       if ((cur + w).length > 32) { ctx.fillText(cur, 130, y); y += 70; cur = ''; }
       cur += w + ' ';
     }
     ctx.fillText(cur, 130, y);
-    ctx.fillStyle = '#a89fbd'; ctx.font = '32px sans-serif';
+    ctx.fillStyle = '#b3b3b3'; ctx.font = '32px sans-serif';
     ctx.fillText(`${track.title} — ${track.artist}`, 130, 900);
     ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = accentColor; ctx.fillText('Vinyl', 130, 960);
     canvas.toBlob((blob) => {

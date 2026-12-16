@@ -21,6 +21,20 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
 const group = (t) => console.log(`\n── ${t}`);
 
 const ENGINES = [['Chromium', chromium], ['Firefox', firefox], ['WebKit', webkit]];
+// Only run engines whose browser binary exists on this host (WebKit is often
+// CI-only); ENGINES=chromium,firefox env restricts further.
+{
+  const want = (process.env.ENGINES || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const keep = [];
+  for (const [name, eng] of ENGINES) {
+    if (want.length && !want.includes(name.toLowerCase())) continue;
+    try { const b = await eng.launch(); await b.close(); keep.push([name, eng]); }
+    catch { console.log(`  (engine ${name} unavailable on this host — skipped)`); }
+  }
+  ENGINES.length = 0;
+  ENGINES.push(...keep);
+  if (!ENGINES.length) { console.error('no engines available'); process.exit(2); }
+}
 const DEVICES = [
   ['iPhone 13 (Chrome iOS)', { ...devices['iPhone 13'], userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.153 Mobile/15E148 Safari/604.1' }],
   ['iPhone 13 (Safari)', devices['iPhone 13']],
@@ -63,7 +77,10 @@ const TRACKS = IDS.map((id, i) => ({
 
 async function ctxFor(engine, dev) {
   const browser = await engine.launch({ args: engine === chromium ? ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] : [] });
-  const ctx = await browser.newContext(dev);
+  const opts = { ...dev };
+  // Playwright: isMobile is Chromium/WebKit-only — Firefox rejects it.
+  if (engine === firefox) delete opts.isMobile;
+  const ctx = await browser.newContext(opts);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => { const m = String(e); if (!/CORS|access control|Failed to load|Load failed|NetworkError/i.test(m)) errors.push(m.slice(0, 120)); });

@@ -190,7 +190,7 @@ function createPipCanvasStream(): { canvas: HTMLCanvasElement; stream: MediaStre
     const labelSrc = tr?.thumbnail || '';
     ctx.beginPath();
     ctx.arc(0, 0, 74, 0, Math.PI * 2);
-    ctx.fillStyle = '#ff7a59';
+    ctx.fillStyle = '#1ed760';
     ctx.fill();
     const art = labelSrc && pipArtCache.src === labelSrc ? pipArt() : null;
     if (art) {
@@ -212,18 +212,18 @@ function createPipCanvasStream(): { canvas: HTMLCanvasElement; stream: MediaStre
     ctx.restore();
     ctx.restore();
 
-    ctx.fillStyle = '#f5f2fb';
+    ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText((tr?.title || 'Vinyl').slice(0, 30), 240, 355);
-    ctx.fillStyle = '#a89fbd';
+    ctx.fillStyle = '#b3b3b3';
     ctx.font = '18px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillText((tr?.artist || 'Now Playing').slice(0, 36), 240, 386);
     const dur = snap.duration || tr?.duration || 0;
     const p = dur > 0 ? Math.min(1, snap.time / dur) : 0;
     ctx.fillStyle = 'rgba(255,255,255,0.14)';
     ctx.fillRect(60, 418, 360, 6);
-    ctx.fillStyle = '#ff7a59';
+    ctx.fillStyle = '#1ed760';
     ctx.fillRect(60, 418, 360 * p, 6);
   };
   draw();
@@ -240,11 +240,11 @@ async function openDocPipWindow(): Promise<boolean> {
     docPipWin = pipWin;
     const doc = pipWin.document;
     const rootCs = getComputedStyle(document.documentElement);
-    const accent = rootCs.getPropertyValue('--accent').trim() || '#ff7a59';
-    const bg = rootCs.getPropertyValue('--bg').trim() || '#0b0a0f';
-    const surface = rootCs.getPropertyValue('--surface').trim() || '#1a1723';
-    const text = rootCs.getPropertyValue('--text').trim() || '#f5f2fb';
-    const muted = rootCs.getPropertyValue('--muted').trim() || '#a89fbd';
+    const accent = rootCs.getPropertyValue('--accent').trim() || '#1ed760';
+    const bg = rootCs.getPropertyValue('--bg').trim() || '#121212';
+    const surface = rootCs.getPropertyValue('--surface').trim() || '#181818';
+    const text = rootCs.getPropertyValue('--text').trim() || '#ffffff';
+    const muted = rootCs.getPropertyValue('--muted').trim() || '#b3b3b3';
 
     doc.head.innerHTML = `
       <title>Vinyl Mini</title>
@@ -277,7 +277,7 @@ async function openDocPipWindow(): Promise<boolean> {
         .btns { display: flex; align-items: center; gap: 12px; }
         button { background: rgba(255,255,255,0.07); color: ${text}; border: 1px solid rgba(255,255,255,0.1); width: 38px; height: 38px; border-radius: 12px; cursor: pointer; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; }
         button:hover { border-color: ${accent}; }
-        button.play { width: 50px; height: 50px; border-radius: 999px; background: ${accent}; color: #14101a; font-weight: 800; border: none; font-size: 17px; }
+        button.play { width: 50px; height: 50px; border-radius: 999px; background: ${accent}; color: #000; font-weight: 800; border: none; font-size: 17px; }
         button.liked { color: ${accent}; border-color: ${accent}; }
       </style>
     `;

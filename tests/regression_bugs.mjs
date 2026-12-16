@@ -1003,7 +1003,11 @@ console.log('\n── I. Direct ad-free audio chain & fallback ─────�
     const badgeEl = page.locator('.pb-right .badge').first();
     const badge = (await badgeEl.textContent())?.trim() || '';
     const cls = (await badgeEl.getAttribute('class')) || '';
-    assert(/FLAC\s*·\s*24-bit\/96kHz/i.test(badge), `expected Hi-Res FLAC badge, got "${badge}"`);
+    // The mock URL is deliberately non-CORS, so the stream can never be byte-
+    // probed — since the "FLAC verify truth" fix the badge must stay generic
+    // and must NOT claim a measured depth it could not verify.
+    assert(/FLAC\s*·\s*Lossless/i.test(badge), `expected honest generic FLAC badge, got "${badge}"`);
+    assert(!/24-bit/.test(badge), `must not claim byte-verified depth without a readable probe, got "${badge}"`);
     assert(cls.includes('lossless'), `expected .lossless badge class, got "${cls}"`);
     const ytLoads = await loads(page);
     assert(ytLoads.length === 0, `YouTube should not load when Lossless FLAC succeeds (loads=${ytLoads.join(',')})`);
@@ -1551,7 +1555,9 @@ console.log('\n── K. Adaptive Network Quality, Fast Speculative Fallback & A
     await page.locator('.track-row').nth(2).click();
     await page.waitForFunction(() => {
       const b = document.querySelector('.pb-right .badge')?.textContent || '';
-      return /FLAC\s*·\s*24-bit\/96kHz/i.test(b);
+      // FLAC tier regained — either the byte-verified depth or the honest
+      // generic label when the stream is not CORS-readable (verify truth).
+      return /FLAC\s*·\s*(Lossless|24-bit\/96kHz)/i.test(b);
     }, null, { timeout: 4000 });
     const recoveredBadge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
     return `2G → JioSaavn (${lowElapsed}ms, 0 FLAC hits) → Recovered → ${recoveredBadge}`;

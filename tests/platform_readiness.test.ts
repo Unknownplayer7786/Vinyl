@@ -67,7 +67,10 @@ describe('CSS platform modes', () => {
   });
 
   it('tap highlight is accent-tinted, not the platform default flash', () => {
-    expect(css).toContain('-webkit-tap-highlight-color: rgba(255, 122, 89, 0.28)');
+    // Tracks the current accent (Spotify green) — the tint must be derived
+    // from --accent, never the platform default blue flash.
+    expect(css).toContain('-webkit-tap-highlight-color: rgba(30, 215, 96, 0.28)');
+    expect(css).toContain('--accent: #1ed760');
   });
 
   it('increased-contrast and Windows High Contrast modes are both handled', () => {

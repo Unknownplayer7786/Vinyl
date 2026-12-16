@@ -12,7 +12,7 @@ await pg.addInitScript(() => {
 
 // Home
 await pg.goto('http://localhost:4174/#/', { waitUntil: 'domcontentloaded' });
-await pg.waitForSelector('.todbar', { timeout: 15000 });
+await pg.waitForSelector('.mood-tile', { timeout: 15000 });
 await pg.waitForTimeout(1500);
 await pg.screenshot({ path: '/home/user/shots/home_top.png' });
 console.log('HOME sections:', JSON.stringify(await pg.evaluate(() => [...document.querySelectorAll('.section-title')].map(s=>s.textContent))));

@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import controllerSource from '../src/player/controller.ts?raw';
 import { resolveQueueInsert } from '../src/player/controller';
-import timeBarSrc from '../src/components/TimeOfDayBar.tsx?raw';
 import moodGridSrc from '../src/components/MoodGrid.tsx?raw';
 import moodSuggestSrc from '../src/components/MoodSuggestSection.tsx?raw';
 
@@ -81,7 +80,6 @@ describe('queue priority — controller wiring (raw-source contract)', () => {
     // Every playCategory dependency provider routes its top-up through append,
     // so a category queue's network fill can never displace the opening list.
     const providers: [string, string][] = [
-      ['TimeOfDayBar', String(timeBarSrc)],
       ['MoodGrid', String(moodGridSrc)],
       ['MoodSuggestSection', String(moodSuggestSrc)],
     ];

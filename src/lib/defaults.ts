@@ -19,7 +19,7 @@ function detectCountry(): string {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
-  accent: '#ff7a59',
+  accent: '#1ed760',
   accentPresets: [],
   dynamicTheme: true,
   pureBlack: false,
@@ -93,7 +93,6 @@ export const DEFAULT_SETTINGS: Settings = {
   hidePlayerThumbnail: false,
   marquee: true,
   personalization: true,
-  timeOfDayBar: true,
   sessionPrivate: false,
   tasteHalfLifeDays: 21,
   discoveryIntensity: 0.5,

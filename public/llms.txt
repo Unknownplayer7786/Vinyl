@@ -1,0 +1,18 @@
+# Vinyl
+
+> Vinyl is a local-first open music player: lossless-aware source tiering, a mood engine that learns what you play at each hour, smart playlists, synced lyrics, crossfade, and a full queue editor. No account, no telemetry.
+
+## App routes
+
+- [Home](./#/) — hero vinyl, mood tiles for the current hour, made-for-you rows
+- [Search](./#/search) — global search with operators (`artist:"name"`, quoted exact)
+- [For You](./#/foryou) — mood grid and mixes built from your listening
+- [Library](./#/library) — tracks, playlists, albums, artists
+- [Stats](./#/stats) — listening statistics
+- [Settings](./#/settings) — theme, sources, quality, personalization
+
+## Highlights
+
+- Queue: add next, reorder, shuffle, undo; background top-ups never steal the front
+- Sources: lossless tiers first, then streaming fallbacks — tier order is never shuffled
+- Personalization: taste half-life decay, hour-of-day shapes, discovery intensity, session privacy

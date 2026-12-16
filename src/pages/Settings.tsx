@@ -173,7 +173,7 @@ export default function Settings() {
         <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away.">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
+              <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#1ed760'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
               <button className="btn secondary small" title="Roll a random accent" onClick={() => {
                 const h = Math.floor(Math.random() * 360);
                 const sat = 58 + Math.random() * 36;
@@ -185,7 +185,7 @@ export default function Settings() {
                 set({ accent: `#${to2(f(0))}${to2(f(8))}${to2(f(4))}`, dynamicTheme: false });
               }}>Roll</button>
               <button className="btn secondary small" title="Save the current accent" onClick={() => {
-                const cur = (s.accent.startsWith('#') ? s.accent : '#ff7a59').toLowerCase();
+                const cur = (s.accent.startsWith('#') ? s.accent : '#1ed760').toLowerCase();
                 if (s.accentPresets.some((p) => p.hex.toLowerCase() === cur)) return;
                 set({ accentPresets: [...s.accentPresets, { name: `Accent ${s.accentPresets.length + 1}`, hex: cur }] });
               }}>Save</button>
@@ -286,7 +286,6 @@ export default function Settings() {
         <h3><Sparkles size={17} /> Personalization</h3>
         <Row label="Taste mapping" info="Learns artists, genres, energy and listening habits locally. Nothing leaves this device."><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
         <Row label="Don't count this session" info="Plays, skips and listening time from now on stay private: playback works normally, but history, stats and your taste profile stop learning until you switch this back off."><Toggle checked={s.sessionPrivate} onChange={(v) => set({ sessionPrivate: v })} /></Row>
-        <Row label="Time-of-day bar" info="A one-line strip on Home that suggests genres for the current hour. It reads your listening at that hour and gets sharper the more you play."><Toggle checked={s.timeOfDayBar !== false} onChange={(v) => set({ timeOfDayBar: v })} /></Row>
         <Row label="Taste memory" info="Half-life: how fast old listening fades. Your profile never resets on its own — it keeps decaying and re-learning every session."><Range label="Taste memory" value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
         <Row label="Discovery intensity" info="How much discovery mixes reach for artists you have not played yet. Personal mixes always stay inside your artists."><Range label="Discovery intensity" value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
         <Row label="Mix refresh speed" info="How quickly Home, For You and spotlights rebuild after you play, like or sync something new.">

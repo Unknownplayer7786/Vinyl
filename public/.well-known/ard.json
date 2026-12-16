@@ -1,0 +1,17 @@
+{
+  "@context": "https://agenticresourcediscovery.org/context/v1",
+  "entries": [
+    {
+      "identifier": "urn:air:github.com:unknownplayer7786:vinyl",
+      "displayName": "Vinyl",
+      "type": "application/agent-card+json",
+      "url": "https://unknownplayer7786.github.io/Vinyl/.well-known/agent-card.json",
+      "description": "Local-first open music player with an agent-operable interface: lossless-aware source tiering, a mood engine that learns listening taste by hour, smart playlists, synced lyrics, crossfade, and a full queue editor.",
+      "representativeQueries": [
+        "play music that matches my mood right now",
+        "build a playlist from what I usually play in the evening",
+        "open my queue and let me reorder it"
+      ]
+    }
+  ]
+}

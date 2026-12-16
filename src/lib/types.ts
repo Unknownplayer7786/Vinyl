@@ -200,8 +200,6 @@ export interface Settings {
   marquee: boolean;
   // Taste mapping / personalization (single-user, local only)
   personalization: boolean;
-  /** Time-of-day genre bar on Home. Off hides it everywhere. */
-  timeOfDayBar: boolean;
   /** When on, plays/skips/time from now on are not written to history or
       stats — listening still works, but the taste profile never sees it
       (Apple Music's "don't count this session", per the competitor research). */

@@ -1,0 +1,38 @@
+{
+  "protocolVersion": "0.3.0",
+  "name": "Vinyl",
+  "description": "Vinyl is a local-first open music player. Agents can operate it through its accessibility tree: search the catalog, play tracks, manage and reorder the queue, and build playlists from the mood engine's learned taste.",
+  "url": "https://unknownplayer7786.github.io/Vinyl/",
+  "version": "1.0.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateless": false
+  },
+  "skills": [
+    {
+      "id": "play",
+      "name": "Play music",
+      "description": "Start playback of a track, album, artist, playlist, or mood tile from the current library or the built-in sources.",
+      "tags": ["music", "playback"]
+    },
+    {
+      "id": "queue",
+      "name": "Manage the queue",
+      "description": "Add next, append, reorder, shuffle, and undo queue items; background top-ups never steal the front of the queue.",
+      "tags": ["music", "queue"]
+    },
+    {
+      "id": "mood-playlists",
+      "name": "Mood playlists",
+      "description": "Build a playlist for a mood at the current hour from the listener's own history, with hour-shape ranking and taste decay.",
+      "tags": ["music", "playlist", "personalization"]
+    },
+    {
+      "id": "search",
+      "name": "Search",
+      "description": "Global search with operators such as artist:\"name\" and quoted exact-phrase matching.",
+      "tags": ["music", "search"]
+    }
+  ]
+}

@@ -178,6 +178,28 @@ const overlapAudit = (page) => page.evaluate(() => {
       if (ov <= 0) continue;
       const smaller = Math.min(a.width * a.height, b.width * b.height);
       if (ov / smaller < 0.34) continue; // touching corners are fine
+      // Scroll-under, not occlusion: page content legally passes beneath fixed
+      // chrome (bottom nav / transport bar) while scrolling — the chrome is
+      // painted on top and both controls stay hit-testable. Probe a point
+      // inside the overlap: when the fixed side wins the hit-test this is the
+      // normal scroll-under pattern and we skip; when the content side wins,
+      // the chrome is genuinely covered (a real z-index bug) and the pair
+      // still fails below.
+      const fixedAncestor = (el) => {
+        for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+          if (getComputedStyle(n).position === 'fixed') return n;
+        }
+        return null;
+      };
+      const fxI = fixedAncestor(live[i].el);
+      const fxJ = fixedAncestor(live[j].el);
+      if (!!fxI !== !!fxJ) {
+        const fxEl = fxI || fxJ;
+        const pcx = Math.max(a.left, b.left) + (Math.min(a.right, b.right) - Math.max(a.left, b.left)) / 2;
+        const pcy = Math.max(a.top, b.top) + (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) / 2;
+        const probe = document.elementFromPoint(pcx, pcy);
+        if (probe && (fxEl === probe || fxEl.contains(probe) || probe.contains(fxEl))) continue;
+      }
       // Deliberate inset affordances (the ⌘K chip inside the search pill, a
       // clear button inside an input) live *on* their field by design: the
       // field reserves the space with padding and the inner control is on top.

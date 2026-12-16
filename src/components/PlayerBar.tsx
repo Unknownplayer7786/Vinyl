@@ -30,7 +30,7 @@ export default function PlayerBar() {
           type="button"
           className="pb-open"
           onClick={() => t && ui.setFullPlayerOpen(true)}
-          aria-label={t ? `Open now playing — ${t.title} by ${t.artist}` : 'Open now playing'}
+          aria-label={t ? `Open now playing — ${t.title} by ${t.artist}` : 'Nothing playing — open now playing'}
         >
           {t ? <Artwork className="pb-art" track={t} /> : <div className="pb-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><img src="./vinyl.svg" width={30} alt="" /></div>}
           <div className="pb-meta">

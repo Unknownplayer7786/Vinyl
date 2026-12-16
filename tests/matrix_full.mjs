@@ -1112,23 +1112,27 @@ cell('theme, motion and perf tier apply live', async ({ page }) => {
   // before the assertion runs. Navigate with an explicit, longer timeout so a
   // slow mount is reported as a slow mount — not as a theme failure.
   await go(page, '/settings');
-  await page.waitForSelector('.setting-row', { timeout: 45000 }).catch(() => {});
+  // Bounded waits: an unbounded selectOption can silently eat the whole90s
+  // cell budget when a prior cell left an overlay settling — a slow mount must
+  // fail fast with a real message, not trip the budget guard.
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForSelector('.setting-row', { timeout: 20000 }).catch(() => {});
   const before = await page.evaluate(() => document.documentElement.dataset.theme);
   const themeSelect = page.locator('.setting-row:has-text("Theme") select').first();
   if (await themeSelect.count()) {
     const opts = await themeSelect.locator('option').evaluateAll((o) => o.map((x) => x.value));
     const next = opts.find((o) => o !== before) || opts[0];
-    await themeSelect.selectOption(next);
+    await themeSelect.selectOption(next, { timeout: 8000 });
     await page.waitForTimeout(350);
     const after = await page.evaluate(() => document.documentElement.dataset.theme);
     if (after === before) throw new Error('theme did not change the document');
   }
   const perf = page.locator('.setting-row:has-text("Device performance") select').first();
   if (await perf.count()) {
-    await perf.selectOption('lite'); await page.waitForTimeout(300);
+    await perf.selectOption('lite', { timeout: 8000 }); await page.waitForTimeout(300);
     const tier = await page.evaluate(() => document.documentElement.dataset.perf);
     if (tier !== 'lite') throw new Error(`perf tier not applied (${tier})`);
-    await perf.selectOption('auto');
+    await perf.selectOption('auto', { timeout: 8000 });
   }
   return 'theme + perf tier apply to the document live';
 });
