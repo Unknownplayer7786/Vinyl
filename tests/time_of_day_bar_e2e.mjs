@@ -93,25 +93,54 @@ for (const engine of ENGINES) {
 
     const morningChips = await page.$$eval('.todbar-chip', (els) => els.map((e) => e.dataset.genre));
 
-    // The mood/time-of-day bar leads the page now (home redesign): it sits
-    // ABOVE the hero as the first child of .home, still a sibling of the hero.
-    await check('bar renders at the top of Home, above the hero', async () => {
+    // Home redesign: the bar no longer sits up top — it lives INSIDE the mood
+    // suggestions section directly under the spinning-vinyl hero, alongside the
+    // mood tiles and playlist cards that section adds.
+    await check('bar renders inside the mood section, below the hero', async () => {
       const pos = await page.evaluate(() => {
         const bar = document.querySelector('.todbar');
         const hero = document.querySelector('.hero');
-        const home = document.querySelector('.home');
+        const section = bar?.closest('section');
+        const firstTile = document.querySelector('.mood-tile');
+        const box = (el) => el?.getBoundingClientRect();
         return {
           insideHome: !!document.querySelector('.home .todbar'),
-          beforeHero: hero && bar ? bar.getBoundingClientRect().bottom <= hero.getBoundingClientRect().top + 2 : false,
-          barFirst: !!(bar && home && bar === home.firstElementChild),
-          siblingsOfBar: bar?.parentElement === hero?.parentElement,
+          afterHero: !!(bar && hero && box(bar).top >= box(hero).bottom - 2),
+          inMoodSection: !!(section && section.querySelector('.mood-tile') && section.querySelector('.suggestion-grid')),
+          tilesBelowHero: !!(firstTile && hero && box(firstTile).top >= box(hero).bottom - 2),
+          hasTitle: !![...document.querySelectorAll('.section-title')].find((h) => /Moods for your/.test(h.textContent)),
         };
       });
       assert(pos.insideHome, 'bar is not inside Home');
-      assert(pos.beforeHero, 'bar is not above the hero');
-      assert(pos.barFirst, 'bar is not the first element on Home');
-      assert(pos.siblingsOfBar, 'bar is not a sibling of the hero');
-      return 'first in home, above hero';
+      assert(pos.afterHero, 'bar is not below the hero');
+      assert(pos.inMoodSection, 'bar is not inside the mood suggestions section');
+      assert(pos.tilesBelowHero, 'mood tiles are not below the hero');
+      assert(pos.hasTitle, 'the mood section has no "Moods for your …" title');
+      return 'inside mood section, below hero';
+    });
+
+    await check('the section suggests mood tiles AND playlist cards', async () => {
+      const m = await page.evaluate(() => ({
+        tiles: document.querySelectorAll('.mood-tile').length,
+        cards: document.querySelectorAll('.section .suggestion-grid .card').length,
+        bar: document.querySelectorAll('.todbar').length,
+      }));
+      assert(m.tiles >= 4, `expected at least 4 mood tiles, got ${m.tiles}`);
+      assert(m.cards >= 1, `expected playlist/mix cards, got ${m.cards}`);
+      assert(m.bar === 1, `expected exactly one bar, got ${m.bar}`);
+      return `${m.tiles} tiles · ${m.cards} playlist cards`;
+    });
+
+    await check('a mood tile plays a queue of the listener own tracks', async () => {
+      await page.locator('.mood-tile').first().click();
+      let ids = [];
+      for (let i = 0; i < 24; i++) {
+        await page.waitForTimeout(250);
+        ids = await page.evaluate(() => (JSON.parse(localStorage.getItem('vinyl:queue') || '{}').ids || []));
+        if (ids.length >= 3) break;
+      }
+      assert(ids.length >= 3, `a tile queued ${ids.length} track(s)`);
+      return `${ids.length} tracks queued from a tile`;
     });
 
     await check('it is a one-line bar, not a section', async () => {

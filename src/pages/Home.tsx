@@ -14,7 +14,7 @@ import SuggestionCard, { SuggestionSkeleton } from '../components/SuggestionCard
 import { useHomeFeed, refreshHomeFeed, type ArtistSpotlight } from '../lib/feed';
 import { hasTasteSignal, buildTasteProfile, frequentArtists } from '../lib/taste';
 import { toast } from '../state/toast';
-import TimeOfDayBar from '../components/TimeOfDayBar';
+import MoodSuggestSection from '../components/MoodSuggestSection';
 import ArtImg from '../components/ArtImg';
 
 function CardSkeletons({ n = 6 }: { n?: number }) {
@@ -272,9 +272,6 @@ export default function Home() {
 
   return (
     <div className="home">
-      {/* Mood & genre chips first — the bar leads the page now. */}
-      {lib.settings.timeOfDayBar !== false && lib.settings.personalization !== false && <TimeOfDayBar />}
-
       <div className="hero">
         {/* Square sleeve (the look the vinyl had before) with the record itself
             spinning inside it: the platter is a circle with no shadow of its
@@ -313,6 +310,10 @@ export default function Home() {
           </div>
         </div>
       </div>
+
+      {/* The mood block under the vinyl: time-aware tiles + playlist picks
+          (replaces the lone time-of-day bar that used to sit up top). */}
+      <MoodSuggestSection />
 
       {/* Made for you — only once real taste exists (item #8). */}
       {showMixes && sug.suggestions.length > 0 && (

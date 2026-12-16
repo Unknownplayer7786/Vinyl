@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import controllerSource from '../src/player/controller.ts?raw';
 import { resolveQueueInsert } from '../src/player/controller';
+import timeBarSrc from '../src/components/TimeOfDayBar.tsx?raw';
+import moodGridSrc from '../src/components/MoodGrid.tsx?raw';
+import moodSuggestSrc from '../src/components/MoodSuggestSection.tsx?raw';
 
 const SRC: string = typeof controllerSource === 'string' ? controllerSource : '';
 
@@ -66,6 +69,26 @@ describe('queue priority — controller wiring (raw-source contract)', () => {
 
   it('tells the user the add plays after the current song', () => {
     expect(methodBody('addToQueue')).toContain('plays after this song');
+  });
+
+  it('background top-ups append behind the queue (never jump the line)', () => {
+    const body = methodBody('addToQueue');
+    expect(body).toContain("mode: 'prioritised' | 'append' = 'prioritised'");
+    expect(body).toContain("mode === 'append'");
+    expect(body).toContain('this.set({ queue: [...this.state.queue, ...tracks] })');
+    // The append path must not fire the "plays after this song" toast.
+    expect(body).toContain("if (mode !== 'append') toast");
+    // Every playCategory dependency provider routes its top-up through append,
+    // so a category queue's network fill can never displace the opening list.
+    const providers: [string, string][] = [
+      ['TimeOfDayBar', String(timeBarSrc)],
+      ['MoodGrid', String(moodGridSrc)],
+      ['MoodSuggestSection', String(moodSuggestSrc)],
+    ];
+    for (const [name, src] of providers) {
+      expect(src, `${name} must use append mode for playCategory top-ups`)
+        .toMatch(/player\.addToQueue\([^)]*'append'\)/);
+    }
   });
 
   it('playNext still inserts immediately after the current song and arms the cursor', () => {

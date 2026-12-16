@@ -167,7 +167,7 @@ export default function TimeOfDayBar() {
         onPlayed: (sh) => react(chip.id, sh ? 0.8 : 0.35),
       }, {
         playTracks: (t) => player.playTracks(t),
-        addToQueue: (t) => player.addToQueue(t),
+        addToQueue: (t) => player.addToQueue(t, 'append'),
         openSearch: (q) => navigate(`/search?q=${encodeURIComponent(q)}`),
         toast: (msg, kind, action) => toast(msg, kind, action),
       });

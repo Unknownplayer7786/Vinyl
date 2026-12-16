@@ -686,8 +686,11 @@ function groupWhy(
   // One line, and it says which of three things is true: they do this now,
   // they do it at other times, or this is the clock's suggestion.
   if (source === 'session' && familiarity < 0.25) return 'next step from what’s playing';
-  if (familiarity >= 0.6) return 'your usual around now';
-  if (familiarity >= 0.25) return 'you play this around now too';
+  // "Around now" is only true when the usage sits near the current hour —
+  // familiarity is relative to the best tile, so a clock-sourced tile can be
+  // the listener's *most* familiar group and still be a 7am habit at 4am.
+  if (source !== 'clock' && familiarity >= 0.6) return 'your usual around now';
+  if (source !== 'clock' && familiarity >= 0.25) return 'you play this around now too';
   if (source === 'listening') return 'you play this at other times';
   if (!depth) return 'new to you';
   return `${moodWords(mood.target).tone} ${moodWords(mood.target).energy} for this hour`;

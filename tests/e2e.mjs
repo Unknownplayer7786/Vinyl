@@ -15,9 +15,11 @@ await page.goto(BASE, { waitUntil: 'networkidle' });
 await page.waitForSelector('.hero', { timeout: 15000 });
 console.log('TITLE', await page.title());
 
-// Play a real trending track
+// Play a real trending track. The hero's primary button plays the trending
+// fallback directly — the first .card on Home is now a mood-mix card, whose
+// click goes through a network search queue instead of starting playback.
 await page.waitForSelector('.card', { timeout: 25000 });
-await page.locator('.card').first().click();
+await page.locator('.hero-actions .btn').first().click();
 await page.waitForTimeout(9000);
 const pbTitle = await page.locator('.pb-title').first().textContent();
 console.log('NOW_PLAYING', pbTitle);

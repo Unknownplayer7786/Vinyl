@@ -1025,12 +1025,19 @@ class PlayerController {
   /** Where successive prioritised adds land, so A then B plays A, B (FIFO). */
   private queueInsertCursor: number | null = null;
 
-  addToQueue(tracks: Track[]) {
+  /**
+   * `prioritised` (default, user action): land right after the current song —
+   * the queue-priority directive. `append` (background top-ups from category
+   * queues) fills in BEHIND the music so it never displaces the opening list.
+   */
+  addToQueue(tracks: Track[], mode: 'prioritised' | 'append' = 'prioritised') {
     if (!tracks.length) return;
     library.addTracks(tracks);
     if (!this.state.queue.length || !this.state.current) {
       this.set({ queue: tracks.slice(), index: 0, current: tracks[0] });
       this.queueInsertCursor = null;
+    } else if (mode === 'append') {
+      this.set({ queue: [...this.state.queue, ...tracks] });
     } else {
       // Prioritised adds: land directly after the current song so they play
       // the moment it finishes, before the rest of the queue continues.
@@ -1041,7 +1048,7 @@ class PlayerController {
       this.set({ queue: q });
     }
     this.saveQueue();
-    toast(`Added ${tracks.length} to queue — plays after this song`, 'success');
+    if (mode !== 'append') toast(`Added ${tracks.length} to queue — plays after this song`, 'success');
   }
   playNext(tracks: Track[]) {
     if (!tracks.length) return;

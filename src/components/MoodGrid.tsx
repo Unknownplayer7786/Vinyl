@@ -67,7 +67,7 @@ function fmtMinutes(m: number): string {
  *      hour is where the mood actually peaks, and "New to you" appears only
  *      when it is true.
  */
-export default function MoodGrid() {
+export function useMoodModel() {
   const lib = useLibrary();
   const profile = useTaste();
   const [busy, setBusy] = useState<string | null>(null);
@@ -120,7 +120,7 @@ export default function MoodGrid() {
         shape: shape ?? undefined,
       }, {
         playTracks: (tracks) => player.playTracks(tracks),
-        addToQueue: (tracks) => player.addToQueue(tracks),
+        addToQueue: (tracks) => player.addToQueue(tracks, 'append'),
         openSearch: (q) => navigate(`/search?q=${encodeURIComponent(q)}`),
         toast: (msg, kind, action) => toast(msg, kind, action),
       });
@@ -129,6 +129,12 @@ export default function MoodGrid() {
     }
   };
 
+  return { lib, profile, busy, pool, engaged, hour, shape, ownedTracks, tiles, play };
+}
+
+/** Mood mixes — a redesigned grid (For You). */
+export default function MoodGrid() {
+  const { busy, tiles, play, hour } = useMoodModel();
   const [hero, ...rest] = tiles;
   const anyPersonal = tiles.some((t) => t.now);
   const learned = tiles.some((t) => t.source !== 'clock');
