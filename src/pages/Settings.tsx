@@ -170,7 +170,7 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Palette size={17} /> Appearance</h3>
         <Row label="Theme"><select className="select" value={s.theme} onChange={(e) => set({ theme: e.target.value as ThemeMode })}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></Row>
-        <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away.">
+        <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away. Picking any color switches Adaptive accents (next row) off; tap Adaptive to return to the normal adaptive look.">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#1ed760'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
@@ -189,6 +189,12 @@ export default function Settings() {
                 if (s.accentPresets.some((p) => p.hex.toLowerCase() === cur)) return;
                 set({ accentPresets: [...s.accentPresets, { name: `Accent ${s.accentPresets.length + 1}`, hex: cur }] });
               }}>Save</button>
+              <button
+                className="btn secondary small"
+                title="Return to the normal adaptive accents — the accent follows the now-playing artwork"
+                onClick={() => set({ accent: '#1ed760', dynamicTheme: true })}
+                style={s.dynamicTheme ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
+              >Adaptive</button>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {ACCENT_PRESETS.map(([name, hex]) => (
@@ -206,7 +212,12 @@ export default function Settings() {
             </div>
           </div>
         </Row>
-        <Row label="Dynamic theme"><Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} /></Row>
+        <Row
+          label="Adaptive accents"
+          info="Vinyl's normal look: the accent (and the full-player theme) follow the now-playing artwork. Choosing any fixed color above flips this off — flip it back on, or tap Adaptive above, to revert."
+        >
+          <Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} />
+        </Row>
         <Row label="Pure black"><Toggle checked={s.pureBlack} onChange={(v) => set({ pureBlack: v })} /></Row>
         <Row label="Animations"><Toggle checked={s.animations} onChange={(v) => set({ animations: v })} /></Row>
         <Row label="Blur / glass effects" info="Frosted panels. Costs GPU time on weak devices — Lite tier turns it off automatically."><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>

@@ -18,6 +18,7 @@ import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
 import { networkMonitor, type NetworkTier } from '../lib/network';
 import { computeEffectiveEq } from '../lib/autoeq';
 import { dispatchNowPlaying, dispatchScrobble } from '../lib/scrobble';
+import { moodContinuation } from '../lib/continueQueue';
 
 /** Who asked for this track: a person, or the queue rolling on by itself. */
 type Origin = 'user' | 'auto';
@@ -478,7 +479,11 @@ class PlayerController {
     this.set({ queue: tracks, index, current: tracks[index], error: null });
     this.queueInsertCursor = null;
     this.saveQueue();
-    this.prewarmQueueEntry(tracks[index + 1]?.id);
+    // A specific single song keeps going with its own kind (user directive):
+    // similar tracks are appended BEHIND it — never in front, never instead of
+    // the choice — so the queue already holds what follows before it plays.
+    if (tracks.length === 1) this.ensureMoodTail([tracks[index]], 8);
+    this.prewarmQueueEntry(this.state.queue[index + 1]?.id);
     await this.playCurrent(0, 'user');
   }
 
@@ -1049,6 +1054,10 @@ class PlayerController {
     }
     this.saveQueue();
     if (mode !== 'append') toast(`Added ${tracks.length} to queue — plays after this song`, 'success');
+    // Mood-matched followers for what was just added (user directive): the add
+    // itself kept the old protocol above — this only tops the TAIL up, and
+    // only when the upcoming depth is thin, so repeated adds never snowball.
+    if (mode !== 'append') this.ensureMoodTail(tracks, 6);
   }
   playNext(tracks: Track[]) {
     if (!tracks.length) return;
@@ -1063,6 +1072,32 @@ class PlayerController {
     this.set({ queue: q });
     this.saveQueue();
     toast(`Playing next: ${tracks[0]?.title || ''}`, 'success');
+    // Same tail rule as an add: followers match the mood of what was queued.
+    this.ensureMoodTail(tracks, 6);
+  }
+
+  /**
+   * Keep the mood being built alive at the tail of the queue (user directive):
+   * a single-song start continues with similar kind, and an add/play-next
+   * brings followers that match the mood of what was just queued. Fill is
+   * append-only — the opening list and every earlier add keep their exact
+   * positions — and it only tops up while the upcoming depth is below
+   * `minUpcoming`, so nothing here can displace or snowball the queue.
+   */
+  private ensureMoodTail(seeds: Track[], minUpcoming: number) {
+    if (!seeds.length) return;
+    const snap = library.getSnapshot();
+    const queue = this.state.queue;
+    const upcoming = queue.length - this.state.index - 1;
+    if (upcoming >= minUpcoming) return;
+    const exclude = new Set(queue.map((t) => t.id));
+    const batch = moodContinuation(seeds, {
+      tracks: Object.values(snap.tracks),
+      exclude,
+      limit: minUpcoming - upcoming,
+      hideExplicit: snap.settings.hideExplicit,
+    });
+    if (batch.length) this.addToQueue(batch, 'append');
   }
   removeFromQueue(index: number) {
     const q = this.state.queue.slice();

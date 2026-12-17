@@ -2,10 +2,9 @@
  * Home mood section — end-to-end behaviour.
  *
  * The section under the spinning vinyl REPLACED the time-of-day bar:
- *   1. the bar is gone; the section (title + tiles + playlist cards) sits
- *      directly under the hero;
- *   2. tiles are clean — no progress lines, no depth/peak footers; playlist
- *      cards carry no sub-line extras;
+ *   1. the bar is gone; the section (title + tiles) sits directly under the
+ *      hero — tiles-only, no playlist/mix card row underneath;
+ *   2. tiles are clean — no progress lines, no depth/peak footers;
  *   3. clicking a tile plays a playlist MADE FOR THE LISTENER for that mood at
  *      this time of day: the queue opens with their own tracks, ranked by the
  *      hour they actually play them;
@@ -129,18 +128,18 @@ for (const engine of ENGINES) {
         return 'tiles: name + why only';
       });
 
-      await check('playlist cards carry no sub-line extras', async () => {
+      await check('the section is tiles-only — no playlist/mix cards under the tiles', async () => {
         const m = await page.evaluate(() => {
           const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for your/.test(h.textContent));
           const section = title?.closest('section');
           return {
-            cards: section ? section.querySelectorAll('.suggestion-grid .card').length : 0,
-            subs: section ? section.querySelectorAll('.suggestion-grid .card-sub').length : 0,
+            cards: section ? section.querySelectorAll('.card').length : 0,
+            grid: section ? section.querySelectorAll('.suggestion-grid').length : 0,
           };
         });
-        assert(m.cards >= 1, `expected playlist/mix cards, got ${m.cards}`);
-        assert(m.subs === 0, `${m.subs} card sub-lines in the mood section`);
-        return `${m.cards} cards, no extras`;
+        assert(m.cards === 0, `${m.cards} card(s) back under the mood section`);
+        assert(m.grid === 0, 'a suggestion grid returned under the tiles');
+        return 'tiles only';
       });
 
       await check('a tile plays a playlist made for the listener, at this hour', async () => {
@@ -156,12 +155,6 @@ for (const engine of ENGINES) {
         // not generic search results.
         assert(ids.slice(0, 3).every((id) => id.startsWith('yt:l')), `queue did not open with the listener's own tracks: ${ids.slice(0, 4).join(',')}`);
         return `${ids.length} tracks, opens with their own`;
-      });
-
-      await check('the section keeps a user playlist in the row', async () => {
-        const names = await page.$$eval('.home .suggestion-grid .card-title', (els) => els.map((e) => e.textContent));
-        assert(names.includes('Morning lo-fi'), `seeded playlist missing from the row: ${names.join(', ')}`);
-        return 'their playlist leads the row';
       });
 
       await check('no page errors', async () => {

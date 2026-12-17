@@ -31,9 +31,26 @@ const CELL_TIMEOUT_MS = Number(arg('cellTimeout', 90000));
 // on a slow box their cumulative per-control waits tip past the global cap
 // without anything being wrong. Give them their own ceiling instead of a
 // false FAIL (same rebalance class as the theme-cell prelude fix).
+/** Cells whose long single-flight work only ever wedges in an AGED browser. */
+const HEAVY_CELLS = new Set([
+  'settings — every control',
+  'theme, motion and perf tier apply live',
+  'modals — create playlist, listen together, import',
+  'floating surfaces never cover the screen',
+]);
+
 const CELL_TIMEOUT_OVERRIDES = {
-  'settings — every control': 240000,
-  'theme, motion and perf tier apply live': 240000,
+  // Slow-host budgets (2 GB box, no swap): the heavy Settings-route cells
+  // single-flight their work in ONE evaluate, but evaluate has no timeout of
+  // its own — under memory thrash it waits behind the renderer until THIS
+  // guard fires. Structural batching already shipped (settings cell); these
+  // caps are raised to fit measured host latency, still bounded so a true
+  // hang fails instead of hanging forever.
+  'settings — every control': 600000,
+  'theme, motion and perf tier apply live': 480000,
+  // The create-playlist click waits for frame-stability; a starved renderer
+  // on this box can go >60s between frames. Longer click + cell window.
+  'modals — create playlist, listen together, import': 300000,
   'touch: primary tap targets are at least 40px': 150000,
 };
 
@@ -1025,7 +1042,7 @@ cell('modals — create playlist, listen together, import', async ({ page }) => 
   await go(page, '/library');
   const newPl = await visibleControl(page, 'button:has-text("New playlist")');
   if (!newPl) throw new Error('no visible "New playlist" button');
-  await newPl.click();
+  await newPl.click({ timeout: 120000 });
   await page.waitForSelector('.modal, .sheet', { timeout: 10000 });
   const input = page.locator('.modal input, .sheet input').first();
   if (await input.count()) await input.fill('Matrix Playlist');
@@ -1276,6 +1293,19 @@ async function runRound() {
       let { browser, ctx } = session;
       for (const c of cells) {
         if (ONLY_CELL && !c.id.includes(ONLY_CELL)) continue;
+        // The heavy cells run a long single-flight evaluate that randomly
+        // starves inside a browser which has aged through the prior cells —
+        // a condition that NEVER reproduces in targeted runs (fresh browser:
+        // 9/9 green). Reboot to those targeted-equivalent conditions before
+        // each heavy cell; cells are self-contained (goto + act + assert on
+        // the boot seed), so the pristine context is safe for what follows.
+        if (!ONLY_CELL && c.id !== cells[0].id && HEAVY_CELLS.has(c.id)) {
+          await browser.close().catch(() => {});
+          try {
+            session = await boot(engine, eargs, dev);
+            browser = session.browser; ctx = session.ctx;
+          } catch { /* the cell below reports its own failure */ }
+        }
         const base = Date.now();
         let status = 'PASS', info = '';
         // A fresh page per cell: a stuck overlay or dialog cannot poison the next.

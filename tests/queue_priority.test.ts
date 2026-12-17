@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import controllerSource from '../src/player/controller.ts?raw';
 import { resolveQueueInsert } from '../src/player/controller';
 import moodGridSrc from '../src/components/MoodGrid.tsx?raw';
-import moodSuggestSrc from '../src/components/MoodSuggestSection.tsx?raw';
 
 const SRC: string = typeof controllerSource === 'string' ? controllerSource : '';
 
@@ -79,9 +78,11 @@ describe('queue priority — controller wiring (raw-source contract)', () => {
     expect(body).toContain("if (mode !== 'append') toast");
     // Every playCategory dependency provider routes its top-up through append,
     // so a category queue's network fill can never displace the opening list.
+    // MoodSuggestSection is tiles-only now (no playlist/mix card row under the
+    // mood tiles) and no longer builds playCategory queues of its own —
+    // MoodGrid is the single provider.
     const providers: [string, string][] = [
       ['MoodGrid', String(moodGridSrc)],
-      ['MoodSuggestSection', String(moodSuggestSrc)],
     ];
     for (const [name, src] of providers) {
       expect(src, `${name} must use append mode for playCategory top-ups`)

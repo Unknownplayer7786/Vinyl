@@ -615,6 +615,32 @@ for (const [ename, engine] of ENGINES) {
     assert(errors.length === 0, errors.slice(0, 2).join(' | '));
     return `theme toggles · ${n} accent swatches · 0 errors`;
   });
+
+  await check('Adaptive accents: fixed pick flips it off, Adaptive reverts', async () => {
+    await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(700);
+    const adaptiveOn = () => page.evaluate(() => {
+      const row = [...document.querySelectorAll('div')]
+        .filter((d) => /Adaptive accents/.test(d.textContent || '') && d.querySelector('label.switch'))
+        .sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0];
+      const input = row?.querySelector('label.switch input[type="checkbox"]');
+      return input ? input.checked : null;
+    });
+    const initial = await adaptiveOn();
+    assert(initial !== null, 'the Adaptive accents toggle is missing from Settings');
+    // The exact flow that used to be a dead end: pick a fixed accent.
+    await page.locator('button', { hasText: /^Roll$/ }).first().click();
+    await page.waitForTimeout(400);
+    const afterPick = await adaptiveOn();
+    assert(afterPick === false, `picking a fixed accent left Adaptive accents at ${afterPick}`);
+    // The revert path: the Adaptive button in the accent row.
+    await page.locator('button', { hasText: /^Adaptive$/ }).first().click();
+    await page.waitForTimeout(400);
+    const afterAdaptive = await adaptiveOn();
+    assert(afterAdaptive === true, `Adaptive did not re-enable the adaptive accents (got ${afterAdaptive})`);
+    assert(errors.length === 0, errors.slice(0, 2).join(' | '));
+    return 'pick → off · Adaptive → back on · 0 errors';
+  });
   await browser.close();
 }
 

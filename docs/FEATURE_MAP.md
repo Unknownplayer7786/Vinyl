@@ -10,7 +10,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Time-of-day bar (Home) | ✅ 16 categories, learned 24-hour shape, follows your routine ±2 h, honest confidence | Each chip is a **queue**, not a song: your tracks in that category ranked by taste, topped up from searches seeded with your own tracks. Only categories you own music in are offered (the row is padded with best-fit ones only when your library covers fewer than three). Per-chip shuffle and ✕ with undo; keyboard reachable |
 | Mood mixes (Home grid) | ✅ Tiles are **moods**, not genres: Workout · EDM mix, Focus · at night, Wind down | Each tile is a feeling (intensity × valence) fitted to the hour and to what you actually play then, spread across its categories (Workout = workout + electronic + hip-hop). The subtitle says why: "your usual around now", "you play this at other times", or the clock's honest default |
 | Categories by time of day (Stats) | ✅ Which categories you play in each part of the day, and the hour each peaks at | Same shape the bar reads, so the two can never disagree. Tap a row to play that category |
-| Moods & genres grid (Home) | ✅ All 16 categories, ordered for THIS hour from your own history; "now" badge on the ones you actually play at this time | A tile plays a queue (your tracks first, hour-fit ranked, then similar), says how many of yours it holds and when it peaks; unowned categories sort last and admit "New to you". Ownership = played/liked/saved/offline/local — never the feed's catalogue cache |
+| Moods & genres grid (Home) | ✅ All 16 categories, ordered for THIS hour from your own history; "now" badge on the ones you actually play at this time | A tile plays a queue (your tracks first, hour-fit ranked, then similar), says how many of yours it holds and when it peaks; unowned categories sort last and admit "New to you". Section is **tiles-only** — the old playlist/mix card row under the tiles was removed (two layers confused the flow); suggestions live on For You. Ownership = played/liked/saved/offline/local — never the feed's catalogue cache |
 | New-release radar / follow artists | ✅ Follow artists + background auto-sync → New drops feed | Diffs new uploads vs. seen; optional notifications |
 | Playlist sync (remote additions) | ✅ Mirror remote playlists with auto-sync | Pulls newly added tracks into the local playlist + drops feed |
 | Qobuz / QBDLX lossless FLAC | ⚠️ Local FLAC + direct streams | Browser cannot use Qobuz credentials; local FLAC playback supported |
@@ -24,7 +24,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Sleep timer | ✅ Countdown + end-of-track | |
 | 3-tier synced lyrics | ✅ LRCLIB synced + translation + Japanese romaji | Kugou / BetterLyrics / etc. not CORS-friendly |
 | Lyrics card sharing | ✅ Canvas export to PNG | |
-| Queue management | ✅ Drag reorder, play next, add, remove, persist | |
+| Queue management | ✅ Drag reorder, play next, add, remove, persist, mood-matched continuation | A specific single song keeps going with similar kind (same artist → same album → shared mood bucket); adds keep the old protocol — right after the current song, older order untouched — and top the tail up with matches for the mood being built, append-only |
 | Shuffle / repeat | ✅ Shuffle, repeat off/all/one | |
 | Media notification / lock screen | ✅ Media Session API | |
 | Local audio engine | ✅ File import, ID3 tags, IndexedDB storage | |
@@ -35,7 +35,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Live regional charts | ✅ Real trending music for 37 markets, deduped by song, letterbox-free artwork | Replaces the removed demo library |
 | Taste-driven home | ✅ Home rebuilds from the taste profile, including immediately after a cloud pull | `src/lib/feed.ts` |
 | Time-of-day genre bar | ✅ One-line strip under the hero suggesting genres for the current hour. Learns a smoothed 24-hour shape from your own plays, follows a routine within ±2 h, damps what you were just playing, lifts owned-but-unplayed genres by energy fit, and persists shuffle/dismiss reactions per day-part so it improves every session. Says how much it knows. Toggle in Settings → Personalization | `src/lib/timebar.ts` · `src/components/TimeOfDayBar.tsx` · `tests/time_of_day_bar.test.ts` (28) · `tests/time_of_day_bar_e2e.mjs` (14 × 3 engines) |
-| Dynamic Monet theming | ✅ Artwork accent extraction + ambient canvas | |
+| Dynamic Monet theming | ✅ Artwork accent extraction + ambient canvas; Adaptive accents toggle in Settings | Picking a fixed accent switches adaptive off (visible on the toggle); the Adaptive button in the accent row — or the toggle itself — reverts to the normal adaptive look |
 
 | Draggable navigation island | ✅ Sidebar + mobile bottom nav | |
 | Unified player sheet | ✅ Full-screen player with swipe-down | |

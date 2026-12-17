@@ -1317,7 +1317,11 @@ console.log('\n── J. Homescreen ⋯, Direct Playlist Delete, Open & NAS Audi
     await page.locator('.ctx-item:has-text("Add to queue")').click();
     await page.waitForTimeout(300);
     const q = await playQueue(page);
-    assert(q.ids?.length === 1, `expected Add to queue on empty queue to populate 1 track, got ${JSON.stringify(q)}`);
+    // The added track must LEAD the queue (old protocol — on an empty queue
+    // it IS the queue now); mood-matched followers may be appended behind it,
+    // never in front, and nothing may auto-start (loads asserted below).
+    assert(q.ids?.[0] === 'yt:aaaaaaaaaaa', `expected Add to queue on empty queue to lead with the added track, got ${JSON.stringify(q)}`);
+    assert((q.ids?.length || 0) >= 1 && (q.ids?.length || 0) <= 7, `unexpected queue depth ${q.ids?.length} after a single add to an empty queue`);
     assert((await loads(page)).length === 0, 'clicking ⋯ → Add to queue should not auto-start YouTube playback');
     return `${railStats.length} rails scrollbar-free · portaled ⋯ queued track`;
   });
@@ -1597,6 +1601,118 @@ console.log('\n── K. Adaptive Network Quality, Fast Speculative Fallback & A
     return `FLAC dropped @ 3.2s → JioSaavn resumed seamlessly @ ${pos.toFixed(2)}s`;
   });
 
+  await ctx.close();
+}
+
+/* ================================================================== */
+console.log('\n── L. Queue continuation: similar kind + mood-matched adds ──');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await wire(page, { calls: [], puts: 0, gets: 0, sha: '', body: '' });
+  await seed(page, { personalization: true });
+  const rowMenu = async (text, item) => {
+    await page.locator('.track-row', { hasText: text }).locator('button[aria-label="More"]').click();
+    await page.waitForSelector('.ctx-menu', { timeout: 5000 });
+    await page.locator('.ctx-item', { hasText: item }).first().click();
+  };
+
+  /**
+   * Re-seed the library to ONLY the five engineered tracks — a provably narrow
+   * pool (a jazz pair, an electronic pair, a stranger) so continuation depth
+   * is deterministic instead of depending on the taxonomy's mood guesses for
+   * the seeded catalogue.
+   */
+  const narrow = async () => {
+    await page.evaluate(() => {
+      const mk = (id, title, artist) => ({ id, title, artist, duration: 200, source: 'youtube', videoId: id, thumbnail: '', addedAt: Date.now() });
+      localStorage.setItem('vinyl:tracks', JSON.stringify({
+        'yt:bossa1': mk('yt:bossa1', 'bossa nova seed', 'Twin Echoes'),
+        'yt:bossa2': mk('yt:bossa2', 'bossa nova mate', 'Twin Echoes'),
+        'yt:tech1': mk('yt:tech1', 'techno first', 'Quad Echoes'),
+        'yt:tech2': mk('yt:tech2', 'techno second', 'Quad Echoes'),
+        'yt:plain1': mk('yt:plain1', 'plain tune', 'Nobody Here'),
+      }));
+      localStorage.setItem('vinyl:playlists', JSON.stringify([{ id: 'playlist:test', name: 'Narrow mix', trackIds: ['yt:bossa1', 'yt:bossa2', 'yt:tech1', 'yt:tech2', 'yt:plain1'], createdAt: Date.now(), updatedAt: Date.now() }]));
+      localStorage.setItem('vinyl:queue', JSON.stringify({ ids: [], index: 0 }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(700);
+  };
+
+  await check('a specific single song continues with songs of a similar kind', async () => {
+    await narrow();
+    await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    // ⋯ → Play on "bossa nova seed": a genuine single-song start (playTrack).
+    await rowMenu('bossa nova seed', /^\s*Play\s*$/);
+    await page.waitForTimeout(1500);
+    const q = await playQueue(page);
+    assert(q.ids?.[0] === 'yt:bossa1', `queue does not open with the chosen song: ${JSON.stringify(q.ids?.slice(0, 4))}`);
+    // The same-artist mate is the strongest possible link — it must lead the
+    // continuation, behind the seed. (The library may hold extra catalogue
+    // tracks the app's own enrichment pulls in; only the head and the
+    // kind-connection are contractual, not the pool size.)
+    assert((q.ids?.length || 0) >= 2, `the single song got no similar-kind continuation: ${JSON.stringify(q.ids)}`);
+    assert(q.ids[1] === 'yt:bossa2', `the similar-kind mate must lead the continuation: ${JSON.stringify(q.ids)}`);
+    return `${q.ids.length} tracks · opens with the seed · same kind follows`;
+  });
+
+  await check('adds keep the old protocol: right after current, older order intact', async () => {
+    // Re-seed restores the FULL seeded library (replacing check1's narrow
+    // pool), then open the playlist so the queue already exists.
+    await seed(page, { personalization: true });
+    await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await page.locator('.detail-actions button', { hasText: /^\s*Play\s*$/ }).first().click();
+    await page.waitForTimeout(900);
+    const before = (await playQueue(page)).ids || [];
+    assert(before.length >= 8, `playlist did not open the full queue: ${before.length}`);
+    assert(before[0] === 'yt:aaaaaaaaaaa', `unexpected queue head: ${before[0]}`);
+    await rowMenu('Levitating', 'Add to queue');
+    await page.waitForTimeout(600);
+    const q = await playQueue(page);
+    assert(q.ids[0] === before[0], 'the current song moved');
+    assert(q.ids[1] === 'yt:eeeeeeeeeee', `the add did not land right after the current song: ${JSON.stringify(q.ids.slice(0, 4))}`);
+    assert(q.ids[2] === before[1], `older queue order broken: expected ${before[1]} at position 2, got ${q.ids[2]}`);
+    // The tail was already deep, so no mood top-up is due here.
+    assert(q.ids.length === before.length + 1, `unexpected growth ${before.length} → ${q.ids.length}`);
+    return `inserted after current · ${q.ids.length} total · older order kept`;
+  });
+
+  await check('a thin queue tops up with the mood of what was just added', async () => {
+    // Back to the narrow playlist with an empty queue, then single-start the
+    // jazz seed: opens with seed + strongest kind-mate (pool size is NOT
+    // contractual — the app's enrichment may pull extra catalogue in).
+    await narrow();
+    await page.goto(BASE + '/#/playlist/playlist%3Atest', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.track-row', { timeout: 15000 });
+    await rowMenu('bossa nova seed', /^\s*Play\s*$/);
+    await page.waitForTimeout(1300);
+    const opened = (await playQueue(page)).ids || [];
+    assert(opened[0] === 'yt:bossa1' && opened.length >= 2 && opened[1] === 'yt:bossa2',
+      `single start did not open with seed + kind: ${JSON.stringify(opened)}`);
+    const openedLen = opened.length;
+    // Add the electronic song: lands right after the current (old protocol),
+    // older order untouched, and its same-artist mate fills the tail — the
+    // mood of the ADD is what follows.
+    await rowMenu('techno first', 'Add to queue');
+    await page.waitForTimeout(600);
+    const q = await playQueue(page);
+    assert(q.ids[0] === 'yt:bossa1', 'the current song moved on an add');
+    assert(q.ids[1] === 'yt:tech1', `the add did not land right after the current song: ${JSON.stringify(q.ids.slice(0, 4))}`);
+    assert(q.ids[2] === opened[1], `older queue order broken: expected ${opened[1]} at position 2, got ${q.ids[2]}`);
+    assert(q.ids.includes('yt:tech2'), `mood-matched tail missing after the add: ${JSON.stringify(q.ids)}`);
+    assert(q.ids.length > openedLen, `tail not topped up: ${openedLen} → ${q.ids.length}`);
+    assert(q.ids.length <= 10, `top-up snowballed: ${q.ids.length}`);
+    return `${openedLen} → ${q.ids.length} · add after current · mood tail refilled with the added song's kind`;
+  });
+
+  await check('no page errors during queue continuation', async () => {
+    assert(errs.length === 0, errs.slice(0, 2).join(' | '));
+  });
   await ctx.close();
 }
 
