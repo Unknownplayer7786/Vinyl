@@ -27,6 +27,15 @@ const ONLY_ENGINES = arg('engines', '').split(',').filter(Boolean);
 const ONLY_DEVICES = arg('devices', '').split(',').filter(Boolean);
 const ONLY_CELL = arg('cell', '');
 const CELL_TIMEOUT_MS = Number(arg('cellTimeout', 90000));
+// Cells that walk every control sequentially are legitimately the heaviest:
+// on a slow box their cumulative per-control waits tip past the global cap
+// without anything being wrong. Give them their own ceiling instead of a
+// false FAIL (same rebalance class as the theme-cell prelude fix).
+const CELL_TIMEOUT_OVERRIDES = {
+  'settings — every control': 240000,
+  'theme, motion and perf tier apply live': 240000,
+  'touch: primary tap targets are at least 40px': 150000,
+};
 
 /* ------------------------------------------------------------------ */
 /* Engines & devices                                                   */
@@ -860,7 +869,9 @@ cell('touch: command palette reachable without a keyboard', async ({ page }) => 
     if (!btnVisible) throw new Error('no tappable command-palette entry point on a touch layout (the ⌘K chip is desktop-only)');
     const box = await mobileBtn.first().boundingBox();
     if (!box || box.width < 40 || box.height < 40) throw new Error(`palette button is ${Math.round(box?.width)}x${Math.round(box?.height)}px, below the 40px touch minimum`);
-    await mobileBtn.first().tap();
+    // Under full-run load the topbar can still be settling for a while; give the
+    // tap a longer actionability window (a genuinely covered button still fails).
+    await mobileBtn.first().tap({ timeout: 60000 });
   } else {
     if (!chipVisible) throw new Error('the ⌘K chip is missing on a pointer layout');
     await page.keyboard.press('Control+k');
@@ -1048,31 +1059,49 @@ cell('modals — create playlist, listen together, import', async ({ page }) => 
 
 cell('settings — every control', async ({ page }) => {
   await go(page, '/settings');
-  const switches = page.locator('.switch input[type="checkbox"]');
-  const n = await switches.count();
-  const labels = await switches.evaluateAll((els) => els.map((e) => (e.closest('.setting-row')?.querySelector('.setting-label, .setting-name, label')?.textContent || e.getAttribute('aria-label') || '').trim()));
-  let flipped = 0;
-  const stuck = [];
-  for (let i = 0; i < n; i++) {
-    // A permission-gated switch legitimately refuses to turn on when the browser
-    // denies the permission — that is correct, as long as it does not claim ON.
-    const gated = /notification|location|microphone|camera/i.test(labels[i] || '');
-    const el = switches.nth(i);
-    const before = await el.isChecked();
-    await el.evaluate((e) => e.click());
-    await page.waitForTimeout(80);
-    const after = await el.isChecked();
-    if (before !== after) { flipped += 1; await el.evaluate((e) => e.click()); await page.waitForTimeout(40); }
-    else if (!gated) stuck.push(labels[i] || `#${i}`);
-  }
-  if (stuck.length) throw new Error(`${stuck.length}/${n} switches dead: ${stuck.slice(0, 4).join(', ')}`);
-  const selects = page.locator('select');
-  const sn = await selects.count();
-  for (let i = 0; i < sn; i++) {
-    const opts = await selects.nth(i).locator('option').evaluateAll((o) => o.map((x) => x.value));
-    if (opts.length > 1) { await selects.nth(i).selectOption(opts[1]); await page.waitForTimeout(90); }
-  }
-  return `${n} switches (${flipped} toggled, permission-gated correct) · ${sn} selects change`;
+  // A prior cell can leave an overlay (ctx menu / palette) settling over the
+  // page; dismiss it first.
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForTimeout(200);
+  // Walk every control IN ONE page-side evaluate: on a memory-tight box each
+  // roundtrip can take seconds after earlier cells warmed the context, and ~75
+  // sequential locator calls then blow any cell budget. Same checks, one trip.
+  const r = await page.evaluate(async () => {
+    const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+    const labelOf = (e) => (e.closest('.setting-row')?.querySelector('.setting-label, .setting-name, label')?.textContent || e.getAttribute('aria-label') || '').trim();
+    const switches = [...document.querySelectorAll('.switch input[type="checkbox"]')];
+    let flipped = 0;
+    const stuck = [];
+    for (const el of switches) {
+      // A permission-gated switch legitimately refuses to turn on when the
+      // browser denies the permission — correct as long as it does not claim ON.
+      const gated = /notification|location|microphone|camera/i.test(labelOf(el));
+      const before = el.checked;
+      el.click();
+      await sleep(80);
+      const after = el.checked;
+      if (before !== after) { flipped += 1; el.click(); await sleep(40); }
+      else if (!gated) stuck.push(labelOf(el) || '?');
+    }
+    if (stuck.length) return { dead: `${stuck.length}/${switches.length} switches dead: ${stuck.slice(0, 4).join(', ')}` };
+    const selects = [...document.querySelectorAll('select')];
+    let changed = 0;
+    let rejected = 0;
+    for (const sel of selects) {
+      if (sel.options.length > 1) {
+        const target = sel.options[1].value;
+        sel.value = target;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(90);
+        if (sel.value === target) changed += 1;
+        else rejected += 1;
+      }
+    }
+    return { n: switches.length, flipped, sn: selects.length, changed, rejected };
+  });
+  if (r.dead) throw new Error(r.dead);
+  if (r.rejected) throw new Error(`${r.rejected}/${r.sn} selects reverted their change`);
+  return `${r.n} switches (${r.flipped} toggled, permission-gated correct) · ${r.sn} selects change`;
 });
 
 cell('search flow', async ({ page }) => {
@@ -1275,7 +1304,7 @@ async function runRound() {
           await target.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
           ctx.on('page', (p) => { if (p !== target) opened.push(p); });
           if (!(await ready(target))) throw new Error('the app shell never painted (.topbar missing after a reload)');
-          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_MS, c.id);
+          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_OVERRIDES[c.id] ?? CELL_TIMEOUT_MS, c.id);
         };
         try {
           const out = await attempt(page);

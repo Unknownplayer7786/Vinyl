@@ -37,3 +37,29 @@ Every gate re-run after adoption: tsc, vitest, a11y (contrast!), core/home/mood
 e2e, platform/deep/ui/adaptive/responsive stress, features + regression suites,
 MCP DevTools stress (vitals/console/network/soak), Lighthouse (a11y100 / SEO100),
 full device matrix.
+
+## MCP verification pass (2026-12-16, getdesign MCP connected)
+
+The official DESIGN.md was re-fetched through the getdesign MCP (`get_design
+spotify`,12.8 KB) and cross-checked against the shipped CSS with
+`export_tokens` (css-vars). Deltas found and closed:
+
+| Delta | Before | After (spec) |
+| --- | --- | --- |
+| Semantic tokens | only `--danger` | `+ --warning: #ffa42b`, `+ --announcement: #539df5` (light: `#946300` / `#1763c4`) |
+| Border gray | `#383838` | `#4d4d4d` (spec quick-reference) |
+| Elevation | dialog shadow only | `+ --shadow-md: 0 8px 8px rgba(0,0,0,.3)` (Level 2) on `.card:hover` |
+| Search input border | `1px solid` | spec inset combo `rgb(18,18,18) 0 1px 0, rgb(124,124,124) inset` (light theme keeps its border) |
+| Info toasts | unstyled border | `.toast.info` → announcement blue (every existing `toast(…, 'info')` call site) |
+| Lossless badge | off-palette `#f6c95e` | `var(--warning)` `#ffa42b` |
+| Danger tints | hardcoded `rgba(255,94,126,…)` | derived from `var(--danger)` via `color-mix` |
+| Type cap (10–24px) | page30 / hero34 / detail36 / stats30 / mood25 | all `24px`, weight `700`, tracking `normal` |
+| Badge weight | 700 | 600 (spec) |
+| Social card | no og/twitter tags, no image | `public/og.png` (1200×630, spec palette) + full og/twitter meta (absolute Pages URL) |
+
+Deliberate keeps (unchanged): accent focus ring over the spec's black focus
+border (visible-focus a11y + dynamic accent), card hairlines (glass layer +
+light theme), `.btn` padding `10px 18px` (touch sizing), uppercase badge voice
+(consistent with the pill label system), SpotifyMixUI stack as first choice
+with system fallbacks (proprietary font not bundled).
+
