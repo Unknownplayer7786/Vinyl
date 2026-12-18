@@ -125,6 +125,33 @@ class PlayerController {
 
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   getSnapshot = (): PlayerSnapshot => this.state;
+
+  /**
+   * What the current track is *actually* playing through — the Stream info
+   * sheet reads this instead of guessing from the badge string. Null before
+   * the first resolve of the loaded track.
+   */
+  getSourceInfo(): {
+    tier: 'local' | 'lossless' | 'saavn' | 'piped' | 'youtube';
+    engine: 'audio' | 'youtube';
+    host: string;
+    mime: string;
+    corsSafe: boolean;
+    codec: string;
+  } | null {
+    const t = this.state.current;
+    if (!t) return null;
+    const r = this.resolvedCache.get(t.id);
+    if (!r) return null;
+    let host = '';
+    if (r.url) {
+      if (r.url.startsWith('blob:')) host = 'blob: local buffer';
+      else {
+        try { host = new URL(r.url, window.location.href).origin; } catch { host = ''; }
+      }
+    }
+    return { tier: r.tier, engine: r.engine, host, mime: r.mime, corsSafe: r.corsSafe, codec: r.codec };
+  }
   private set(patch: Partial<PlayerSnapshot>) {
     const wasLoading = this.state.loading;
     this.state = { ...this.state, ...patch };
@@ -377,7 +404,7 @@ class PlayerController {
       return r;
     }
     if (track.url && !track.url.startsWith('idb:')) {
-      const r: ResolvedEntry = { url: track.url, mime: track.mime || 'audio/mp4', engine: 'audio', codec: track.mime || 'direct', corsSafe: true, tier: 'local' };
+      const r: ResolvedEntry = { url: track.url, mime: track.mime || 'audio/mp4', engine: 'audio', codec: track.sourceLabel || track.mime || 'direct', corsSafe: true, tier: 'local' };
       this.resolvedCache.set(track.id, r);
       return r;
     }

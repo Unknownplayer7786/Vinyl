@@ -14,6 +14,8 @@ import PlaylistEditor from './components/PlaylistEditor';
 import CommandPalette from './components/CommandPalette';
 import PlaylistImportModal from './components/PlaylistImportModal';
 import ListenTogetherModal from './components/ListenTogetherModal';
+import StreamInfoSheet from './components/StreamInfoSheet';
+import Radio from './pages/Radio';
 import FloatingMiniPlayer from './components/FloatingMiniPlayer';
 import RouteBoundary from './components/RouteBoundary';
 import { isArrowKey, uiOwnsArrowKey } from './lib/shortcuts';
@@ -251,7 +253,7 @@ export default function App() {
         ui.setCommandOpen(!ui.commandOpen);
         return;
       }
-      if (ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen) return;
+      if (ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen || ui.streamInfoOpen) return;
 
       const target = e.target as HTMLElement;
       const isRangeInput = target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'range';
@@ -294,7 +296,7 @@ export default function App() {
   // means "close". Without this, Back under the queue sheet navigated away.
   const anyOverlay =
     ui.fullPlayerOpen || ui.queueOpen || ui.sidebarOpen ||
-    ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen;
+    ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen || ui.streamInfoOpen;
   const overlayHistRef = useRef<OverlayHistory | null>(null);
   if (!overlayHistRef.current) {
     overlayHistRef.current = createOverlayHistory(
@@ -343,6 +345,7 @@ export default function App() {
   else if (seg[0] === 'playlist') page = <PlaylistPage id={route.params.id} />;
   else if (seg[0] === 'album') page = <AlbumPage id={route.params.id} />;
   else if (seg[0] === 'artist') page = <ArtistPage id={route.params.id} />;
+  else if (seg[0] === 'radio') page = <Radio />;
   else if (seg[0] === 'stats') page = <Stats />;
   else if (seg[0] === 'wrapped') page = <Wrapped />;
   else if (seg[0] === 'settings') page = <Settings />;
@@ -422,6 +425,7 @@ export default function App() {
       <CommandPalette />
       <PlaylistImportModal />
       <ListenTogetherModal />
+      <StreamInfoSheet />
       <FloatingMiniPlayer />
       <GlobalContextMenu />
       <StartupSplash />

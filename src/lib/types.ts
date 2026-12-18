@@ -1,4 +1,4 @@
-export type SourceKind = 'youtube' | 'saavn' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin';
+export type SourceKind = 'youtube' | 'saavn' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin' | 'radio';
 export type MediaServerKind = 'subsonic' | 'jellyfin';
 export type EngineKind = 'audio' | 'youtube' | 'none';
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -37,6 +37,8 @@ export interface Track {
   channelId?: string;
   playlistId?: string;
   offline?: boolean;
+  /** Display label for the codec badge (e.g. Live · AAC 128kbps) — radio uses it because its "mime" is not a story worth telling. */
+  sourceLabel?: string;
 }
 
 export interface Playlist {

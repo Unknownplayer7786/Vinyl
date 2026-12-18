@@ -295,7 +295,16 @@ for (const [ename, engine] of ENGINES) {
     // Like flips the liked set
     const likedBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:liked') || '[]').length);
     await page.locator('.ctx-menu .ctx-item', { hasText: /Like|Unlike/ }).first().click();
-    await page.waitForTimeout(400);
+    // The liked set persists through the debounced storage writer — poll
+    // instead of a fixed sleep (a flat 400ms races on loaded Firefox).
+    await page.waitForFunction(
+      (before) => {
+        try { return JSON.parse(localStorage.getItem('vinyl:liked') || '[]').length !== before; }
+        catch { return false; }
+      },
+      likedBefore,
+      { timeout: 6000 },
+    ).catch(() => {});
     const likedAfter = await page.evaluate(() => JSON.parse(localStorage.getItem('vinyl:liked') || '[]').length);
     assert(likedBefore !== likedAfter, 'Like from the menu did nothing');
     // Add to playlist opens its modal, and it can be cancelled
@@ -764,6 +773,234 @@ group('14. Lyrics: sync, rate-limit honesty, recovery');
     const empty = await page.locator('.lyrics-empty').count();
     assert(!empty, 'the empty state is still on screen with lyrics rendered');
     return `${n} lines restored after one tap`;
+  });
+
+  await browser.close();
+}
+
+
+group('15. Stream info: codec badge opens the live session inspector');
+{
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => {
+    Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined });
+    window.YT = {
+      PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 },
+      Player: class {
+        constructor(_el, opts) { this.opts = opts; this.t = 42; this.dur = 544; setTimeout(() => opts.events?.onReady?.({ target: this }), 5); }
+        loadVideoById() { setTimeout(() => this.opts.events?.onStateChange?.({ data: 1, target: this }), 10); }
+        playVideo() { this.opts.events?.onStateChange?.({ data: 1, target: this }); }
+        pauseVideo() {} stopVideo() {} seekTo(s) { this.t = s; }
+        getCurrentTime() { return this.t; } getDuration() { return this.dur; }
+        setVolume() {} setPlaybackRate() {} destroy() {}
+      },
+    };
+  });
+  await ctx.route(/bitchord|saavn|piped|invidious|lrclib|sponsor\.ajay/, (r) =>
+    r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '[]' }),
+  );
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  const TRACK = {
+    id: 'yt:si_probe001', title: 'Stream Info Probe', artist: 'Vinyl Tests', duration: 210,
+    thumbnail: '', source: 'youtube', videoId: 'si_probe001', addedAt: 1,
+  };
+  await page.goto(BASE + '/#/library', { waitUntil: 'domcontentloaded' });
+  await page.evaluate((t) => {
+    localStorage.setItem('vinyl:tracks', JSON.stringify({ [t.id]: t }));
+    localStorage.setItem('vinyl:playlists', JSON.stringify([{ id: 'playlist:si', name: 'SI', trackIds: [t.id], createdAt: 1, updatedAt: 1 }]));
+    localStorage.setItem('vinyl:settings', JSON.stringify({ animations: false, autoSync: false, syncOnStart: false }));
+  }, TRACK);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(BASE + '/#/playlist/playlist%3Asi', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.track-row', { timeout: 10000 });
+  await page.locator('.track-row').first().click();
+  await page.waitForSelector('.pb-right .badge', { timeout: 10000 });
+
+  await check('Codec badge is a button labelled for stream info', async () => {
+    const tag = await page.locator('.pb-right .badge').first().evaluate((el) => el.tagName);
+    const label = await page.locator('.pb-right .badge').first().getAttribute('aria-label');
+    assert(tag === 'BUTTON', `badge tag is ${tag}, expected BUTTON`);
+    assert((label || '').startsWith('Stream info:'), `aria-label is ${label}`);
+    return `${tag} · ${label}`;
+  });
+
+  await check('Tapping the badge opens Stream info with live session rows', async () => {
+    await page.locator('.pb-right .badge').first().click();
+    await page.waitForSelector('[role="dialog"][aria-label="Stream info"]', { timeout: 4000 });
+    const rows = await page.evaluate(() => {
+      const d = document.querySelector('[role="dialog"][aria-label="Stream info"]');
+      const out = {};
+      d?.querySelectorAll('.si-row').forEach((r) => {
+        out[r.querySelector('dt')?.textContent || ''] = r.querySelector('dd')?.textContent || '';
+      });
+      return out;
+    });
+    assert(Object.keys(rows).length >= 4, `only ${Object.keys(rows).length} rows: ${JSON.stringify(rows)}`);
+    assert(rows.Source, 'Source row missing');
+    assert(rows.Playback, 'Playback row missing');
+    assert((rows.Track || '').includes('Stream Info Probe'), `Track row: ${rows.Track}`);
+    return `${Object.keys(rows).length} rows · ${rows.Source} · ${rows.Playback}`;
+  });
+
+  await check('Escape closes Stream info without disturbing playback', async () => {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    const open = await page.locator('[role="dialog"][aria-label="Stream info"]').count();
+    assert(open === 0, 'dialog still open after Escape');
+    assert(errs.length === 0, `page errors: ${errs.join(' | ')}`);
+    return 'closed cleanly · 0 page errors';
+  });
+
+  await browser.close();
+}
+
+
+group('16. Paste-a-link search: a pasted YouTube link resolves and plays');
+{
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => {
+    Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined });
+    window.YT = {
+      PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 },
+      Player: class {
+        constructor(_el, opts) { this.opts = opts; this.t = 0; this.dur = 210; setTimeout(() => opts.events?.onReady?.({ target: this }), 5); }
+        loadVideoById(id) { this.vid = id; setTimeout(() => this.opts.events?.onStateChange?.({ data: 1, target: this }), 10); }
+        playVideo() { this.opts.events?.onStateChange?.({ data: 1, target: this }); }
+        pauseVideo() {} stopVideo() {} seekTo(s) { this.t = s; }
+        getCurrentTime() { return this.t; } getDuration() { return this.dur; }
+        setVolume() {} setPlaybackRate() {} destroy() {}
+      },
+    };
+  });
+  await ctx.route(/bitchord|saavn|invidious|lrclib|sponsor\.ajay/, (r) =>
+    r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '[]' }),
+  );
+  await ctx.route(/\/search\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) }));
+  // Metadata for the pasted link — title/uploader/duration come back here.
+  await ctx.route(/\/streams\/linkPaste01/, (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ title: 'Link Paste Probe', uploader: 'Vinyl Tests', duration: 210, audioStreams: [], videoStreams: [], relatedStreams: [] }),
+  }));
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  const PASTED = 'https://youtu.be/linkPaste01';
+  await page.goto(BASE + '/#/search?q=' + encodeURIComponent(PASTED), { waitUntil: 'domcontentloaded' });
+
+  await check('A pasted youtu.be link resolves metadata instead of searching the literal URL', async () => {
+    await page.waitForFunction(() => {
+      const t = document.querySelector('.pb-title');
+      return t && t.textContent === 'Link Paste Probe';
+    }, { timeout: 15000 });
+    const title = (await page.locator('.pb-title').first().textContent()) || '';
+    assert(title === 'Link Paste Probe', `now playing: ${title}`);
+    return `now playing “${title}”`;
+  });
+
+  await check('The resolved link shows as the single search result', async () => {
+    await page.waitForSelector('.track-list .track-row', { timeout: 8000 });
+    const n = await page.locator('.track-list .track-row').count();
+    assert(n === 1, `expected exactly 1 result row, got ${n}`);
+    const rowText = (await page.locator('.track-list .track-row').first().textContent()) || '';
+    assert(rowText.includes('Link Paste Probe'), `row: ${rowText.slice(0, 120)}`);
+    assert(errs.length === 0, `page errors: ${errs.join(' | ')}`);
+    return '1 row · 0 page errors';
+  });
+
+  await browser.close();
+}
+
+
+group('17. Live radio: directory, HTTPS stations, direct-deck playback');
+{
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => {
+    Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined });
+  });
+  await ctx.route(/bitchord|saavn|piped|invidious|lrclib|sponsor\.ajay/, (r) =>
+    r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '[]' }),
+  );
+  await ctx.route(/radio-browser\.info/, (r) => r.fulfill({
+    status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json',
+    body: JSON.stringify([
+      { stationuuid: 'rad-1', name: 'Smooth Jazz 24/7', url: 'http://x/j', url_resolved: 'https://streams.example/smooth.aac', codec: 'AAC', bitrate: 128, country: 'UK', tags: 'jazz,smooth', favicon: '' },
+      { stationuuid: 'rad-2', name: 'Lofi Beat Radio', url: 'https://streams.example/lofi.mp3', url_resolved: 'https://streams.example/lofi.mp3', codec: 'MP3', bitrate: 96, country: 'US', tags: 'lofi,beats', favicon: '' },
+      { stationuuid: 'rad-http', name: 'Insecure FM', url: 'http://plain.example/x', url_resolved: 'http://plain.example/x', codec: 'MP3', bitrate: 64, country: '', tags: '', favicon: '' },
+    ]),
+  }));
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(BASE + '/#/radio', { waitUntil: 'domcontentloaded' });
+
+  await check('Radio lists HTTPS stations from the directory and hides http:// ones', async () => {
+    await page.waitForSelector('.card-grid .card', { timeout: 10000 });
+    const names = await page.$$eval('.card-grid .card .card-title', (els) => els.map((e) => e.textContent || ''));
+    assert(names.some((n) => n.includes('Smooth Jazz')), `names: ${names.join(' | ')}`);
+    assert(names.some((n) => n.includes('Lofi Beat')), `names: ${names.join(' | ')}`);
+    assert(!names.some((n) => n.includes('Insecure FM')), 'http:// station leaked into the list');
+    return `${names.length} HTTPS stations`;
+  });
+
+  await check('Tapping a station plays it on the direct deck', async () => {
+    await page.locator('.card-grid .card', { hasText: 'Smooth Jazz' }).first().click();
+    await page.waitForFunction(() => (document.querySelector('.pb-title')?.textContent || '').includes('Smooth Jazz'), { timeout: 10000 });
+    const label = (await page.locator('.pb-right .badge').first().textContent().catch(() => '')) || '';
+    return `playing · badge "${label.trim()}"`;
+  });
+
+  await check('Favourite star toggles without starting a second play', async () => {
+    const star = page.locator('.card-grid .card', { hasText: 'Lofi Beat' }).first().locator('button[aria-label*="favourites"]');
+    await star.click();
+    const pressed = await star.getAttribute('aria-pressed');
+    assert(pressed === 'true', `aria-pressed=${pressed}`);
+    assert(errs.length === 0, `page errors: ${errs.join(' | ')}`);
+    return 'favourited · 0 page errors';
+  });
+
+  await browser.close();
+}
+
+
+group('18. Source packs: registry fills the instance lists in one tap');
+{
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
+  await ctx.addInitScript(() => {
+    Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined });
+  });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded' });
+
+  await check('The bundled registry loads its packs into Settings → Network', async () => {
+    await page.waitForFunction(() => {
+      return [...document.querySelectorAll('.chip')].some((c) => (c.textContent || '').includes('Verified defaults'));
+    }, { timeout: 10000 });
+    const names = await page.$$eval('.chip', (els) => els.map((e) => e.textContent || '').filter((t) => t.includes('Verified') || t.includes('Archive-only')));
+    assert(names.length >= 2, `pack chips: ${names.join(' | ')}`);
+    return `${names.length} packs visible`;
+  });
+
+  await check('Applying “Archive-only lossless” clears the addon list (others untouched)', async () => {
+    const before = await page.locator('textarea[aria-label^="JioSaavn instances"]').inputValue();
+    await page.locator('.chip', { hasText: 'Archive-only lossless' }).first().click();
+    await page.waitForFunction(() => {
+      const t = document.querySelector('textarea[aria-label^="Lossless FLAC instances"]');
+      return t && t.value === '';
+    }, { timeout: 5000 });
+    const after = await page.locator('textarea[aria-label^="JioSaavn instances"]').inputValue();
+    assert(after === before, 'JioSaavn list changed unexpectedly');
+    const active = await page.locator('.chip', { hasText: 'Archive-only lossless' }).first().getAttribute('class');
+    assert((active || '').includes('active'), `chip class: ${active}`);
+    assert(errs.length === 0, `page errors: ${errs.join(' | ')}`);
+    return 'lossless cleared · JioSaavn untouched · 0 page errors';
   });
 
   await browser.close();

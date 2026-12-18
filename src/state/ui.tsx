@@ -20,6 +20,8 @@ interface UIState {
   setImportModalOpen: (v: boolean) => void;
   listenRoomOpen: boolean;
   setListenRoomOpen: (v: boolean) => void;
+  streamInfoOpen: boolean;
+  setStreamInfoOpen: (v: boolean) => void;
 }
 
 const Ctx = createContext<UIState | null>(null);
@@ -34,6 +36,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   const [commandOpen, setCommandOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [listenRoomOpen, setListenRoomOpen] = useState(false);
+  const [streamInfoOpen, setStreamInfoOpen] = useState(false);
   const value = {
     fullPlayerOpen, setFullPlayerOpen,
     queueOpen, setQueueOpen,
@@ -44,6 +47,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
     commandOpen, setCommandOpen,
     importModalOpen, setImportModalOpen,
     listenRoomOpen, setListenRoomOpen,
+    streamInfoOpen, setStreamInfoOpen,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

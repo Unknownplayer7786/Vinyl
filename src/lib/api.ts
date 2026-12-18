@@ -12,6 +12,7 @@ import {
   probeAudioUrl,
   searchArchiveOrgFlac,
 } from './lossless';
+import { oEmbedUrlFor } from './linkParse';
 import { networkMonitor } from './network';
 import { streamSession, retryAfterMs, ttlForUrl } from './streamSession';
 
@@ -1282,6 +1283,61 @@ export async function resolveDirectAudio(
     }
   }
   return resolveDirectAudioInternal(track, videoIdOverride, opts);
+}
+
+/**
+ * Metadata for a pasted YouTube link (Mornye-style link ingestion): Piped
+ * `/streams` first, Invidious `videos` second. Null when both miss — the
+ * caller then plays the id with an honest placeholder title.
+ */
+export async function fetchYoutubeMeta(videoId: string): Promise<Track | null> {
+  if (!videoId) return null;
+  try {
+    const data = await tryInstances(ctx.pipedInstances, (b) => `${b}/streams/${encodeURIComponent(videoId)}`, (d) => d);
+    if (data && data.title) {
+      const { title, artist } = guessArtist(String(data.title || ''), String(data.uploader || data.uploaderName || ''));
+      return {
+        id: `yt:${videoId}`,
+        title: title || 'YouTube',
+        artist,
+        duration: Number(data.duration) > 0 ? Number(data.duration) : 0,
+        thumbnail: ytThumb(videoId),
+        source: 'youtube',
+        videoId,
+      };
+    }
+  } catch { /* fall through to Invidious */ }
+  try {
+    const data = await tryInstances(ctx.invidiousInstances, (b) => `${b}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`, (d) => d);
+    if (data && data.title) {
+      const { title, artist } = guessArtist(String(data.title || ''), String(data.author || ''));
+      return {
+        id: `yt:${videoId}`,
+        title,
+        artist,
+        duration: Number(data.lengthSeconds) || 0,
+        thumbnail: ytThumb(videoId),
+        source: 'youtube',
+        videoId,
+      };
+    }
+  } catch { /* give up */ }
+  return null;
+}
+
+/** Page title for a pasted Spotify link via oEmbed (CORS-open) → catalog search. */
+export async function fetchOembedTitle(href: string): Promise<string | null> {
+  const target = oEmbedUrlFor(href);
+  if (!target) return null;
+  try {
+    const res = await fetch(target, { signal: AbortSignal.timeout(4500), headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const title = typeof j?.title === 'string' ? j.title.trim() : '';
+    return title || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {

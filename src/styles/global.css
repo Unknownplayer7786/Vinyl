@@ -94,6 +94,22 @@ a { color: var(--accent); text-decoration: none; }
 .sidebar-footer { padding: 12px 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--faint); }
 
 /* Topbar */
+/* Liquid-glass specular (LastWave-style light catch): a one-pixel highlight
+   along the top edge of the main glass surfaces. Absolute pseudo-elements
+   only — zero layout impact, so layout tests cannot see it. */
+.topbar::after,
+.player-bar::after,
+.mobile-nav::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 2%, rgba(255, 255, 255, 0.22) 30%, rgba(255, 255, 255, 0.10) 55%, transparent 92%);
+  pointer-events: none;
+}
+
 .topbar {
   height: calc(var(--topbar-h) + var(--sat, 0px));
   padding-top: var(--sat, 0px);
@@ -394,6 +410,28 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
 .spinner { width: 22px; height: 22px; border: 2.5px solid var(--surface3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 .loading-wrap { display: flex; align-items: center; justify-content: center; padding: 50px; gap: 12px; color: var(--muted); }
 .badge { font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: var(--surface3); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+/* The codec badge became a button (tap → Stream info): keep the pill look,
+   lose the UA button chrome, and stay keyboard-focusable. */
+button.badge {
+  appearance: none; -webkit-appearance: none; border: 0; cursor: pointer;
+  font-family: inherit; line-height: inherit;
+}
+/* Only the bar badge carries the 30px touch-target minimum the platform
+   suite enforces for every button in .player-bar; the full-player utility
+   row must stay compact (it clips at 667×375 otherwise). */
+.player-bar button.badge {
+  min-height: 30px; min-width: 30px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+button.badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { button.badge:hover { filter: brightness(1.18); } }
+/* Stream info sheet — a definition list, right-aligned values. */
+.stream-info dl { display: grid; gap: 7px; margin: 12px 0 0; }
+.stream-info .si-row { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
+.stream-info dt { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; flex-shrink: 0; }
+.stream-info dd { margin: 0; font-size: 13px; text-align: right; word-break: break-word; min-width: 0; }
+.stream-info-close { margin-left: auto; }
+.stream-info-note { margin: 12px 0 0; font-size: 11.5px; color: var(--muted); }
 .badge.accent { background: var(--accent-soft); color: var(--accent); }
 .badge.lossless { background: rgba(255, 164, 43, 0.16); color: var(--warning); border: 1px solid rgba(255, 164, 43, 0.36); }
 .badge.danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }
@@ -847,6 +885,12 @@ html, body { overflow-x: hidden; }
 /* ---------------- Sheet backdrop recession ---------------- */
 html { transition: --sheet-p var(--dur-slow) var(--ease-sheet); }
 html[data-sheet-dragging="true"] { transition: none; }
+/* The global animation-off rule targets descendants (`[data-animations] *`),
+   so `html` itself kept the --sheet-p slide: users who disabled animations
+   still got the sheet transition, and any test measuring geometry right after
+   open raced a half-open sheet on slow machines (the QHD health-check flake).
+   Registered-property transitions live on this element — kill them here too. */
+html[data-animations="false"] { transition: none !important; }
 /* At rest the app layer must cost nothing: even `transform: scale(1)` plus a
    rounded clip promotes the whole app into an offscreen surface. The transform,
    clip and compositing hint therefore exist only while the sheet is receding

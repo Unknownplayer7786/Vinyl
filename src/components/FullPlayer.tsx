@@ -284,7 +284,13 @@ export default function FullPlayer() {
               <span>{room.active ? `Room ${room.code}` : 'Listen Together'}</span>
             </button>
             {settings.showCodecInfo && snap.codec && (
-              <span className={`badge ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Audio source">{snap.codec}</span>
+              <button
+                type="button"
+                className={`badge ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`}
+                title="Audio source — tap for stream info"
+                aria-label={`Stream info: ${snap.codec}`}
+                onClick={() => ui.setStreamInfoOpen(true)}
+              >{snap.codec}</button>
             )}
             {snap.sleepRemaining > 0 && <span className="badge accent">Sleep {formatTime(snap.sleepRemaining)}</span>}
             {snap.crossfading && <span className="badge accent">Crossfade</span>}

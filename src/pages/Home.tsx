@@ -387,6 +387,18 @@ export default function Home() {
         </Section>
       )}
 
+      <Section
+        title="Live radio"
+        action={<button className="section-link" onClick={() => navigate('/radio')}>All stations</button>}
+      >
+        <div className="row-sub">Internet radio from the free Radio Browser directory — HTTPS stations only, played on the direct audio deck</div>
+        <div className="chips">
+          {['lofi', 'jazz', 'classical', 'electronic'].map((t) => (
+            <button key={t} className="chip" onClick={() => navigate(`/radio?tag=${encodeURIComponent(t)}`)}>{t}</button>
+          ))}
+        </div>
+      </Section>
+
       {recent.length > 0 && (
         <Section title="Recently played" action={<button className="section-link" onClick={() => navigate('/history')}>History</button>}>
           <div className="track-list">

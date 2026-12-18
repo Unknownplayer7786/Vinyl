@@ -66,7 +66,13 @@ export default function PlayerBar() {
       </div>
       <div className="pb-right">
         {lib.settings.showCodecInfo && snap.codec && (
-          <span className={`badge desktop-only ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`} title="Source">{snap.codec}</span>
+          <button
+            type="button"
+            className={`badge desktop-only ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`}
+            title="Source — tap for stream info"
+            aria-label={`Stream info: ${snap.codec}`}
+            onClick={() => ui.setStreamInfoOpen(true)}
+          >{snap.codec}</button>
         )}
         <button
           className={`icon-btn desktop-only ${room.active ? 'active' : ''}`}

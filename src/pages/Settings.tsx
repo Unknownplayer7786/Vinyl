@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { HelpCircle, RefreshCw, Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { HelpCircle, RefreshCw, Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle, Package } from 'lucide-react';
 import { useAccount } from '../state/account';
 import { syncNow, requestSyncNotifications } from '../lib/sync';
 import { refreshSuggestions } from '../lib/recommend';
@@ -26,6 +26,7 @@ import { AUTOEQ_PROFILES } from '../lib/autoeq';
 import { authenticateLastFm } from '../lib/scrobble';
 import { toast } from '../state/toast';
 import { navigate } from '../state/router';
+import { fetchSourcePacks, patchFromPack, type SourcePack } from '../lib/sourcePacks';
 import type { MediaServerKind, PerfMode, ThemeMode } from '../lib/types';
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
@@ -86,6 +87,18 @@ function Range({ value, min, max, step, onChange, suffix, label }: { value: numb
 }
 
 export default function Settings() {
+  const [sourcePacks, setSourcePacks] = useState<SourcePack[]>([]);
+  const [packState, setPackState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [appliedPack, setAppliedPack] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    fetchSourcePacks().then((packs) => {
+      if (cancelled) return;
+      setSourcePacks(packs);
+      setPackState(packs.length ? 'ready' : 'unavailable');
+    });
+    return () => { cancelled = true; };
+  }, []);
   const s = useSettings();
   const lib = useLibrary();
   const acc = useAccount();
@@ -371,10 +384,35 @@ export default function Settings() {
             </div>
           )}
         </div>
-        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line — the Internet Archive is built in and needs no instance)</label><textarea aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea aria-label="JioSaavn instances (ad-free 320kbps audio, one per line)" className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Piped instances (one per line)</label><textarea aria-label="Piped instances (one per line)" className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Invidious instances (one per line)</label><textarea aria-label="Invidious instances (one per line)" className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field">
+          <label><Package size={13} style={{ verticalAlign: -2 }} /> Source packs (one tap fills the lists below)</label>
+          <div className="setting-desc">Data-only presets from the bundled registry — validated URL lists, never scripts.</div>
+          {packState === 'loading' && <div className="setting-desc">Loading packs…</div>}
+          {packState === 'unavailable' && <div className="setting-desc">Registry unavailable — edit the lists by hand (everything still works).</div>}
+          {sourcePacks.length > 0 && (
+            <div className="chips" style={{ marginTop: 6 }}>
+              {sourcePacks.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`chip ${appliedPack === p.id ? 'active' : ''}`}
+                  title={p.description}
+                  onClick={() => {
+                    library.updateSettings(patchFromPack(p));
+                    setAppliedPack(p.id);
+                    toast(`Source pack applied: ${p.name}`, 'success');
+                  }}
+                >
+                  <Package size={12} /> {p.name}{appliedPack === p.id ? ' ✓' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line — the Internet Archive is built in and needs no instance)</label><textarea key={`losslessInstances-` + (s.losslessInstances || []).join("|")} aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea key={`saavnInstances-` + (s.saavnInstances || []).join("|")} aria-label="JioSaavn instances (ad-free 320kbps audio, one per line)" className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Piped instances (one per line)</label><textarea key={`pipedInstances-` + (s.pipedInstances || []).join("|")} aria-label="Piped instances (one per line)" className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Invidious instances (one per line)</label><textarea key={`invidiousInstances-` + (s.invidiousInstances || []).join("|")} aria-label="Invidious instances (one per line)" className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input aria-label="Custom CORS proxy" className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>
         <Row label="SponsorBlock" info="Skips non-music segments when a song falls back to the YouTube player."><Toggle checked={s.sponsorblockEnabled} onChange={(v) => set({ sponsorblockEnabled: v })} /></Row>
         {s.sponsorblockEnabled && (

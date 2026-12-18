@@ -332,7 +332,11 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
       return { paused: el.classList.contains('hero-paused'), playState: getComputedStyle(el).animationPlayState };
     });
     assert(back.paused === false, 'sleeve must resume when it scrolls back into view');
-    if (state.bottom <= 0) {
+    // Home's rect check treats anything within 80px of the viewport edge as
+    // still visible, so only a scroll that clears that grace can require a
+    // pause. A page that cannot scroll the sleeve past it is the same case as
+    // the short page below: verify the wiring instead of faking it.
+    if (state.bottom <= -80) {
       assert(state.paused, `offscreen sleeve must pause (bottom=${Math.round(state.bottom)})`);
       return `offscreen → paused (${state.playState}) · onscreen → running`;
     }
