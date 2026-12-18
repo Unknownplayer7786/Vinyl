@@ -13,6 +13,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install webkit chromium firefox
+      - run: npx playwright install-deps webkit
       - run: npm run build
       - run: python3 -m http.server 4175 --directory dist &
       - name: Full cell sequence, WebKit × iphone13-safari
