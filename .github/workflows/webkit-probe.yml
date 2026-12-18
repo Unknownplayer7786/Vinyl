@@ -1,0 +1,19 @@
+name: WebKit reflow probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install webkit chromium
+      - run: npx playwright install-deps webkit || true
+      - run: npm run build
+      - run: python3 -m http.server 4175 --directory dist &
+      - run: sleep 3 && BASE=http://localhost:4175 node tests/webkit_reflow_probe.mjs
