@@ -162,11 +162,19 @@ export default function App() {
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => initCloudSync(), []);
   useEffect(() => initHomeFeed(), []);
-  // Warm the lossless / JioSaavn / Piped hosts once, off the critical path, so
-  // the first FLAC play does not pay for DNS + TLS on every mirror at once.
+  // Warm the lossless / JioSaavn / Piped hosts off the critical path: the old
+  // fixed 1.2s timer fired mid-initialization on phones (DNS+TLS probes for
+  // every mirror at once) — idle-callback keeps it after the boot settles.
   useEffect(() => {
-    const id = setTimeout(() => warmStreamHosts(), 1200);
-    return () => clearTimeout(id);
+    let cancel: () => void;
+    if (typeof window.requestIdleCallback === 'function') {
+      const h = window.requestIdleCallback(() => warmStreamHosts(), { timeout: 6000 });
+      cancel = () => window.cancelIdleCallback(h);
+    } else {
+      const h = window.setTimeout(() => warmStreamHosts(), 3000);
+      cancel = () => window.clearTimeout(h);
+    }
+    return cancel;
   }, []);
   useEffect(() => initAutoMiniPlayer(), []);
   useEffect(() => initAdaptivePerfMonitor(settings.perfMode), []);
