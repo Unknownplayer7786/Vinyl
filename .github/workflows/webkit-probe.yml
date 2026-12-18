@@ -16,5 +16,5 @@ jobs:
       - run: npx playwright install-deps webkit
       - run: npm run build
       - run: python3 -m http.server 4175 --directory dist &
-      - name: Full cell sequence, WebKit × iphone13-safari
-        run: sleep 3 && BASE=http://localhost:4175 node tests/matrix_full.mjs --engines=WebKit --devices=iphone13-safari --iterate=1
+      - name: Bar geometry probe (iPhone profile, WebKit + Chromium)
+        run: sleep 3 && BASE=http://localhost:4175 node tests/webkit_reflow_probe.mjs
