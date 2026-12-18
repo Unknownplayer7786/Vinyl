@@ -1209,16 +1209,32 @@ cell('reflow across viewports', async ({ page }) => {
     content.style.scrollBehavior = prev;
     const br = bar.getBoundingClientRect();
     let under = 0;
+    const underList = [];
     for (const el of content.querySelectorAll('section, .card, .track-row, .section-head, .btn, h1, h2, h3')) {
       const r = el.getBoundingClientRect();
       if (r.height < 4 || r.top > innerHeight) continue;
-      if (r.bottom > br.top + 2) under += 1;
+      if (r.bottom > br.top + 2) {
+        under += 1;
+        if (underList.length < 6) underList.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}@${Math.round(r.top)}-${Math.round(r.bottom)}`);
+      }
     }
+    const playing = Boolean(document.querySelector('.pb-center .play-btn[aria-label="Pause"]'));
     return {
       overflow: document.documentElement.scrollWidth - innerWidth,
       under,
+      underList,
       barH: Math.round(br.height),
+      barTop: Math.round(br.top),
       pad: parseFloat(getComputedStyle(content).paddingBottom) || 0,
+      scrollH: content.scrollHeight,
+      clientH: content.clientHeight,
+      maxTop: content.scrollTop,
+      rows: content.querySelectorAll('.track-row').length,
+      cap: document.documentElement.dataset.cap || '',
+      platform: document.documentElement.dataset.platform || '',
+      theme: document.documentElement.dataset.theme || '',
+      perf: document.documentElement.dataset.perf || '',
+      playing,
     };
   });
   const seen = [];
@@ -1231,7 +1247,7 @@ cell('reflow across viewports', async ({ page }) => {
     if (!a || !b) throw new Error(`no layout at ${s.width}×${s.height}`);
     if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`layout still moving at ${s.width}×${s.height}`);
     if (b.overflow > 1) throw new Error(`overflow ${b.overflow}px at ${s.width}×${s.height}`);
-    if (b.under > 0) throw new Error(`${b.under} element(s) under the player bar at ${s.width}×${s.height}`);
+    if (b.under > 0) throw new Error(`${b.under} element(s) under the player bar at ${s.width}×${s.height} [${b.underList.join(' | ')}] scrollH=${b.scrollH} clientH=${b.clientH} maxTop=${b.maxTop} pad=${b.pad} barTop=${b.barTop} barH=${b.barH} rows=${b.rows} cap=${b.cap} platform=${b.platform} theme=${b.theme} perf=${b.perf} playing=${b.playing}`);
     if (b.pad + 1 < b.barH) throw new Error(`content reserves ${b.pad}px for a ${b.barH}px bar at ${s.width}×${s.height}`);
     seen.push(`${s.width}×${s.height}`);
   }

@@ -4,7 +4,7 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -12,8 +12,8 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npx playwright install webkit chromium
-      - run: npx playwright install-deps webkit || true
+      - run: npx playwright install webkit chromium firefox
       - run: npm run build
       - run: python3 -m http.server 4175 --directory dist &
-      - run: sleep 3 && BASE=http://localhost:4175 node tests/webkit_reflow_probe.mjs
+      - name: Full cell sequence, WebKit × iphone13-safari
+        run: sleep 3 && BASE=http://localhost:4175 node tests/matrix_full.mjs --engines=WebKit --devices=iphone13-safari --iterate=1
