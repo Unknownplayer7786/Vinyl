@@ -1,5 +1,5 @@
-/* Diagnostic: reproduce the WebKit 'reflow' failure and identify the exact
-   scroll-geometry cause (padding in scrollHeight or not). */
+/* Diagnostic v3: replicate the matrix reflow cell EXACTLY (seed, settings,
+   viewport sequence, measure loop) in Chromium and WebKit side by side. */
 import { chromium, webkit } from 'playwright';
 
 const BASE = process.env.BASE || 'http://localhost:4175';
@@ -13,7 +13,7 @@ const TRACKS = IDS.map((id, i) => ({
 
 async function probe(engine, name) {
   const browser = await engine.launch({ args: engine === chromium ? ['--no-sandbox', '--disable-dev-shm-usage'] : [] });
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 803 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await ctx.route('**/*', (r) => {
     const u = r.request().url();
     if (u.startsWith(BASE) || u.startsWith('blob:') || u.startsWith('data:')) return r.continue();
@@ -26,54 +26,71 @@ async function probe(engine, name) {
     const set = (k, v) => localStorage.setItem('vinyl:' + k, JSON.stringify(v));
     const map = {}; for (const t of tracks) map[t.id] = t;
     set('tracks', map);
-    set('liked', [tracks[0].id]);
+    set('playlists', [
+      { id: 'playlist:matrix', name: 'Matrix List', trackIds: tracks.map((t) => t.id), createdAt: Date.now(), updatedAt: Date.now() },
+    ]);
+    set('liked', [tracks[0].id]); set('likedAt', { [tracks[0].id]: Date.now() });
     set('history', tracks.map((t, i) => ({ trackId: t.id, at: Date.now() - i * 60000, seconds: 120, duration: t.duration, completed: 0.6, skipped: false })));
+    set('stats', { [tracks[0].id]: { trackId: tracks[0].id, count: 4, seconds: 800, lastPlayed: Date.now() - 3600_000, skips: 0 } });
+    set('following', [{ id: 'UCmatrix0', name: 'Matrix Artist 1', thumbnail: '', addedAt: Date.now() }]);
     set('queue', { ids: [], index: 0 });
+    set('settings', {
+      autoSync: false, syncOnStart: false, crossfade: 0, automix: false, prefetch: false,
+      vinylMode: true, showCodecInfo: true, theme: 'dark', animations: true, blur: true,
+      dynamicTheme: true, autoMiniPlayer: true, swipeToSong: false, perfMode: 'auto',
+      lyricsEnabled: true, lrclibEnabled: true,
+    });
+    localStorage.removeItem('vinyl:account');
+    localStorage.removeItem('vinyl:tasteSync');
   }, { tracks: TRACKS });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.topbar', { timeout: 30000 });
-  await page.goto(BASE + '/#/history', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2000);
 
-  const state = await page.evaluate(() => {
+  // Exact cell sequence: goto /history, then the four sizes with the double measure.
+  await page.goto(BASE + '/#/history', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(400);
+
+  const sizes = [{ width: 1280, height: 800 }, { width: 360, height: 803 }, { width: 892, height: 412 }, { width: 280, height: 653 }];
+  const measure = () => page.evaluate(() => {
     const content = document.querySelector('.content');
     const bar = document.querySelector('.player-bar');
+    if (!content || !bar) return null;
     const prev = content.style.scrollBehavior;
     content.style.scrollBehavior = 'auto';
     content.scrollTop = content.scrollHeight;
     void content.offsetHeight;
-    const pad = parseFloat(getComputedStyle(content).paddingBottom) || 0;
+    content.style.scrollBehavior = prev;
     const br = bar.getBoundingClientRect();
-    const under = [];
+    let under = 0;
+    const underList = [];
     for (const el of content.querySelectorAll('section, .card, .track-row, .section-head, .btn, h1, h2, h3')) {
       const r = el.getBoundingClientRect();
       if (r.height < 4 || r.top > innerHeight) continue;
-      if (r.bottom > br.top + 2) under.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]} bottom=${Math.round(r.bottom)}`);
+      if (r.bottom > br.top + 2) { under += 1; underList.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]} bottom=${Math.round(r.bottom)} top=${Math.round(r.top)}`); }
     }
-    const before = { scrollH: content.scrollHeight, clientH: content.clientHeight, maxTop: content.scrollTop };
-    // Discriminator: a 650px block. If padding counts, scrollH grows by 650+pad
-    // (vs the empty-ish baseline); if WebKit excludes it, growth is just 650.
-    const probe = document.createElement('div');
-    probe.style.height = '650px';
-    probe.setAttribute('data-probe', '1');
-    content.appendChild(probe);
-    void content.offsetHeight;
-    const withProbe = content.scrollHeight;
-    probe.remove();
-    content.style.scrollBehavior = prev;
     return {
+      under, underList: underList.slice(0, 6),
+      scrollH: content.scrollHeight, clientH: content.clientHeight, maxTop: content.scrollTop,
+      pad: parseFloat(getComputedStyle(content).paddingBottom) || 0,
+      barTop: Math.round(br.top), barH: Math.round(br.height), innerH: innerHeight,
       rows: content.querySelectorAll('.track-row').length,
-      pad, barTop: Math.round(br.top), innerH: innerHeight,
-      scrollH: before.scrollH, clientH: before.clientH, maxTop: before.maxTop,
-      shortBy: before.scrollH - before.clientH - before.maxTop,
-      underCount: under.length, under: under.slice(0, 5),
-      scrollHWith650: withProbe,
-      baselineGrowth: withProbe - before.scrollH,
-      verdict: withProbe - before.scrollH >= 650 + pad - 1 ? 'PADDING_COUNTS' : 'PADDING_EXCLUDED',
+      contentChildren: content.children.length,
+      display: getComputedStyle(bar).display,
+      dataCap: document.documentElement.dataset.cap, dataPlatform: document.documentElement.dataset.platform,
     };
   });
+
+  const results = {};
+  for (const s of sizes) {
+    await page.setViewportSize(s);
+    await page.waitForTimeout(700);
+    const a = await measure();
+    await page.waitForTimeout(250);
+    const b = await measure();
+    results[`${s.width}x${s.height}`] = { a, b, moving: JSON.stringify(a) !== JSON.stringify(b) };
+  }
   console.log(`== ${name} ==`);
-  console.log(JSON.stringify(state, null, 1));
+  console.log(JSON.stringify(results, null, 1));
   await browser.close();
 }
 
