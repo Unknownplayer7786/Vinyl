@@ -85,6 +85,8 @@ async function ctxFor(engine, dev) {
   const errors = [];
   page.on('pageerror', (e) => { const m = String(e); if (!/CORS|access control|Failed to load|Load failed|NetworkError/i.test(m)) errors.push(m.slice(0, 120)); });
   await page.addInitScript(DECK).catch(() => {});
+  // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+  await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
   await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
   await page.route(/piped|invidious|jiosaavn|saavn|bitchord|audius|jamendo/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], relatedStreams: [], audioStreams: [], tracks: [], data: [] }) }));
   await page.route(/lrclib|musicbrainz|listenbrainz|last\.fm|audioscrobbler/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));

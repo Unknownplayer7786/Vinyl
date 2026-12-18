@@ -120,6 +120,8 @@ await page.locator('.tabs .tab', { hasText: 'Taste sync' }).click();
 await page.waitForTimeout(400);
 
 await check('Failed Last.fm connect stops the spinner and reports inline', async () => {
+  // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+  await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
   await page.route('**/ws.audioscrobbler.com/**', (r) => r.abort());
   await page.fill('.settings-section .ts-row input.input', 'ghost-user-404');
   await page.locator('.settings-section .ts-row button.btn').first().click();

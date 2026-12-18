@@ -24,6 +24,8 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
 const page = await ctx.newPage();
 
 // A GitHub API stand-in: valid token, an existing repo, an empty cloud file.
+// Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
 await page.route(/api\.github\.com/, async (route) => {
   const url = route.request().url();
   const method = route.request().method();

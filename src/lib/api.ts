@@ -10,6 +10,7 @@ import {
   losslessQueryVariants,
   matchLosslessCandidates,
   probeAudioUrl,
+  searchArchiveOrgFlac,
 } from './lossless';
 import { networkMonitor } from './network';
 import { streamSession, retryAfterMs, ttlForUrl } from './streamSession';
@@ -36,7 +37,7 @@ let ctx: ApiContext = {
   losslessInstances: [...DEFAULT_LOSSLESS_INSTANCES],
   saavnInstances: [...DEFAULT_SAAVN_INSTANCES],
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
-  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
+  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://invidious.darkness.services'],
   customProxy: '',
   country: 'US',
   safeSearch: false,
@@ -599,7 +600,9 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   // for ten minutes because of a single unavailable song, which is how a
   // listener ended up on JioSaavn for the rest of the session.
   const ready = bases.filter((b) => available(`lossless:${b}`) && sourceUsable(`lossless:${b}`));
-  if (!ready.length) return null;
+  // Every addon mirror may be parked (public gateways come and go) — the
+  // built-in Internet Archive source still has somewhere to look, so an empty
+  // addon pool is not a dead tier.
   const pool = ready;
   const best = bestLosslessBase;
   if (best && pool.includes(best)) pool.sort((a, b) => (a === best ? -1 : b === best ? 1 : 0));
@@ -611,7 +614,9 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
     void warmMirror(found.url);
     const host = /^(https?:\/\/[^/]+)/i.exec(found.url)?.[1];
     if (host) bestLosslessBase = /monochrome\.st$/i.test(host) ? host : (mirroredBase.get(track.id) || host);
-    streamSession.reportSuccess(`lossless:${pool[0]}`);
+    // With every addon mirror parked the winner came from the built-in
+    // Archive source — credit the host that actually answered.
+    streamSession.reportSuccess(`lossless:${pool[0] || host || 'archive.org'}`);
     streamSession.clearMiss(`lossless:${q}`);
     streamSession.remember(key, found, ttlForUrl(found.url));
   }
@@ -666,6 +671,11 @@ async function resolveLosslessVerified(
   let okRuns = 0;
   let errRuns = 0;
   let pendingRuns = 0;
+  // Built-in Internet Archive source: starts on the same clock as the addon
+  // catalogue searches but fails differently (public, session-free, no mirror
+  // gateway). It lands in `shelves` before candidate ordering when it answers;
+  // when it is slow the addon candidates still probe on schedule.
+  const archiveRun = searchArchiveOrgFlac(track, fetch, 4600).catch(() => [] as any[]);
   const runs = catalogues.flatMap((base) => queries.map(async (qq: string) => {
     pendingRuns += 1;
     try {
@@ -681,6 +691,12 @@ async function resolveLosslessVerified(
     Promise.allSettled(runs),
     new Promise((r) => setTimeout(r, GATHER_WALL_MS)),
   ]);
+  // Collect the Archive with whatever budget is left after reserving room for
+  // the stream probes (the part that actually proves playback).
+  const archItems = await withBudget(archiveRun, Math.max(350, remaining() - 1800), [] as any[]);
+  if (Array.isArray(archItems) && archItems.length) {
+    shelves.push({ base: 'https://archive.org', items: archItems });
+  }
   const searches = shelves.slice();
   const catalogueDefinitive = pendingRuns === 0 && errRuns === 0 && okRuns === runs.length;
 
@@ -1093,7 +1109,10 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
   }
   for (const raw of ctx.invidiousInstances.slice(0, 2)) {
     const base = raw.replace(/\/$/, '');
-    jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/trending?region=${ctx.country || 'US'}`));
+    // Probe the capability the resolver actually uses: `videos?local=true`
+    // (instance-proxied audio). `trending` is DB-backed on some instances and
+    // reports healthy-capable hosts as down.
+    jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/videos/aqz-KE-bpKQ?local=true`));
   }
   // A mirror that never answers must not hold the whole check (and the
   // "Checking…" label) open: each probe is already aborted at 3 s, this is the

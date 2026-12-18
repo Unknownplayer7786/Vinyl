@@ -65,7 +65,7 @@ export const DEFAULT_SETTINGS: Settings = {
   losslessInstances: ['https://bitchord-lossless-extension.vercel.app', 'https://bitchord-lossless-extension.vercel.app/c'],
   saavnInstances: ['https://saavn.vercel.app', 'https://saavn.sumit.co'],
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
-  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
+  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://invidious.darkness.services'],
   customProxy: '',
   lyricsEnabled: true,
   lrclibEnabled: true,

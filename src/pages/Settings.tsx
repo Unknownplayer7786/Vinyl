@@ -229,7 +229,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
-        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. FLAC comes from community lossless mirrors — coverage varies by song and mirror, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served).">
+        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. FLAC comes from the built-in Internet Archive (live tapes, bootlegs, netlabels — always on) plus community lossless mirrors you can add below — coverage varies by song and mirror, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served).">
           <Toggle
             checked={s.preferLossless && !s.lowDataMode}
             onChange={(v) => {
@@ -371,7 +371,7 @@ export default function Settings() {
             </div>
           )}
         </div>
-        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)</label><textarea aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line — the Internet Archive is built in and needs no instance)</label><textarea aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea aria-label="JioSaavn instances (ad-free 320kbps audio, one per line)" className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Piped instances (one per line)</label><textarea aria-label="Piped instances (one per line)" className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Invidious instances (one per line)</label><textarea aria-label="Invidious instances (one per line)" className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>

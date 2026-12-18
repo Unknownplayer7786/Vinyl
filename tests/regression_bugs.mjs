@@ -135,6 +135,11 @@ async function wire(page, cloud) {
   await page.route(/\/api\/v1\/videos\//, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ adaptiveFormats: [] }) }));
   await page.route(/\/search\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: PIPED_ITEMS }) }));
   await page.route(/bitchord-lossless-extension/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) }));
+  // The built-in Internet Archive source is real network: without this route
+  // the FLAC tier's timing depends on archive.org's latency and the strict
+  // fallback windows below flake. Empty docs = the tier behaves exactly as
+  // addon-only; source coverage lives in archive_source.test.ts + _live_archive.
+  await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
   await page.route(/\/suggestions\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route(/\/streams\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ relatedStreams: PIPED_ITEMS, audioStreams: [] }) }));
   await page.route(/\/channels\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Artist', relatedStreams: PIPED_ITEMS }) }));

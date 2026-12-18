@@ -842,6 +842,8 @@ console.log('\n── Import (batch 6): pasted CSV really imports, dead Spotify 
     const page = await ctx.newPage();
     // In the real world every public CORS mirror answers 403/429/521 — reproduce
     // that, otherwise the mock mirror would "succeed" and hide the failure path.
+    // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+    await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
     await page.route(/allorigins|corsproxy|codetabs|isomorphic-git|thingproxy|r\.jina\.ai|whateverorigin/, (r) => r.abort());
     await seedLibrary(page, { withTaste: true });
     await openImport(page);

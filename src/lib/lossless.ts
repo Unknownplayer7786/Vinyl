@@ -150,6 +150,12 @@ export function matchLosslessTrack(track: Track, items: any[]): LosslessCandidat
           break;
         }
       }
+      // Internet Archive uploads often credit the uploader, not the
+      // performer: rows flagged `artistFallback` carry a real file name and
+      // duration instead, and those two already prove the recording.
+      if (!artistMatched && item?.artistFallback === true) {
+        artistMatched = true;
+      }
     }
     if (!artistMatched) continue;
 
@@ -362,4 +368,219 @@ export function matchLosslessCandidates(track: Track, items: any[]): LosslessCan
     if (out.length >= 8) break;   // four parallel probes, two rounds
   }
   return out;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Internet Archive (archive.org) — built-in lossless pull source            */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Public, session-free FLAC catalogue: `advancedsearch.php` + `metadata/{id}`
+ * + `/download/{id}/{file}` are plain read-only endpoints with
+ * `Access-Control-Allow-Origin: *`, so the browser reads them directly and the
+ * byte probe below proves the file really is FLAC before the deck sees it.
+ *
+ * The query shape is free-text on purpose: fielded `title:`/`creator:` queries
+ * collapse to zero when the track string is flat ("Artist Title"), while
+ * `mediatype:(audio) AND format:(Flac) AND (<text>)` keeps the right copy
+ * ranked among podcasts and discographies (proven approach, ported from the
+ * BitChord archive-flac module). Coverage is live tapes, bootlegs, netlabels
+ * and transfers the commercial mirrors do not hold — it fails differently from
+ * every other lossless mirror, which is exactly why it is here.
+ */
+export const ARCHIVE_BASE = 'https://archive.org';
+const IA_SEARCH_ROWS = 12;
+const IA_EXPAND_LIMIT = 12;
+const IA_MIN_SECONDS = 20;
+const IA_MAX_SECONDS = 45 * 60;
+const IA_MAX_ROWS = 16;
+const LEADING_TRACK_NUMBER = /^\s*\d{1,3}\s*[-._)\]]*\s+/;
+
+export function iaSearchUrl(text: string, rows = IA_SEARCH_ROWS): string {
+  const q = encodeURIComponent(`mediatype:(audio) AND format:(Flac) AND (${text})`);
+  return `${ARCHIVE_BASE}/advancedsearch.php?q=${q}&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&rows=${rows}&page=1&output=json`;
+}
+
+/**
+ * Fielded variant: phrase-matched title + creator. Free-text alone ranks a
+ * David Bromberg setlist above "So What" because the concert notes mention
+ * Miles Davis — when the Archive's fields are populated, this precision wins;
+ * `searchArchiveOrgFlac` falls back to free-text when it comes back empty.
+ */
+export function iaFieldedSearchUrl(title: string, artist: string, rows = IA_SEARCH_ROWS): string {
+  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const parts = [`title:("${esc(title)}")`];
+  if (artist) parts.push(`creator:("${esc(artist)}")`);
+  const q = encodeURIComponent(`mediatype:(audio) AND format:(Flac) AND ${parts.join(' AND ')}`);
+  return `${ARCHIVE_BASE}/advancedsearch.php?q=${q}&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&rows=${rows}&page=1&output=json`;
+}
+
+/** "01 - One More Time.flac" → "One More Time"; folders and underscores too. */
+export function iaTitleFromFilename(name: string): string {
+  let title = String(name || '')
+    .replace(/\.flac$/i, '')
+    .replace(/_/g, ' ');
+  // Strip a leading folder the ripper left in the name BEFORE the track
+  // number, otherwise "album/03. Song" keeps its number anchor at position 0.
+  const slash = title.lastIndexOf('/');
+  if (slash >= 0) title = title.slice(slash + 1);
+  title = title.replace(LEADING_TRACK_NUMBER, '').trim();
+  if (!title) title = String(name || '').replace(/\.flac$/i, '').trim();
+  return title;
+}
+
+/** IA file lengths are seconds ("225.53"); anything unparseable is 0. */
+export function iaSeconds(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n);
+}
+
+export function iaArtistOf(doc: any, meta: any): string {
+  let raw = doc?.creator ?? meta?.creator ?? '';
+  if (Array.isArray(raw)) raw = raw[0] ?? '';
+  return String(raw ?? '').trim();
+}
+
+export function iaDownloadUrl(identifier: string, filename: string): string {
+  const dir = encodeURIComponent(identifier);
+  const file = String(filename).split('/').map(encodeURIComponent).join('/');
+  return `${ARCHIVE_BASE}/download/${dir}/${file}`;
+}
+
+/**
+ * One item's file listing → matcher-shaped rows. Pure: the duration window,
+ * spectrogram/dupe filters and filename cleanup are all unit-testable
+ * without a network. When the track's duration is known, rows are ordered by
+ * how close each file's length is, so an album's other tracks never probe
+ * before the matching one.
+ */
+export function iaRowsFromMetadata(doc: any, payload: any, wantDuration = 0): any[] {
+  const identifier = String(doc?.identifier || '').trim();
+  if (!identifier) return [];
+  const files = Array.isArray(payload?.files) ? payload.files : [];
+  const meta = payload?.metadata || {};
+  const album = String(doc?.title || meta.title || '').trim();
+  // Prefer real music fields; `creator` on the Archive is frequently the
+  // uploader's handle, so rows carry `artistFallback` and the matcher treats a
+  // credit mismatch as non-fatal — title + duration already prove the copy.
+  const artist = String(meta.artist || meta.album_artist || iaArtistOf(doc, meta) || '').trim();
+  const rows: any[] = [];
+  const seen = new Set<string>();
+  for (const file of files) {
+    const name = String(file?.name || '');
+    if (!/\.flac$/i.test(name)) continue;
+    if (/^(__|spectrogram)/i.test(name)) continue;
+    const length = iaSeconds(file?.length);
+    if (!length || length < IA_MIN_SECONDS || length > IA_MAX_SECONDS) continue;
+    const title = iaTitleFromFilename(name);
+    if (!title) continue;
+    const id = `${identifier}|${name}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      id,
+      title,
+      artist,
+      album,
+      duration: length,
+      format: 'flac',
+      audioQuality: 'LOSSLESS',
+      artistFallback: true,
+      url: iaDownloadUrl(identifier, name),
+    });
+    if (rows.length >= 4) break; // one item's worth — the other items get their own slots
+  }
+  if (wantDuration > 0) {
+    rows.sort((a, b) => Math.abs(a.duration - wantDuration) - Math.abs(b.duration - wantDuration));
+  }
+  return rows;
+}
+
+/**
+ * Search archive.org for FLAC rows shaped for `matchLosslessTrack`.
+ * Bounded by `deadlineMs`: one free-text search (plus a bare-title retry when
+ * the precise query finds nothing), then a parallel metadata fan-out over the
+ * top items. Any failure is an empty list — the addon mirrors race alongside
+ * and never wait on this.
+ */
+export async function searchArchiveOrgFlac(
+  track: Track,
+  fetchImpl: typeof fetch = fetch,
+  deadlineMs = 4200,
+): Promise<any[]> {
+  const variants = losslessQueryVariants(track);
+  if (!variants.length) return [];
+  const started = Date.now();
+  const left = () => Math.max(500, deadlineMs - (Date.now() - started));
+  const getJson = async (url: string, cap: number) => {
+    const res = await fetchImpl(url, {
+      signal: AbortSignal.timeout(Math.min(left(), cap)),
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) throw new Error(`archive http ${res.status}`);
+    return res.json();
+  };
+  try {
+    const wantTitle = coreTitle(stripArtistPrefix(track.title || '', track.artist || ''));
+    const primaryArtist = splitArtistCredits(track.artist || '')[0] || '';
+    // Three probes in ONE parallel round — each finds a different upload
+    // shape, and a miss on any of them costs nothing but a wasted request:
+    //   1. title+creator  → single-track uploads with proper credits
+    //   2. title only     → single-track uploads crediting an uploader handle
+    //   3. free text      → setlists/descriptions that name the track
+    const probes: Promise<any[]>[] = [];
+    if (wantTitle) {
+      probes.push(
+        getJson(iaFieldedSearchUrl(wantTitle, primaryArtist), 3500)
+          .then((p) => p?.response?.docs || [])
+          .catch(() => []),
+      );
+      if (primaryArtist) {
+        probes.push(
+          getJson(iaFieldedSearchUrl(wantTitle, ''), 3500)
+            .then((p) => p?.response?.docs || [])
+            .catch(() => []),
+        );
+      }
+    }
+    probes.push(
+      getJson(iaSearchUrl(variants[0]), 4000)
+        .then((p) => p?.response?.docs || [])
+        .catch(() => []),
+    );
+    const found = await Promise.all(probes);
+    const docs: any[] = [];
+    const seenDoc = new Set<string>();
+    for (const list of found) {
+      for (const doc of list) {
+        const id = String(doc?.identifier || '');
+        if (!id || seenDoc.has(id)) continue;
+        seenDoc.add(id);
+        docs.push(doc);
+      }
+    }
+    if (!docs.length) return [];
+    const want = Number(track.duration) || 0;
+    // Expand EVERY surfaced item (parallel, bounded) so a right answer sitting
+    // at relevance rank 7 is not starved by four expansion slots.
+    const lists = await Promise.all(
+      docs.slice(0, IA_EXPAND_LIMIT).map(async (doc) => {
+        try {
+          const payload = await getJson(
+            `${ARCHIVE_BASE}/metadata/${encodeURIComponent(String(doc?.identifier || ''))}`,
+            3000,
+          );
+          return iaRowsFromMetadata(doc, payload, want);
+        } catch {
+          return []; // one slow item costs its rows, not the search
+        }
+      }),
+    );
+    return lists.flat().slice(0, IA_MAX_ROWS);
+  } catch {
+    return [];
+  } finally {
+    void started;
+  }
 }

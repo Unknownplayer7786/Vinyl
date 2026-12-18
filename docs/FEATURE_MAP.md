@@ -4,7 +4,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 
 | YumaPlayer (Android) | Vinyl (Web) | Notes |
 | --- | --- | --- |
-| YouTube Music catalog search | ✅ Piped / Invidious search (songs, albums, artists, playlists, videos) | Public instances; configurable in Settings |
+| YouTube Music catalog search | ✅ Piped / Invidious search (songs, albums, artists, playlists, videos) | Public instances; configurable in Settings. Ad-free direct audio first: verified instance `invidious.darkness.services` (`local=true` proxied M4A, CORS `*`) joins the Piped pair; the YT Music YouTube IFrame is last-resort only |
 | Spotify catalog / Daily Mixes | ✅ Local taste-mapped Daily Mixes + Discover Weekly (For You) | Spotify OAuth not portable; mixes built from a local taste profile + YouTube catalog |
 | Personalized recommendations / taste | ✅ Local taste engine (genres, artists, energy, time-of-day, novelty, half-life decay) | No account; learned from plays/likes/skips/searches |
 | Time-of-day bar (Home) | ✅ 16 categories, learned 24-hour shape, follows your routine ±2 h, honest confidence | Each chip is a **queue**, not a song: your tracks in that category ranked by taste, topped up from searches seeded with your own tracks. Only categories you own music in are offered (the row is padded with best-fit ones only when your library covers fewer than three). Per-chip shuffle and ✕ with undo; keyboard reachable |
@@ -13,7 +13,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Moods & genres grid (Home) | ✅ All 16 categories, ordered for THIS hour from your own history; "now" badge on the ones you actually play at this time | A tile plays a queue (your tracks first, hour-fit ranked, then similar), says how many of yours it holds and when it peaks; unowned categories sort last and admit "New to you". Section is **tiles-only** — the old playlist/mix card row under the tiles was removed (two layers confused the flow); suggestions live on For You. Ownership = played/liked/saved/offline/local — never the feed's catalogue cache |
 | New-release radar / follow artists | ✅ Follow artists + background auto-sync → New drops feed | Diffs new uploads vs. seen; optional notifications |
 | Playlist sync (remote additions) | ✅ Mirror remote playlists with auto-sync | Pulls newly added tracks into the local playlist + drops feed |
-| Qobuz / QBDLX lossless FLAC | ⚠️ Local FLAC + direct streams | Browser cannot use Qobuz credentials; local FLAC playback supported |
+| Qobuz / QBDLX lossless FLAC | ✅ Lossless FLAC tier: built-in Internet Archive source + community lossless addon mirrors + local FLAC | Browser cannot use Qobuz credentials directly. The Archive is session-free with `ACAO: *` — advancedsearch → metadata fan-out → download URL, and every winner is byte-probed (`fLaC` magic) before it plays; addon mirrors race alongside and the pool may be empty without killing the tier |
 | Dual-deck continuous crossfade | ✅ Web Audio dual-deck crossfade + YouTube volume crossfade | True overlap for direct/local audio; volume fade for iframe |
 | Smart Automix / DJ transitions | ✅ Automix (related tracks) + crossfade | BPM / energy-cliff DSP not feasible in static web |
 | N+1 prefetching | ✅ Next-track stream prefetch | |

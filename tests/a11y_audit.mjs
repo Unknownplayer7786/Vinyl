@@ -129,6 +129,8 @@ for (const engine of ENGINES) {
       set('liked', ['yt:a0']); set('stats', {}); set('queue', { ids: [], index: 0 });
     });
     const page = await ctx.newPage();
+    // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+    await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
     await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
     await page.route(/piped|invidious|jiosaavn|saavn|lrclib|sponsor|musicbrainz/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
     await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
