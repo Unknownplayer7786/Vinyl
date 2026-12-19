@@ -1123,6 +1123,15 @@ class PlayerController {
       exclude,
       limit: minUpcoming - upcoming,
       hideExplicit: snap.settings.hideExplicit,
+      // Flow Engine signals: sessions/transitions learn from history, the
+      // taste ensemble from profile inputs — all from the same snapshot.
+      history: snap.history,
+      stats: snap.stats,
+      liked: snap.liked,
+      searchHistory: snap.searchHistory,
+      following: snap.following,
+      playlists: snap.playlists,
+      settings: snap.settings,
     });
     if (batch.length) this.addToQueue(batch, 'append');
   }
