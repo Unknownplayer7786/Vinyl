@@ -45,3 +45,40 @@ Linux). The MCP stacks add what emulation cannot: the **native shells** —
 window management on Windows, real iOS simulator/Safari chrome, Android
 system integration (notifications, media keys, back gesture, PWA install
 state).
+
+## Execution log (2026-12-19)
+
+### Linux — executed here, fully green
+- **Playwright matrix** (`tests/matrix_full.mjs`): 3 engines × 11 devices ×
+  31 cells — **1023/1023** on the shipped build; CI Daily Health +
+  Deploy runs on `0e86cc7` both **success**.
+- **Chrome DevTools MCP** (`chrome-devtools-mcp` + `tests/_stress_a.mjs`):
+  **11/11** — route sweep console/network clean, storage 22.2 KB / 14 keys,
+  24-route heap soak 5.1 → 7.5 MB, vitals LCP 906–1201 ms, CLS 0.00–0.02.
+- **Lighthouse**: Accessibility **100**, SEO **100**, Agentic Browsing
+  **100**, Best Practices 96 (the one deduction is upstream CORS noise the
+  app already classifies as environmental).
+
+### Android — MCP stack validated; device layer blocked by this host
+- SDK installed (`cmdline-tools`, `platform-tools`, `emulator`,
+  `system-images;android-34;google_apis;x86_64`), AVD **`vinyl_test`**
+  created, Java 21 toolchain working.
+- **Android-MCP server runs end-to-end**: `uvx --python 3.13 android-mcp`
+  initializes and enumerates all **14 tools** (Snapshot, Click, Swipe, Type,
+  WaitForElement, Notifications, …) through our generic MCP stdio client.
+- Emulator **cannot complete a boot on this host**: no `/dev/kvm` (TCG
+  software emulation only) and the container has **2 GB RAM**. Three boot
+  attempts showed the same ceiling — kernel/init/apexd/zygote reach
+  `running` and adbd comes up, but `system_server` never finishes before
+  the host is exhausted (guest 1024–1536 MB + TCG overhead > physical
+  RAM; `sys.boot_completed` never set, screencap/pm/am time out).
+- **What unblocks it (either):**
+  1. a KVM-capable host with ≥ 4 GB RAM (`emulator -accel on` boots in
+     ~2 min, then `android-mcp` drives the PWA directly), or
+  2. the user's real phone on the same network:
+     `adb tcpip 5555` → `android-mcp --wifi <host-ip>` — the no-emulator
+     path this plan was written for.
+
+### Windows / iOS — documented-only on this host (as planned)
+Windows-MCP requires a Windows host and mobile-mcp a macOS host; their
+client configs and coverage live in the plan above and run on those hosts.
