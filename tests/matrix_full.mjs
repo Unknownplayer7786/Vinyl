@@ -196,7 +196,17 @@ const openFullPlayer = async (page) => {
   }
   await page.waitForSelector('.full-player.open', { timeout: 15000 });
   await page.waitForSelector('.fp-tabs button', { timeout: 15000 }).catch(() => {});
-  await page.waitForTimeout(250);
+  // Wait for the sheet's --sheet-p transition to actually settle before
+  // hit-testing anything inside it. WebKit can stall a reversing transition
+  // on a fast close→reopen (the app repairs it after the transition window);
+  // sampling mid-flight finds the sheet still translated off-screen.
+  await page
+    .waitForFunction(() => {
+      const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-p'));
+      return Number.isFinite(v) && v > 0.95;
+    }, { timeout: 5000 })
+    .catch(() => {});
+  await page.waitForTimeout(150);
 };
 
 /** The control a user can actually touch in this layout (phone bars hide some). */
@@ -240,7 +250,14 @@ const setRange = async (page, selector, value) => {
   }, value).catch(() => null);
   if (applied !== null && Math.abs(applied - Number(value)) < 2) {
     await page.waitForTimeout(150);
-    return true;
+    // A controlled input can snap back if the synthetic event was not
+    // processed (WebKit has been slower to take programmatic input events
+    // than Chromium/Firefox). Confirm the value actually stuck before
+    // trusting it — otherwise fall through to a trusted mouse click.
+    const stuck = await handle
+      .evaluate((el, v) => Math.abs(Number(el.value) - Number(v)) < 2, Number(value))
+      .catch(() => false);
+    if (stuck) return true;
   }
   const box = await handle.boundingBox();
   const max = await handle.evaluate((el) => Number(el.max) || 100);
@@ -466,12 +483,35 @@ cell('player transport (all controls, both directions)', async ({ page }) => {
   await page.waitForTimeout(1000);
   if ((await title()) === t0) throw new Error('next changed nothing');
   if (!(await page.locator('.full-player.open').count())) await openFullPlayer(page);
-  const fpPrev = (await visibleControl(page, '.full-player button[aria-label="Previous"]'))
-    || (await visibleControl(page, '.pb-controls button[aria-label="Previous"]'));
+  // The full player re-renders when the track changes, and WebKit can still
+  // be mid-mount when we look (the already-open path has no waitForSelector).
+  // Poll for a hit-testable Previous instead of sampling once — a single
+  // sample raced on WebKit in the nightly matrix (pass/fail on identical runs).
+  let fpPrev = null;
+  const prevUntil = Date.now() + 6000;
+  while (Date.now() < prevUntil) {
+    fpPrev = (await visibleControl(page, '.full-player button[aria-label="Previous"]'))
+      || (await visibleControl(page, '.pb-controls button[aria-label="Previous"]'));
+    if (fpPrev) break;
+    await page.waitForTimeout(200);
+  }
   if (!fpPrev) throw new Error('Previous is unreachable in the full player');
   await fpPrev.click();
   await page.waitForTimeout(1000);
-  const back = await title();
+  let back = await title();
+  // Spotify-style prev: once the track is more than 3s in, the first press
+  // restarts it (controller.prev → seek(0)) instead of stepping back. On a
+  // slow engine the track is routinely past 3s by the time we click, so a
+  // single press legitimately stays on the same track — press again (now at
+  // <3s) to take the actual previous track.
+  for (let attempt = 0; back !== t0 && attempt < 2; attempt++) {
+    const again = (await visibleControl(page, '.full-player button[aria-label="Previous"]'))
+      || (await visibleControl(page, '.pb-controls button[aria-label="Previous"]'));
+    if (!again) break;
+    await again.click();
+    await page.waitForTimeout(1000);
+    back = await title();
+  }
   if (back !== t0) throw new Error(`previous did not return to the same track (${t0} → ${back})`);
   if (await page.locator('.full-player.open').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(400); }
 
@@ -1207,24 +1247,39 @@ cell('reflow across viewports', async ({ page }) => {
     content.scrollTop = content.scrollHeight;
     void content.offsetHeight;
     content.style.scrollBehavior = prev;
-    const br = bar.getBoundingClientRect();
+    // Measure entirely in LAYOUT space. After setViewportSize, WebKit keeps a
+    // stale visual-viewport scale (innerWidth/visualViewport and every
+    // position:fixed rect — including the bar's — come back scrambled, e.g.
+    // barTop=-55 at a 360x803 layout, while documentElement still reports the
+    // true viewport). Chromium/Firefox keep the two in sync; comparing layout
+    // content rects against a visual-space bar rect produces false "element
+    // under the bar" failures. The bar's layout box (offsetHeight + its CSS
+    // bottom inset against documentElement.clientHeight) is correct everywhere.
+    const de = document.documentElement;
+    const barCs = getComputedStyle(bar);
+    const barH = bar.offsetHeight;
+    const barTop = de.clientHeight - (parseFloat(barCs.bottom) || 0) - barH;
     let under = 0;
     const underList = [];
     for (const el of content.querySelectorAll('section, .card, .track-row, .section-head, .btn, h1, h2, h3')) {
       const r = el.getBoundingClientRect();
-      if (r.height < 4 || r.top > innerHeight) continue;
-      if (r.bottom > br.top + 2) {
+      if (r.height < 4 || r.top > de.clientHeight) continue;
+      if (r.bottom > barTop + 2) {
         under += 1;
         if (underList.length < 6) underList.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}@${Math.round(r.top)}-${Math.round(r.bottom)}`);
       }
     }
     const playing = Boolean(document.querySelector('.pb-center .play-btn[aria-label="Pause"]'));
     return {
-      overflow: document.documentElement.scrollWidth - innerWidth,
+      // body.scrollWidth, not documentElement.scrollWidth: WebKit's
+      // documentElement reports the stale visual-viewport width (881 for a
+      // 1280 layout) after setViewportSize, which fabricates overflow that
+      // body's content-box measurement never sees.
+      overflow: document.body.scrollWidth - de.clientWidth,
       under,
       underList,
-      barH: Math.round(br.height),
-      barTop: Math.round(br.top),
+      barH: Math.round(barH),
+      barTop: Math.round(barTop),
       pad: parseFloat(getComputedStyle(content).paddingBottom) || 0,
       scrollH: content.scrollHeight,
       clientH: content.clientHeight,

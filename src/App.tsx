@@ -198,13 +198,33 @@ export default function App() {
 
   // Sheet progress drives the backdrop recession, the scrim and the sheet
   // position from one interpolated value (also updated live while dragging).
+  const sheetRepairRef = useRef<number | null>(null);
   useEffect(() => {
     const root = document.documentElement;
     const canRegister = typeof CSS !== 'undefined' && typeof (CSS as any).registerProperty === 'function';
     root.dataset.sheetFallback = canRegister ? 'false' : 'true';
     delete root.dataset.sheetDragging;
     root.dataset.fullPlayer = ui.fullPlayerOpen ? 'true' : 'false';
-    root.style.setProperty('--sheet-p', ui.fullPlayerOpen ? '1' : '0');
+    const target = ui.fullPlayerOpen ? 1 : 0;
+    root.style.setProperty('--sheet-p', String(target));
+    // WebKit can stall a reversing @property transition: a close followed by a
+    // fast reopen left the inline style at 1 while the computed value stayed
+    // at 0 — sheet visually closed, state open, invisible full-screen scrim
+    // swallowing every tap. Re-check once the .5s transition window has
+    // passed and hard-set the value (transition suppressed for one flush) if
+    // it never moved. Browsers whose transition is healthy see no change.
+    if (sheetRepairRef.current != null) clearTimeout(sheetRepairRef.current);
+    sheetRepairRef.current = window.setTimeout(() => {
+      sheetRepairRef.current = null;
+      const now = parseFloat(getComputedStyle(root).getPropertyValue('--sheet-p'));
+      if (Number.isFinite(now) && Math.abs(now - target) > 0.02) {
+        root.style.transition = 'none';
+        root.style.setProperty('--sheet-p', String(target));
+        void document.body.offsetHeight;
+        root.style.transition = '';
+      }
+    }, 580);
+    return () => { if (sheetRepairRef.current != null) { clearTimeout(sheetRepairRef.current); sheetRepairRef.current = null; } };
   }, [ui.fullPlayerOpen]);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
