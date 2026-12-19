@@ -875,7 +875,38 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
   return found;
 }
 
-export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
+/**
+ * Codec preference for direct adaptive streams — the same ordering Yuma's
+ * PlaybackFormatSelector uses (opus > AAC > other), with lossless first to
+ * match Vinyl's standing tier rule. `audio/webm` without a codec string is
+ * treated as Opus because YouTube's WebM audio adaptive format always is.
+ */
+export function codecRank(mime: string): number {
+  const m = (mime || '').toLowerCase();
+  if (!m) return 0;
+  if (m.includes('flac')) return 4;
+  if (m.includes('opus') || m.startsWith('audio/webm')) return 3;
+  if (m.includes('mp4a') || m.includes('aac') || m.startsWith('audio/mp4')) return 2;
+  if (m.startsWith('audio/')) return 1;
+  return 0;
+}
+
+/**
+ * Rejects teaser/preview renditions the way Yuma does: when we know the real
+ * track length (>= 90s), a stream whose size/bandwidth implies less than 90%
+ * of that length is a preview, not the song. Streams without size metadata
+ * pass (a whole-track googlevideo URL is the norm on this tier).
+ */
+export function isLikelyPreviewStream(stream: { contentLength?: number | string; bitrate?: number | string }, expectedDurationSec: number): boolean {
+  if (!(expectedDurationSec >= 90)) return false;
+  const bytes = Number(stream.contentLength) || 0;
+  const bps = Number(stream.bitrate) || 0;
+  if (bytes <= 0 || bps <= 0) return false;
+  const estSec = (bytes * 8) / bps;
+  return estSec > 0 && estSec < expectedDurationSec * 0.9;
+}
+
+export async function resolveStream(videoId: string, durationSec = 0): Promise<ResolvedStream | null> {
   if (!videoId) return null;
   const key = `stream:${videoId}:${ctx.lowDataMode ? 'low' : 'hi'}`;
   const hit = streamSession.recall<ResolvedStream>(key);
@@ -883,12 +914,21 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   const timeout = ctx.customProxy ? 4000 : 1800;
   const nonCorsInvidious = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
   const attempts: Promise<ResolvedStream>[] = [];
+  const rankOf = (a: any) => codecRank(String(a.mimeType || a.type || ''));
   const sortByMode = (a: any, b: any) => {
     const ba = Number(a.bitrate) || 0;
     const bb = Number(b.bitrate) || 0;
-    if (ctx.lowDataMode) return Math.abs(ba - 64000) - Math.abs(bb - 64000);
+    if (ctx.lowDataMode) {
+      const prox = Math.abs(ba - 64000) - Math.abs(bb - 64000);
+      if (prox) return prox;
+    }
+    // Opus (and FLAC, if a mirror ever serves it) before AAC at equal class,
+    // then the existing bitrate ordering inside each class.
+    const rank = rankOf(b) - rankOf(a);
+    if (rank) return rank;
     return bb - ba;
   };
+  const notPreview = (a: any) => !isLikelyPreviewStream(a, durationSec);
   for (const rawBase of ctx.pipedInstances) {
     const base = rawBase.replace(/\/$/, '');
     if (!base || (!ctx.customProxy && (!available(`stream:${base}`) || !sourceUsable(`stream:${base}`)))) continue;
@@ -903,7 +943,7 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
         classifySourceError(`stream:${base}`, e);
         throw e;
       }
-      const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4'));
+      const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4') && notPreview(a));
       if (!aud.length) throw new Error('no audio');
       aud.sort(sortByMode);
       const best = aud[0];
@@ -925,7 +965,7 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
       }
       const aud = (data.adaptiveFormats || []).filter((a: any) => {
         const mime = (a.type || 'audio/mp4').split(';')[0];
-        return (a.type || '').startsWith('audio') && a.url && canPlayMime(mime);
+        return (a.type || '').startsWith('audio') && a.url && canPlayMime(mime) && notPreview(a);
       });
       if (!aud.length) throw new Error('no audio');
       aud.sort(sortByMode);
@@ -1191,7 +1231,7 @@ async function resolveDirectAudioInternal(
   // audio fetch starts on an already-open connection (first-play buffering).
   if (wantLossless) void probeLosslessMirrors(track);
   const saavnP = opts?.skipSaavn ? Promise.resolve(null) : resolveSaavnStream(track, forceCompactSaavn);
-  const ytStreamP = vid && !opts?.skipPiped ? resolveStream(vid) : Promise.resolve(null);
+  const ytStreamP = vid && !opts?.skipPiped ? resolveStream(vid, Math.round(track.duration || 0)) : Promise.resolve(null);
   // Never leave an unhandled rejection behind when we return from an earlier tier.
   losslessP.catch(() => null);
   saavnP.catch(() => null);

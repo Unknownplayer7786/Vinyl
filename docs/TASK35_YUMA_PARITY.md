@@ -60,8 +60,52 @@ Local clone for reference: `/home/user/platform-mcp/YumaPlayer`.
 
 Sequencing: **ship the pending WebKit/daily-health fix train first** (matrix →
 commit → push → CI → dispatch), then batches 1→6, each with unit+e2e+matrix
-gates. Tile-state details (home/search click vs play) verified against batch 2
-press-state work.
+gates.
+
+### Implemented (batch status, all in the batch-A commit train)
+- **1 lyrics** — rAF display-rate clock + memoized `LineRow` (only the active
+  row re-renders per frame); `[offset:±ms]` applied to lines+words; LRCLIB
+  search candidates validated (`normalizeLyricQuery` / `lyricCandidateMatches`:
+  title + artist-token + ±3s duration, exact title+duration fingerprint
+  bypass); unvalidated hits fall through to lyrics.ovh; translate/romaji
+  writes are generation-guarded against cross-track races. +7 unit tests.
+- **2 skip/load** — `useDelayedFlag(300ms)` spinner debounce on PlayerBar ×2,
+  FullPlayer `.fp-play`, VinylTurntable (disc + tonearm follow the delayed
+  flag); Artwork preload-then-commit (old art stays until the new image has
+  decoded — no blank flash on rapid skips); audio handover = 60ms equal-power
+  ramp for manual skips (was a hard cut) with old-deck unload deferred
+  `rampSec+100ms`; press-DOWN is now 60ms material ease while release keeps
+  the `.28s` spring (asymmetric like Yuma).
+- **3 opus** — `codecRank` (flac 4 > opus/webm 3 > aac 2 > other 1) sorts
+  Piped/Invidious audioStreams, `isLikelyPreviewStream` drops teaser
+  renditions (≥90s tracks, <90% length by size/bandwidth), duration threaded
+  from `resolveTrackInternal`. +7 unit tests.
+- **4 glass/tiles** — gradient hairline border (`--glass-stroke`: white .20 →
+  black .08, light/pure-black variants) on all glass surfaces via border-box
+  background layer (keeps radii, no border-image); TrackCard gains the
+  **now-playing state** (accent ring + accent title + Pause icon + toggle
+  semantics + dynamic aria) matching `.track-row.playing`.
+- **6 probe** — `tests/smoothness_probe.mjs`: lyrics frame p95/long-tasks,
+  skip latency, rapid-skip spinner sightings → `SMOOTHNESS_OK`.
+
+### Tile-state map (audited)
+| Surface | click | hover | press | current/playing | other |
+|---|---|---|---|---|---|
+| TrackCard (home/search grids) | plays (current → toggle) | lift −6px, art zoom, `.card-play` reveal (always on touch) | scale .96/60ms | accent ring + Pause icon (NEW) | right-click menu; Enter/Space; prefetch on hover/focus |
+| TrackRow (lists/queue) | plays | bg + actions reveal | scale .96 | `.playing` accent bg/title, num→speaker icon | long-press menu (mobile), actions stop-propagation |
+| SuggestionCard (search) | opens detail | lift + play reveal | scale .96 | n/a (mixes) | inline play/save actions |
+| MoodGrid tiles | plays hero / navigates query | bar + emoji states | scale .96 | n/a | section tiles-only (task 30) |
+| `.card-play` FAB | plays current tile | scale 1.09 | — | swaps to Pause | aria-label flips Play/Pause |
+
+### Decoder/resampler (web-applicable conclusions)
+Yuma owns its decoder stack (native FLAC, Kopus Opus, 24-bit PCM packing,
+device-rate resampler). On the web the browser IS the decoder; Vinyl
+controls: **selection** (opus-first + preview guard + lossless-first tiers),
+**graph** (Web Audio preamp → EQ → leveller → master → analyser, suspend when
+idle, direct decks on iOS to avoid an extra resample stage + battery drain),
+**transitions** (dual decks, equal-power ramps), **prefetch** (N+1 via
+`prefetchNext`, `settings.prefetch`). Nothing further to port — the parity
+levers are all above.
 
 ## 3. Standing gates (unchanged)
 tsc → vitest → build → e2e battery → full 3-engine matrix → push → CI →

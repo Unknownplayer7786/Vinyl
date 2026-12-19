@@ -24,6 +24,36 @@ function renderKaraokeLine(line: LyricLine, time: number, isActive: boolean) {
   });
 }
 
+/**
+ * One lyric row, memoized so the display-rate clock below re-renders only the
+ * ACTIVE line: karaoke percentages are passed only for that row, everything
+ * else keeps primitive/stable props (past/future rows literally render the
+ * same tree every frame).
+ */
+const LineRow = React.memo(function LineRow({
+  line, state, karaokeTime, activeRef, romajiText, transText, onSeek,
+}: {
+  line: LyricLine;
+  state: 'active' | 'past' | 'future';
+  karaokeTime: number;
+  activeRef: { current: HTMLDivElement | null };
+  romajiText?: string;
+  transText?: string;
+  onSeek: (t: number) => void;
+}) {
+  return (
+    <div
+      ref={state === 'active' ? activeRef : undefined}
+      className={`lyric-line ${state === 'active' ? 'active' : state === 'past' ? 'past' : ''}`}
+      onClick={() => onSeek(line.time)}
+    >
+      {renderKaraokeLine(line, karaokeTime, state === 'active')}
+      {romajiText ? <div className="lyric-romaji">{romajiText}</div> : null}
+      {transText ? <div className="lyric-trans">{transText}</div> : null}
+    </div>
+  );
+});
+
 export default function LyricsPanel({ track, time, active: visible = true }: { track: Track | null; time: number; active?: boolean }) {
   const settings = useSettings();
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
@@ -33,6 +63,13 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
   const activeRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const userScrollUntilRef = useRef<number>(0);
+  // Display-rate clock: the controller only publishes `time` at 4 Hz, which
+  // makes karaoke words, line switches and scroll starts visibly step. The
+  // baseline below is re-anchored on every published tick (and on seeks), and
+  // a rAF loop interpolates between anchors while the panel is on screen.
+  const [smoothTime, setSmoothTime] = useState(time);
+  const timeBaseRef = useRef({ t: time, at: performance.now() });
+  const fetchGenRef = useRef(0);
   // Bumped when a transient miss (rate-limited / offline) should be retried.
   const [retryToken, setRetryToken] = useState(0);
 
@@ -41,6 +78,9 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     userScrollUntilRef.current = 0;
+    // In-flight translate/romaji lookups from the PREVIOUS track must not
+    // land in the fresh maps (stale line index + new lyrics = wrong text).
+    fetchGenRef.current += 1;
     setLoading(true); setTrans({}); setRomaji({});
     fetchLyrics(track, { lrclib: settings.lrclibEnabled, force: retryToken > 0 })
       .then((l) => {
@@ -85,6 +125,29 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     });
   }, [lyrics, track?.id, track?.duration]);
 
+  // Re-anchor the clock whenever the published time changes (seek, pause,
+  // track swap): the next interpolation starts from exactly this value.
+  useEffect(() => {
+    timeBaseRef.current = { t: time, at: performance.now() };
+    setSmoothTime(time);
+  }, [time]);
+
+  // Interpolate at display rate while the panel is visible. Reduced-motion
+  // users keep the published 4 Hz value (no animation work at all).
+  useEffect(() => {
+    if (!visible || !settings.animations || !timedLines.length) return;
+    let raf = 0;
+    const tick = () => {
+      const base = timeBaseRef.current;
+      const playing = player.getSnapshot().playing;
+      const next = playing ? base.t + (performance.now() - base.at) / 1000 : base.t;
+      setSmoothTime((prev) => (Math.abs(prev - next) < 0.001 ? prev : next));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [visible, settings.animations, time, timedLines.length]);
+
   // Pause auto-scroll briefly when the user manually drags/wheels the lyrics container
   useEffect(() => {
     const box = wrapRef.current?.closest('.fp-tab-body') as HTMLElement | null;
@@ -98,7 +161,7 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     };
   }, [lyrics]);
 
-  const active = timedLines.length ? activeLineIndex(timedLines, time) : -1;
+  const active = timedLines.length ? activeLineIndex(timedLines, smoothTime) : -1;
 
   useEffect(() => {
     // Scroll ONLY the panel's own .fp-tab-body container using exact bounding-rect
@@ -150,17 +213,28 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
     if (!lyrics || active < 0) return;
     const line = timedLines[active];
     if (!line) return;
+    const gen = fetchGenRef.current;
     if (settings.translationEnabled && !trans[active]) {
-      translateText(line.text, settings.translationLang).then((t) => setTrans((m) => ({ ...m, [active]: t })));
+      translateText(line.text, settings.translationLang).then((t) => {
+        if (gen === fetchGenRef.current) setTrans((m) => ({ ...m, [active]: t }));
+      });
     }
     if (settings.romajiEnabled && !romaji[active]) {
-      toRomaji(line.text).then((r) => { if (r) setRomaji((m) => ({ ...m, [active]: r })); });
+      toRomaji(line.text).then((r) => {
+        if (r && gen === fetchGenRef.current) setRomaji((m) => ({ ...m, [active]: r }));
+      });
     }
   }, [active, timedLines, settings.translationEnabled, settings.romajiEnabled]);
+
+  const seekLine = React.useCallback((t: number) => {
+    userScrollUntilRef.current = 0;
+    player.seek(t);
+  }, []);
 
   const shareCard = () => {
     if (!lyrics || !track) return;
     const line = timedLines[active]?.text || lyrics.plain.split('\n')[0] || track.title;
+    void smoothTime; // (active was derived from the display-rate clock)
     const canvas = document.createElement('canvas');
     canvas.width = 1080; canvas.height = 1080;
     const ctx = canvas.getContext('2d');
@@ -235,19 +309,16 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
       {timedLines.length ? (
         <div className="lyrics">
           {timedLines.map((l, i) => (
-            <div
-              key={i}
-              ref={i === active ? activeRef : undefined}
-              className={`lyric-line ${i === active ? 'active' : i < active ? 'past' : ''}`}
-              onClick={() => {
-                userScrollUntilRef.current = 0;
-                player.seek(l.time);
-              }}
-            >
-              {renderKaraokeLine(l, time, i === active)}
-              {settings.romajiEnabled && romaji[i] && <div className="lyric-romaji">{romaji[i]}</div>}
-              {settings.translationEnabled && trans[i] && <div className="lyric-trans">{trans[i]}</div>}
-            </div>
+            <LineRow
+              key={`${track?.id}:${i}`}
+              line={l}
+              state={i === active ? 'active' : i < active ? 'past' : 'future'}
+              karaokeTime={i === active ? smoothTime : 0}
+              activeRef={activeRef}
+              romajiText={settings.romajiEnabled ? romaji[i] : undefined}
+              transText={settings.translationEnabled ? trans[i] : undefined}
+              onSeek={seekLine}
+            />
           ))}
         </div>
       ) : (

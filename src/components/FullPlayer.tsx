@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, MoreHorizontal, Loader2, ListMusic, Users } from 'lucide-react';
+import { useDelayedFlag } from '../lib/useDelayedFlag';
 import { usePlayer, player } from '../player/controller';
 import { useLibrary, library, useSettings } from '../state/library';
 import { useUI } from '../state/ui';
@@ -16,6 +17,7 @@ import WaveformBar from './WaveformBar';
 
 export default function FullPlayer() {
   const snap = usePlayer();
+  const showSpin = useDelayedFlag(!!snap.loading, 300);
   const lib = useLibrary();
   const settings = useSettings();
   const ui = useUI();
@@ -261,12 +263,12 @@ export default function FullPlayer() {
             <button className={`icon-btn ${snap.shuffle ? 'active' : ''}`} onClick={() => player.setShuffle(!snap.shuffle)} aria-label="Shuffle"><Shuffle size={20} /></button>
             <button className="icon-btn" onClick={() => player.prev()} aria-label="Previous"><SkipBack size={26} fill="currentColor" /></button>
             <button
-              className={`fp-play${snap.loading ? ' is-loading' : ''}`}
+              className={`fp-play${showSpin ? ' is-loading' : ''}`}
               onClick={() => player.toggle()}
               aria-label={snap.playing ? 'Pause' : 'Play'}
               aria-busy={snap.loading}
             >
-              {snap.loading ? <Loader2 size={26} className="vinyl-spin" /> : snap.playing ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" style={{ marginLeft: 3 }} />}
+              {showSpin ? <Loader2 size={26} className="vinyl-spin" /> : snap.playing ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" style={{ marginLeft: 3 }} />}
             </button>
             <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={26} fill="currentColor" /></button>
             <button className={`icon-btn ${snap.repeat !== 'off' ? 'active' : ''}`} onClick={() => player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off')} aria-label="Repeat"><RepeatIcon size={20} /></button>

@@ -3,6 +3,7 @@ import { usePlayer, player } from '../player/controller';
 import { useLibrary, library } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
+import { useDelayedFlag } from '../lib/useDelayedFlag';
 import { toggleMiniPlayer, useMiniPlayer } from '../lib/pip';
 import { useListenRoom } from '../lib/listenTogether';
 import Artwork from './Artwork';
@@ -10,6 +11,7 @@ import WaveformBar from './WaveformBar';
 
 export default function PlayerBar() {
   const snap = usePlayer();
+  const showSpin = useDelayedFlag(!!snap.loading, 300);
   const lib = useLibrary();
   const ui = useUI();
   const room = useListenRoom();
@@ -45,7 +47,7 @@ export default function PlayerBar() {
           <button className={`icon-btn ${snap.shuffle ? 'active' : ''}`} onClick={() => player.setShuffle(!snap.shuffle)} aria-label="Shuffle"><Shuffle size={17} /></button>
           <button className="icon-btn" onClick={() => player.prev()} aria-label="Previous"><SkipBack size={19} fill="currentColor" /></button>
           <button className="play-btn" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'}>
-            {snap.loading ? <Loader2 size={20} className="vinyl-spin" /> : snap.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
+            {showSpin ? <Loader2 size={20} className="vinyl-spin" /> : snap.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
           </button>
           <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={19} fill="currentColor" /></button>
           <button className={`icon-btn ${snap.repeat !== 'off' ? 'active' : ''}`} onClick={() => player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off')} aria-label="Repeat"><RepeatIcon size={17} /></button>
@@ -102,7 +104,7 @@ export default function PlayerBar() {
           opened queue — and the bar keeps exactly one control group. */}
       <div className="pb-mobile-controls">
         <button className="play-btn pb-mobile-play" onClick={() => player.toggle()} aria-label={snap.playing ? 'Pause' : 'Play'} aria-busy={snap.loading}>
-          {snap.loading ? <Loader2 size={20} className="vinyl-spin" /> : snap.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
+          {showSpin ? <Loader2 size={20} className="vinyl-spin" /> : snap.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
         </button>
         <button className="icon-btn" onClick={() => player.next()} aria-label="Next"><SkipForward size={20} fill="currentColor" /></button>
       </div>

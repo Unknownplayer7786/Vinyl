@@ -221,6 +221,13 @@ button.section-link:hover, button.section-link:focus-visible { color: var(--text
 /* The animated card grid already skips off-screen rows; also stop them from
    participating in layout of the whole grid. */
 .card-grid > .card { contain: layout style; }
+/* Now-playing tile (task 35): accent ring + accent title, mirroring
+   .track-row.playing so home/search grids share one state language. */
+.card.current {
+  border-color: color-mix(in srgb, var(--accent) 46%, transparent);
+  box-shadow: var(--glass-specular), var(--glass-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.card.current .card-title { color: var(--accent); }
 .track-row { display: grid; grid-template-columns: 34px 46px 1fr auto auto; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 12px; transition: background .12s; cursor: pointer; }
 @media (hover: hover) {
 
@@ -818,6 +825,10 @@ html, body { overflow-x: hidden; }
   --card-opaque: #1b1826;
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
 
+  /* glass edge stroke — Yuma's two-pass hairline: top highlight, bottom
+     chamfer, painted as a real gradient border (task 35 glass pass) */
+  --glass-stroke: linear-gradient(180deg, rgba(255,255,255,.20) 0%, rgba(0,0,0,.08) 100%);
+
   /* motion */
   --ease-out: cubic-bezier(.22, .61, .36, 1);
   --ease-stack: cubic-bezier(.2, 0, 0, 1);
@@ -837,6 +848,7 @@ html, body { overflow-x: hidden; }
   --glass-fill: linear-gradient(158deg, rgba(255,255,255,.86) 0%, rgba(255,255,255,.58) 46%, rgba(255,255,255,.74) 100%);
   --glass-fill-hover: linear-gradient(158deg, rgba(255,255,255,.96) 0%, rgba(255,255,255,.72) 46%, rgba(255,255,255,.88) 100%);
   --glass-hairline: rgba(40, 25, 70, 0.10);
+  --glass-stroke: linear-gradient(180deg, rgba(255,255,255,.80) 0%, rgba(40,25,70,.12) 100%);
   --glass-specular: inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(60,40,90,.06);
   --glass-shadow: 0 2px 6px rgba(60,40,90,.07), 0 16px 34px -18px rgba(60,40,90,.28);
   --glass-shadow-lift: 0 6px 14px rgba(60,40,90,.10), 0 26px 50px -20px rgba(60,40,90,.34);
@@ -844,6 +856,7 @@ html, body { overflow-x: hidden; }
   --card-opaque: #ffffff;
 }
 [data-pure-black="true"] {
+  --glass-stroke: linear-gradient(180deg, rgba(255,255,255,.16) 0%, rgba(0,0,0,.35) 100%);
   --glass-tint: rgba(12, 12, 16, 0.66);
   --glass-fill: linear-gradient(158deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.028) 46%, rgba(255,255,255,.055) 100%);
   --card-opaque: #0c0c11;
@@ -931,13 +944,22 @@ html[data-animations="false"] { transition: none !important; }
 .btn:active, .chip:active, .icon-btn:active, .card:active, .suggestion-card:active,
 .nav-item:active, .sidebar-pl:active, .track-row:active, .setting-row:active,
 .mood-card:active, .drop-row:active, .mobile-nav button:active, .fp-tab:active, .tab:active,
-.ctx-item:active, .taste-pill:active, .play-btn:active, .fp-play:active { transform: scale(var(--press)); }
+.ctx-item:active, .taste-pill:active, .play-btn:active, .fp-play:active {
+  transform: scale(var(--press));
+  /* Press-DOWN must feel instant (Yuma: 60ms material ease); releasing
+     reverts to the base rule's springy .28s — asymmetric like the original. */
+  transition-duration: 60ms;
+  transition-timing-function: cubic-bezier(.25, .1, .25, 1);
+}
 .btn:disabled, .chip:disabled { opacity: .45; pointer-events: none; }
 
 /* ---------------- Glass tiles ---------------- */
 .card, .suggestion-card, .stat-card, .taste-card, .drops-feed, .cloud-hero, .warmup, .radio-hint, .hint-card, .mood-card {
-  background: var(--glass-fill), var(--glass-tint);
-  border: 1px solid var(--glass-hairline);
+  /* Gradient hairline border (white@.20 top -> black@.08 bottom) painted via
+     a border-box background layer; the fills stay clipped to the padding box.
+     Matches Yuma's glassStroke without border-image (which drops radii). */
+  background: var(--glass-stroke) border-box, var(--glass-fill) padding-box, var(--glass-tint) padding-box;
+  border: 1px solid transparent;
   box-shadow: var(--glass-specular), var(--glass-shadow);
 }
 .card, .suggestion-card { border-radius: var(--r-outer); padding: 12px; position: relative; overflow: hidden; }

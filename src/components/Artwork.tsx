@@ -24,6 +24,12 @@ export default function Artwork({ track, className = '', large = false, style, a
   const [stage, setStage] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+  // `target` is the stage-chain URL we WANT; `shown` is what is painted.
+  // On a track swap the old artwork stays up until the new one has fully
+  // decoded (preload-then-commit), so rapid skips never flash a blank tile.
+  // null = first paint of this component: render `target` directly (LCP).
+  const [shown, setShown] = useState<string | null>(null);
+  const preloadGen = useRef(0);
   // Resolves `idb:art:` references out of IndexedDB (audit V-06); http and
   // data URLs come back unchanged on the first render.
   const resolvedThumb = useArtworkSrc(track?.thumbnail);
@@ -40,9 +46,48 @@ export default function Artwork({ track, className = '', large = false, style, a
     src = stage === 0 ? (resolvedThumb || './vinyl.svg') : './vinyl.svg';
   }
   const cropped = !!vid && stage === 1;
+  const displayed = shown ?? src;
 
+  // Preload the next stage/track image off-DOM; only swap when it can paint
+  // in one frame. Failure or a 4.5s hang advances the stage chain instead of
+  // leaving the user on a dead URL.
   useEffect(() => {
-    if (src === './vinyl.svg' || loaded) return;
+    if (src === displayed) return;
+    const gen = ++preloadGen.current;
+    let settled = false;
+    const commit = () => {
+      if (settled || gen !== preloadGen.current) return;
+      settled = true;
+      setLoaded(true);
+      setShown(src);
+    };
+    const fail = () => {
+      if (settled || gen !== preloadGen.current) return;
+      settled = true;
+      if (src === './vinyl.svg') commit();
+      else setStage((s) => Math.min(s + 1, 2));
+    };
+    const img = new Image();
+    img.onload = commit;
+    img.onerror = fail;
+    img.src = src;
+    const watchdog = window.setTimeout(() => {
+      if (settled || gen !== preloadGen.current) return;
+      settled = true;
+      setStage((s) => Math.min(s + 1, 2));
+    }, 4500);
+    return () => {
+      settled = true;
+      window.clearTimeout(watchdog);
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [src, displayed]);
+
+  // First-paint (or a committed image that somehow never finished): the
+  // original displayed-image hang watchdog, keyed on what is painted.
+  useEffect(() => {
+    if (displayed === './vinyl.svg' || loaded) return;
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
       setLoaded(true);
       return;
@@ -53,13 +98,13 @@ export default function Artwork({ track, className = '', large = false, style, a
       }
     }, 4500);
     return () => window.clearTimeout(timer);
-  }, [src, loaded]);
+  }, [displayed, loaded]);
 
   return (
     <img
       ref={imgRef}
       className={`${className}${cropped ? ' art-crop' : ''}`}
-      src={src}
+      src={displayed}
       alt={alt}
       style={style}
       /* Above-the-fold art (the hero, the bar, the player) must not be deferred:
