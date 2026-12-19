@@ -14,15 +14,17 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | New-release radar / follow artists | ✅ Follow artists + background auto-sync → New drops feed | Diffs new uploads vs. seen; optional notifications |
 | Playlist sync (remote additions) | ✅ Mirror remote playlists with auto-sync | Pulls newly added tracks into the local playlist + drops feed |
 | Qobuz / QBDLX lossless FLAC | ✅ Lossless FLAC tier: built-in Internet Archive source + community lossless addon mirrors + local FLAC | Browser cannot use Qobuz credentials directly. The Archive is session-free with `ACAO: *` — advancedsearch → metadata fan-out → download URL, and every winner is byte-probed (`fLaC` magic) before it plays; addon mirrors race alongside and the pool may be empty without killing the tier |
-| Dual-deck continuous crossfade | ✅ Web Audio dual-deck crossfade + YouTube volume crossfade | True overlap for direct/local audio; volume fade for iframe |
-| Smart Automix / DJ transitions | ✅ Automix (related tracks) + crossfade | BPM / energy-cliff DSP not feasible in static web |
+| Dual-deck continuous crossfade | ✅ Web Audio dual-deck crossfade + YouTube volume crossfade | True overlap for direct/local audio; volume fade for iframe. Manual skips get a click-free **60ms equal-power deck ramp** (auto-advance keeps the full crossfade) |
+| Kopus-first Opus for YT Music | ✅ Opus-first stream selection on the Piped/Invidious tier | `codecRank` (FLAC > Opus/WebM > AAC > other) sorts candidates, `canPlayType` gates them, and preview renditions (<90% of a ≥90s track) are rejected |
 | N+1 prefetching | ✅ Next-track stream prefetch | |
+| Buttery skip/load feel | ✅ Spinner debounce (300ms), artwork preload-then-swap, fast press-down | Rapid skips never flash Play→spinner→Pause; artwork stays until the new image decodes; press scales in 60ms and releases on the spring |
+| Smart Automix / DJ transitions | ✅ Automix (related tracks) + crossfade | BPM / energy-cliff DSP not feasible in static web |
 | SponsorBlock | ✅ SponsorBlock API segment skipping | Configurable categories |
 | 5-band equalizer | ✅ Web Audio biquad EQ + presets | Applies to direct/local audio |
 | EBU R128 normalization | ✅ Dynamics compressor normalization | Web approximation |
 | Tempo / pitch | ✅ playbackRate + preservesPitch | |
 | Sleep timer | ✅ Countdown + end-of-track | |
-| 3-tier synced lyrics | ✅ LRCLIB synced + translation + Japanese romaji | Kugou / BetterLyrics / etc. not CORS-friendly |
+| 3-tier synced lyrics | ✅ LRCLIB (exact → validated search) + BetterLyrics cached word-timed TTML + translation + Japanese romaji | Display-rate rAF clock (karaoke/line switches/scroll run at 60fps, not 4Hz); LRC `[offset:±ms]` applied; search hits validated against title/artist/±3s duration so wrong-song lyrics never stick; uncached BetterLyrics needs their API key (silent skip) |
 | Lyrics card sharing | ✅ Canvas export to PNG | |
 | Queue management | ✅ Drag reorder, play next, add, remove, persist, mood-matched continuation | A specific single song keeps going with similar kind (same artist → same album → shared mood bucket); adds keep the old protocol — right after the current song, older order untouched — and top the tail up with matches for the mood being built, append-only |
 | Shuffle / repeat | ✅ Shuffle, repeat off/all/one | |
@@ -31,7 +33,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Downloads / offline | ✅ IndexedDB audio cache | When direct stream available |
 | Playlists / likes / albums / artists | ✅ Local library | |
 | History / stats / year in music | ✅ Listening stats + period filters | |
-| Glass design / fluid motion | ✅ Layered glass material, spring press, floating nav capsule, drag-to-dismiss sheet with live backdrop recession | See `docs/DESIGN.md` |
+| Glass design / fluid motion | ✅ Layered glass material with Yuma-style gradient hairline (white .20 → black .08), asymmetric spring press (60ms down / .28s spring up), floating nav capsule, drag-to-dismiss sheet with live backdrop recession | See `docs/DESIGN.md`, `docs/TASK35_YUMA_PARITY.md` |
 | Live regional charts | ✅ Real trending music for 37 markets, deduped by song, letterbox-free artwork | Replaces the removed demo library |
 | Taste-driven home | ✅ Home rebuilds from the taste profile, including immediately after a cloud pull | `src/lib/feed.ts` |
 | Time-of-day genre bar | ✅ One-line strip under the hero suggesting genres for the current hour. Learns a smoothed 24-hour shape from your own plays, follows a routine within ±2 h, damps what you were just playing, lifts owned-but-unplayed genres by energy fit, and persists shuffle/dismiss reactions per day-part so it improves every session. Says how much it knows. Toggle in Settings → Personalization | `src/lib/timebar.ts` · `src/components/TimeOfDayBar.tsx` · `tests/time_of_day_bar.test.ts` (28) · `tests/time_of_day_bar_e2e.mjs` (14 × 3 engines) |
@@ -48,6 +50,7 @@ Vinyl is a **web reimagining**, not a line-by-line port. Android-specific and cr
 | Backup / restore | ✅ JSON export / import | |
 | Account / cross-device sync | ✅ GitHub-backed cloud account (private repo) | Free forever, no third-party cloud; merge + deletion propagation; opt-in |
 | Responsive mobile UI | ✅ Phone/tablet/desktop, touch targets, bottom sheets | 320px → ultrawide, no horizontal overflow |
+| Tile states (home/search) | ✅ Hover lift + art zoom + play-FAB reveal, 0.96 press, now-playing accent ring + Pause icon on the active tile, right-click/long-press menu, Enter/Space play | One state language across TrackCard, TrackRow, SuggestionCard, MoodGrid — see `docs/TASK35_YUMA_PARITY.md` |
 | PWA / widgets | ✅ Installable PWA + offline shell | Android widgets not applicable |
 
 ## Honest limitations
