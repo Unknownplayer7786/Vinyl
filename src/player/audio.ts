@@ -1,4 +1,5 @@
 import { EQ_FREQS } from '../lib/defaults';
+import { equalPowerCurve } from '../lib/fadeCurve';
 import { canPlayMime } from '../lib/saavn';
 import { transcodeAacToWavUrl } from '../lib/aacFallback';
 import { isIOSDevice } from '../lib/perf';
@@ -741,8 +742,10 @@ export class AudioEngine {
     if (deck.kind === 'webaudio' && this.ctx && deck.gain) {
       const now = this.ctx.currentTime;
       deck.gain.gain.cancelScheduledValues(now);
-      deck.gain.gain.setValueAtTime(0, now);
-      deck.gain.gain.linearRampToValueAtTime(1, now + rampSec);
+      // Equal-power value curve: the new deck rises on sin while the old
+      // falls on cos (below) — total power stays flat, no −3 dB mid-fade
+      // dip (the linear ramp this replaces was audible on long fades).
+      deck.gain.gain.setValueCurveAtTime(equalPowerCurve(true), now, rampSec);
     } else {
       deck.fadeFactor = 0;
     }
@@ -751,9 +754,9 @@ export class AudioEngine {
     if (oldDeck && oldDeck !== deck) {
       if (oldDeck.kind === 'webaudio' && this.ctx && oldDeck.gain) {
         const now = this.ctx.currentTime;
+        const startGain = oldDeck.gain.gain.value;
         oldDeck.gain.gain.cancelScheduledValues(now);
-        oldDeck.gain.gain.setValueAtTime(oldDeck.gain.gain.value, now);
-        oldDeck.gain.gain.linearRampToValueAtTime(0, now + rampSec);
+        oldDeck.gain.gain.setValueCurveAtTime(equalPowerCurve(false, 24, startGain || oldStartFade || 1), now, rampSec);
       }
       // A direct old deck is ramped down by the interval below (equal-power).
     }

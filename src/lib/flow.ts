@@ -1,6 +1,18 @@
 import type { Track, HistoryEntry, PlayStat } from './types';
-import { GENRE_BY_ID, trackGenres } from './taste';
+import { GENRE_BY_ID, trackGenres, normalizeText } from './taste';
+import { splitArtistCredits } from './saavn';
 import { categoriesOf } from './timebar';
+
+/** Canonical artist key from a raw name — "The Weeknd - Topic" ≡ "The Weeknd". */
+export function canonKey(name: string): string {
+  const primary = splitArtistCredits(name || '')[0];
+  return primary || normalizeText(name || '') || 'unknown';
+}
+
+/** Canonical artist key for a track. */
+export function canonArtist(t: Track): string {
+  return canonKey(t.artist || '');
+}
 
 /**
  * Flow Engine — the sequencing brain behind queue continuation.
@@ -273,7 +285,8 @@ export function rerankBatch(input: RerankInput): Track[] {
   const { ranked, limit, seedArtists, recentIds, taste } = input;
   const out: Track[] = [];
   const used = new Set<string>();
-  let prevArtist: string | null = seedArtists.length ? seedArtists[seedArtists.length - 1] : null;
+  // Canon keys throughout — "X" and "X - Topic" must count as one artist.
+  let prevArtist: string | null = seedArtists.length ? canonKey(seedArtists[seedArtists.length - 1]) : null;
   let artistRun = seedArtists.length ? 1 : 0;
   let prevEnergy: number | null = null;
 
@@ -286,8 +299,9 @@ export function rerankBatch(input: RerankInput): Track[] {
     used.add(chosen.track.id);
     const e = energyOf(chosen.track);
     if (e !== null) prevEnergy = e;
-    if (chosen.track.artist && chosen.track.artist === prevArtist) artistRun += 1;
-    else { prevArtist = chosen.track.artist || null; artistRun = 1; }
+    const chosenArtist = canonArtist(chosen.track);
+    if (chosenArtist === prevArtist) artistRun += 1;
+    else { prevArtist = chosenArtist; artistRun = 1; }
   }
   return out;
 }
@@ -313,7 +327,7 @@ function pickIndex(pool: { track: Track; score: number }[], position: number, ct
   const eligible: { i: number; r: { track: Track; score: number }; adj: number }[] = [];
   for (let i = 0; i < pool.length; i++) {
     const r = pool[i];
-    if (streakBlocked && r.track.artist && r.track.artist === ctx.prevArtist) continue;
+    if (streakBlocked && r.track.artist && canonArtist(r.track) === ctx.prevArtist) continue;
     const recentPenalty = ctx.recentIds.has(r.track.id) ? 0.15 : 0;
     eligible.push({ i, r, adj: r.score + energyBonus(r.track, ctx.prevEnergy) - recentPenalty });
   }
@@ -356,6 +370,94 @@ export interface FlowSignals {
   stats?: Record<string, PlayStat>;
   /** recent ids for cooldown (derived from history when absent) */
   recentIds?: Set<string>;
+}
+
+/**
+ * Sequence a finished selection into a LIST that flows — Spotify's
+ * algotorial step ("apply an order to the tracks in a way that flows
+ * together, creating an enjoyable listening session", Spotify Engineering).
+ *
+ * Greedy nearest-neighbour over `flowTotal`: open with the taste-strongest
+ * track (the hook), then repeatedly append whichever remaining track flows
+ * best from the one before it, with a hard anti-clump (never the same
+ * artist twice in a row when any alternative exists) and a light taste
+ * nudge so the path stays personal. Deterministic: ties fall to input
+ * order. Selection (which tracks are in the pool) is untouched — this only
+ * decides the order the listener hears them.
+ */
+export function sequenceForFlow(pool: Track[], ctx: FlowContext): Track[] {
+  if (pool.length <= 2) return pool.slice();
+  const remaining = pool.slice();
+  const out: Track[] = [];
+
+  // Hook: the most personal track first (ties → input order).
+  let startIdx = 0;
+  let best = -Infinity;
+  for (let i = 0; i < remaining.length; i++) {
+    const t = ctx.taste(remaining[i]);
+    if (t > best) { best = t; startIdx = i; }
+  }
+  if (best <= 0) startIdx = 0; // no taste signal → keep the caller's order
+  out.push(...remaining.splice(startIdx, 1));
+
+  while (remaining.length) {
+    const prev = out[out.length - 1];
+    const prevKey = canonArtist(prev);
+    // Anti-clump is a HARD skip (canonical — Topic/vevo variants count as
+    // the same artist): never follow the same artist while any alternative
+    // exists; only if every remainder shares it do we allow the pick.
+    let idx = -1;
+    let score = -Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const c = remaining[i];
+      if (canonArtist(c) === prevKey && remaining.length > 1) continue;
+      const s = flowTotal(prev, c, ctx) + 0.1 * ctx.taste(c);
+      if (s > score) { score = s; idx = i; }
+    }
+    if (idx < 0) idx = 0; // structurally forced (all remainder = prev artist)
+    out.push(...remaining.splice(idx, 1));
+  }
+  return defragmentArtists(out);
+}
+
+/**
+ * Swap-cleanup: if any two neighbours still share an artist (only possible
+ * when the pool forced the pick), swap the duplicate with ANY other track
+ * whose two edges the swap would clear on both sides. Deterministic —
+ * left-to-right scan, first valid partner — and O(n²) per fix (n is a mix,
+ * not a catalogue). Repeats until clean or structurally impossible.
+ */
+function defragmentArtists(list: Track[]): Track[] {
+  const a = list.map(canonArtist);
+  const canSwap = (i: number, j: number): boolean => {
+    if (i === j) return false;
+    const vi = a[i];
+    const vj = a[j];
+    if (vi === vj) return false;
+    // i receives vj
+    if (i > 0 && i - 1 !== j && a[i - 1] === vj) return false;
+    if (i + 1 < a.length && i + 1 !== j && a[i + 1] === vj) return false;
+    // j receives vi
+    if (j > 0 && j - 1 !== i && a[j - 1] === vi) return false;
+    if (j + 1 < a.length && j + 1 !== i && a[j + 1] === vi) return false;
+    return true;
+  };
+  for (let guard = 0; guard < list.length; guard++) {
+    let fixed = true;
+    for (let i = 1; i < list.length; i++) {
+      if (a[i] !== a[i - 1]) continue;
+      fixed = false;
+      for (let j = 0; j < list.length; j++) {
+        if (j === i || j === i - 1 || !canSwap(i, j)) continue;
+        const t = list[i]; list[i] = list[j]; list[j] = t;
+        const k = a[i]; a[i] = a[j]; a[j] = k;
+        break;
+      }
+      break; // rescan from the start after any attempt
+    }
+    if (fixed) break; // no adjacency left
+  }
+  return list;
 }
 
 /** Build the shared context from history once per batch. */

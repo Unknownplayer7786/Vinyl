@@ -271,7 +271,26 @@ export function tasteSignature(input: {
 
 export function buildTasteProfile(input: TasteInput, now = Date.now()): TasteProfile {
   const halfLife = Math.max(1, input.settings.tasteHalfLifeDays || 21);
-  const decay = (at: number) => Math.exp(-Math.max(0, (now - at) / 86400000) * Math.LN2 / halfLife);
+  // Spotify's fast/slow interest model (Spotify Research, 2025): listener
+  // intent lives on three time scales — roughly a week of fresh intent, a
+  // month of medium-term drift, and months of stable interest. One decay
+  // constant can't hold all three, so every listen is weighted by a blend:
+  //   fast   = halfLife / 3   (fresh intent — the weekend ambient phase)
+  //   med    = halfLife       (the user's knob, unchanged semantics)
+  //   slow   = halfLife × 8   (stable core taste)
+  // λ keeps the curve normalised at age 0 (0.45 + 0.30 + 0.25 = 1) and
+  // strictly decreasing with age, so ordering invariants hold while recent
+  // evidence lifts and ancient evidence lingers — exactly the "current
+  // taste, not all-time taste" behaviour Discover Weekly runs on.
+  const fastHL = Math.max(1, halfLife / 3);
+  const slowHL = halfLife * 8;
+  const decay = (at: number) => {
+    const ageDays = Math.max(0, (now - at) / 86400000);
+    const fast = Math.exp(-ageDays * Math.LN2 / fastHL);
+    const med = Math.exp(-ageDays * Math.LN2 / halfLife);
+    const slow = Math.exp(-ageDays * Math.LN2 / slowHL);
+    return 0.25 * fast + 0.30 * med + 0.45 * slow;
+  };
 
   const artists = new Map<string, ScoredItem>();
   const genres = new Map<string, ScoredItem>();
