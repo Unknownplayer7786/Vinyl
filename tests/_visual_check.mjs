@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 const b = await chromium.launch();
+const BASE = process.env.BASE || 'http://localhost:4175';
 const pg = await b.newPage({ viewport: { width: 1280, height: 900 } });
 await pg.addInitScript(() => {
   const t = (id, title, artist) => ({ id, title, artist, album: 'Album', duration: 200, thumbnail: '', source: 'test', streamUrl: '' });
@@ -11,20 +12,20 @@ await pg.addInitScript(() => {
 });
 
 // Home
-await pg.goto('http://localhost:4174/#/', { waitUntil: 'domcontentloaded' });
+await pg.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
 await pg.waitForSelector('.mood-tile', { timeout: 15000 });
 await pg.waitForTimeout(1500);
 await pg.screenshot({ path: '/home/user/shots/home_top.png' });
 console.log('HOME sections:', JSON.stringify(await pg.evaluate(() => [...document.querySelectorAll('.section-title')].map(s=>s.textContent))));
 
 // For You
-await pg.goto('http://localhost:4174/#/foryou', { waitUntil: 'domcontentloaded' });
+await pg.goto(`${BASE}/#/foryou`, { waitUntil: 'domcontentloaded' });
 await pg.waitForSelector('.page-title', { timeout: 15000 });
 await pg.waitForTimeout(1500);
 await pg.screenshot({ path: '/home/user/shots/foryou_sections.png' });
 
 // Full player: play first row, open via pb-open
-await pg.goto('http://localhost:4174/#/', { waitUntil: 'domcontentloaded' });
+await pg.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
 await pg.waitForTimeout(1200);
 await pg.locator('.track-row').first().click().catch(()=>{});
 await pg.waitForTimeout(700);

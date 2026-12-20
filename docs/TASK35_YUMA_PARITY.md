@@ -85,6 +85,20 @@ gates.
   background layer (keeps radii, no border-image); TrackCard gains the
   **now-playing state** (accent ring + accent title + Pause icon + toggle
   semantics + dynamic aria) matching `.track-row.playing`.
+  *Extras completed:* `--r-outer` → **18px** (Yuma card radius, applied
+  consistently to card/stat/taste/mood/drop surfaces); **cover hairline**
+  (1dp white @ .14 inset ring on card/suggestion/thumb/player/detail art,
+  strengthened under `prefers-contrast: more`); **motion token pass** —
+  `--dur-fast` .16→**.12s** (Yuma short effect), new `--dur-med` **.18s**
+  (Yuma medium), scattered `.15s/.18s/.2s` effect transitions converted to
+  tokens, reveal transforms ride `--spring`.
+- **5 decoder/resampler** — full audit + write-up in **`docs/DECODER.md`**:
+  graph chain (preamp → 5-band EQ → compressor → loudness tap → leveller →
+  master → analyser), context lifecycle (lazy create, resume-on-expectation,
+  suspend-when-idle, iOS direct-deck workaround), deck model (web vs direct,
+  bit-perfect path), sample-rate policy (hardware rate, time-based value
+  curves), leveller spec (−18 dBFS RMS ≈ −14 LUFS, silence guard, fast-up/
+  slow-down, track/album clamp), Range-socket healing, N+1 prefetch guards.
 - **6 probe** — `tests/smoothness_probe.mjs`: lyrics frame p95/long-tasks,
   skip latency, rapid-skip spinner sightings → `SMOOTHNESS_OK`.
 
