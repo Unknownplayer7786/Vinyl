@@ -106,9 +106,32 @@ await check('Play a chart track', async () => {
   assert(title && title !== 'Nothing playing', 'player bar empty');
   return title.slice(0, 48);
 });
-const upstreamDown = mediaOk.length === 0 && musicFail.length >= 3;
+// Honest environmental guard: probe each streaming tier's representative
+// host directly from the runner (Node fetch — no CORS, no app state). If
+// EVERY tier is unreachable, no player could engage playback here; if any
+// tier answers, playback checks stay strict.
+const PROBES = [
+  ['lossless', 'https://archive.org/'],
+  ['lrclib', 'https://lrclib.net/api/status'],
+  ['jiosaavn', 'https://www.jiosaavn.com/'],
+  ['piped', 'https://pipedapi.kavin.rocks/'],
+  ['invidious', 'https://inv.nadeko.net/'],
+  ['youtube', 'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ&format=json'],
+];
+const probeResults = await Promise.all(PROBES.map(async ([name, url]) => {
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch(url, { signal: ctl.signal, redirect: 'follow' }).catch(() => null);
+    clearTimeout(t);
+    return [name, r ? r.status < 500 : false];
+  } catch { return [name, false]; }
+}));
+const reachable = probeResults.filter(([, ok]) => ok).map(([n]) => n);
+const upstreamDown = reachable.length === 0;
+console.log(`  provider probes: ${probeResults.map(([n, ok]) => `${n}${ok ? '✓' : '✗'}`).join(' ')} | musicFail=${musicFail.length} mediaOk=${mediaOk.length}`);
 if (upstreamDown) {
-  console.log(`\n  ⚠ UPSTREAM_DOWN — ${musicFail.length} music-provider failures, zero media delivered from this runner; skipping playback checks (environmental, not an app failure)`);
+  console.log(`  ⚠ UPSTREAM_DOWN — zero of ${PROBES.length} music providers reachable from this runner; skipping playback checks (environmental, not an app failure)`);
 }
 if (!upstreamDown) await check('Playback engine reports playing', async () => {
   const label = await attr('.pb-center .play-btn', 'aria-label');
