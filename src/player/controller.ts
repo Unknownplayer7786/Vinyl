@@ -15,6 +15,7 @@ import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorb
 import { clamp } from '../lib/format';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
+import { smartShufflePicks, SMART_SHUFFLE_MIN_TRACKS } from '../lib/smartShuffle';
 import { networkMonitor, type NetworkTier } from '../lib/network';
 import { computeEffectiveEq } from '../lib/autoeq';
 import { dispatchNowPlaying, dispatchScrobble } from '../lib/scrobble';
@@ -506,6 +507,11 @@ class PlayerController {
     this.set({ queue: tracks, index, current: tracks[index], error: null });
     this.queueInsertCursor = null;
     this.saveQueue();
+    // Smart Shuffle (Spotify's playlist algorithm): with shuffle ON, one
+    // taste pick per three playlist tracks rides along (playlists >15) —
+    // appended BEHIND, so the queue protocol is untouched and the shuffle
+    // order scatters them through the session.
+    if (this.state.shuffle && tracks.length >= SMART_SHUFFLE_MIN_TRACKS) this.smartShuffleAugment(tracks);
     // A specific single song keeps going with its own kind (user directive):
     // similar tracks are appended BEHIND it — never in front, never instead of
     // the choice — so the queue already holds what follows before it plays.
@@ -1111,6 +1117,29 @@ class PlayerController {
    * positions — and it only tops up while the upcoming depth is below
    * `minUpcoming`, so nothing here can displace or snowball the queue.
    */
+  /** Smart Shuffle's taste picks, appended behind a shuffled playlist. */
+  private smartShuffleAugment(playlist: Track[]) {
+    try {
+      const snap = library.getSnapshot();
+      const profile = buildTasteProfile(snap);
+      const recentIds = new Set(snap.history.slice(0, 16).map((h) => h.trackId));
+      const picks = smartShufflePicks(playlist, Object.values(snap.tracks), {
+        taste: (t) => {
+          const s = scoreTrackForTaste(t, profile, {
+            recentIds,
+            discovery: snap.settings.discoveryIntensity,
+            hideExplicit: snap.settings.hideExplicit,
+          });
+          return s > 0 ? s : 0;
+        },
+        hideExplicit: snap.settings.hideExplicit,
+      });
+      if (picks.length) this.addToQueue(picks, 'append');
+    } catch {
+      /* taste inputs unavailable — shuffle stays pure */
+    }
+  }
+
   private ensureMoodTail(seeds: Track[], minUpcoming: number) {
     if (!seeds.length) return;
     const snap = library.getSnapshot();
