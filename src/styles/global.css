@@ -2547,10 +2547,10 @@ html[data-perf="lite"] .floating-pip {
    was legible through the player bar and the bottom nav (that ghosting is a big
    part of what "felt glitchy" on iOS). Without a backdrop filter these become
    opaque, which is visually identical to blurred glass in dark mode. */
-[data-platform="ios"] .player-bar, html[data-perf="lite"] .player-bar { background: var(--bg2) !important; }
-[data-platform="ios"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: var(--bg2) !important; }
-[data-platform="ios"] .topbar, html[data-perf="lite"] .topbar { background: var(--bg) !important; }
-[data-platform="ios"] .floating-pip, html[data-perf="lite"] .floating-pip { background: var(--bg2) !important; }
+[data-platform="ios"] .player-bar, html[data-perf="lite"] .player-bar { background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.015)), var(--bg2) !important; }
+[data-platform="ios"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.012)), var(--bg2) !important; }
+[data-platform="ios"] .topbar, html[data-perf="lite"] .topbar { background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.01)), var(--bg) !important; }
+[data-platform="ios"] .floating-pip, html[data-perf="lite"] .floating-pip { background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.012)), var(--bg2) !important; }
 [data-platform="android"] .player-bar { backdrop-filter: none !important; background: var(--bg2) !important; }
 [data-platform="ios"] .ambient-bg span:nth-child(n + 2),
 [data-platform="android"] .ambient-bg span:nth-child(n + 2),
@@ -2781,8 +2781,20 @@ html[data-cap="touch"] .modal-scrim {
 /* A surface that lost its blur must not stay translucent, or page content
    ghosts through it — that is exactly what read as "glitchy". */
 html[data-cap="touch"][data-blur="true"] .card,
-html[data-cap="touch"][data-blur="true"] .suggestion-card { background: var(--surface) !important; }
-html[data-cap="touch"][data-blur="true"] .hero { background: var(--surface) !important; }
+html[data-cap="touch"][data-blur="true"] .suggestion-card {
+  /* Pseudo-glass fallback (Yuma: "layering when blur unavailable"): an opaque
+     base still kills ghosting, but the sheen + gradient hairline keep the
+     glass look. Background layers are compositor-cheap — the perf win was
+     killing backdrop-filter, not paint. */
+  background:
+    var(--glass-stroke) border-box,
+    var(--glass-fill) padding-box,
+    var(--surface) !important;
+}
+html[data-cap="touch"][data-blur="true"] .hero {
+  /* accent sheen over an opaque base — no translucency, no ghosting */
+  background: linear-gradient(120deg, var(--accent-soft), var(--surface)), var(--surface) !important;
+}
 html[data-cap="touch"][data-blur="true"] .sidebar { background: var(--bg2) !important; }
 html[data-cap="touch"] .modal-scrim { background: rgba(0, 0, 0, .72) !important; }
 /* One ambient layer, no animation: the ambient tint stays, the per-frame

@@ -447,13 +447,28 @@ function defragmentArtists(list: Track[]): Track[] {
     for (let i = 1; i < list.length; i++) {
       if (a[i] !== a[i - 1]) continue;
       fixed = false;
-      for (let j = 0; j < list.length; j++) {
-        if (j === i || j === i - 1 || !canSwap(i, j)) continue;
-        const t = list[i]; list[i] = list[j]; list[j] = t;
-        const k = a[i]; a[i] = a[j]; a[j] = k;
-        break;
+      const pairR = i;
+      const pairL = i - 1;
+      // Two passes: solutions that never touch index 0 first (position 0
+      // is the HOOK — the taste-strongest opener), then solutions that may
+      // move it. Either slot of the duplicate pair can move — some layouts
+      // (e.g. [R, L, L]) are only cleanable by shifting the LEFT twin.
+      let done = false;
+      for (const allowHook of [false, true]) {
+        for (const move of [pairR, pairL]) {
+          if (!allowHook && move === 0) continue;
+          for (let j = allowHook ? 0 : 1; j < list.length; j++) {
+            if (j === move || !canSwap(move, j)) continue;
+            const t = list[move]; list[move] = list[j]; list[j] = t;
+            const k = a[move]; a[move] = a[j]; a[j] = k;
+            done = true;
+            break;
+          }
+          if (done) break;
+        }
+        if (done) break;
       }
-      break; // rescan from the start after any attempt
+      break; // rescan from the start after any attempt on this pair
     }
     if (fixed) break; // no adjacency left
   }
