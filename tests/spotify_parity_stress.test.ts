@@ -12,10 +12,12 @@ import {
   SESSION_GAP_MS,
 } from '../src/lib/flow';
 import { smartShuffleWant, smartShufflePicks, SMART_SHUFFLE_MIN_TRACKS } from '../src/lib/smartShuffle';
+import { buildCategoryQueue } from '../src/lib/categoryQueue';
 import { resolveQueueInsert } from '../src/player/controller';
 import { evaluateSmart, type SmartPlaylist, type SmartContext } from '../src/lib/smart';
 import { diversifyMixTracks } from '../src/lib/recommend';
 import { buildTasteProfile, scoreTrackForTaste } from '../src/lib/taste';
+import { songFamilyKey, isDerivativeVersion } from '../src/lib/songFamily';
 import type { Track, HistoryEntry, PlayStat, Settings } from '../src/lib/types';
 import type { LibraryState } from '../src/state/library';
 
@@ -206,7 +208,17 @@ describe('queue continuation stress — hierarchy, admission, streaks, explorati
       // the chosen track must sit in the strongest remaining ELIGIBLE bucket —
       // ensemble/energy/cooldown may only reorder INSIDE a class, and a
       // streak-blocked artist is not a candidate while the streak is hot.
-      const remaining = lib.filter((t) => !exclude.has(t.id) && !seeds.some((s) => s.id === t.id) && !(hideExplicit && t.explicit));
+      // The mirror carries the songFamily gates too: seed-family siblings and
+      // derivatives are not in the production pool (songFamily.ts), and a
+      // family's non-representative clean member can be dropped only alongside
+      // a sibling of the SAME bucket (max score ⇒ max bucket inside a family),
+      // so the max-bucket assertion stays exact.
+      const seedFamilies = new Set(seeds.map((t) => songFamilyKey(t)));
+      const familyGated = lib
+        .filter((t) => !exclude.has(t.id) && !seeds.some((s) => s.id === t.id) && !(hideExplicit && t.explicit))
+        .filter((t) => !seedFamilies.has(songFamilyKey(t)));
+      const cleanGated = familyGated.filter((t) => !isDerivativeVersion(t));
+      const remaining = cleanGated.length ? cleanGated : familyGated;
       const chosenSoFar = new Set<string>();
       let prevArtist = canonArtist(seeds[seeds.length - 1]);
       let artistRun = 1; // rerank seeds the run from the last seed artist
@@ -235,8 +247,8 @@ describe('queue continuation stress — hierarchy, admission, streaks, explorati
       // same as Spotify's tail.
       const seq = [canonArtist(seeds[seeds.length - 1]), ...out.map((t) => canonArtist(t))];
       const rankedRemain = new Set(
-        lib
-          .filter((t) => !exclude.has(t.id) && !seeds.some((s) => s.id === t.id) && !(hideExplicit && t.explicit) && specBucket(seeds, t, history) !== null)
+        remaining
+          .filter((t) => specBucket(seeds, t, history) !== null)
           .map((t) => t.id),
       );
       const pickedInOrder: string[] = [];
@@ -534,6 +546,80 @@ describe('diversifyMixTracks stress — playlist builder limits', () => {
         const counts = new Map<string, number>();
         for (const t of out) counts.set(canonArtist(t), (counts.get(canonArtist(t)) || 0) + 1);
         for (const [, c] of counts) expect(c).toBeLessThanOrEqual(Math.max(maxPerArtist, 4));
+      }
+    }
+  });
+});
+
+/* ================ 8. song-family diversification (user report) ============ */
+/* A real "Smooth" mood queue screenshot showed ONE composition filling the
+   queue through fifteen recordings — vocal, extended remix, Bossa Nova,
+   lullabies, Hans instrumental, Spanglish salsa, acoustic, karaoke, Nashville
+   mix, "made popular by" instrumental — each by a DIFFERENT artist, so both
+   the id-dedupe and the per-artist cap sailed past them. Spotify-grade
+   behaviour: at most one recording per composition, no derivative cuts while
+   a clean one exists, and never a sibling of a song already playing. */
+describe('song-family stress — no version floods (the Blinding Lights report)', () => {
+  const flood: [artist: string, title: string][] = [
+    ['The Weeknd', 'Blinding Lights'],
+    ['Alex Frew (Official Vocal Cover)', 'Blinding Lights (vocal)'],
+    ['Weeknd Tribute', 'Blinding Lights'],
+    ['The Weeknd x Arctic Monkeys', 'Blinding Lights'],
+    ['DJ Raversday', 'Blinding Lights (Extended Raversday Remix)'],
+    ['Kane & Lupo', 'Blinding Lights'],
+    ['Bossa Nova Covers', 'Blinding Lights'],
+    ['Retro Weeknd', 'Blinding Lights'],
+    ['Wonderful Lullabies', 'Blinding Lights'],
+    ['The Weeknd (Hans Zimmer)', 'Blinding Lights'],
+    ['Mestizaje Band', 'Blinding Lights (Spanglish Salsa Version)'],
+    ['Acoustic Covers', 'Blinding Lights (Acoustic)'],
+    ['Party Tyme Karaoke', 'Blinding Lights (instrumental)'],
+    ['Blinding Lights', 'Country Version (Nashville Mix)'],
+    ['Party Tyme Karaoke', 'Blinding Lights (Made Popular By The Weeknd) [Instrumental Version]'],
+  ];
+  const mkv = (i: number, artist: string, title: string): Track => ({
+    id: `f${i}`, artist, title, duration: 200_000, source: 'youtube',
+    videoId: `vid${i}`.padEnd(11, 'x'), explicit: false,
+  });
+
+  it('mood tail: a variant-flooded pool yields at most one clean cut per composition', () => {
+    const seed: Track = { id: 'seed', artist: 'The Weeknd', title: 'Starboy', duration: 200_000, source: 'youtube', videoId: 'starboyvid1', explicit: false };
+    const tracks = [seed, ...flood.map(([a, t], i) => mkv(i, a, t)),
+      ...['The Hills', 'Save Your Tears', 'Out of Time'].map((title, i) => mkv(100 + i, 'The Weeknd', title))];
+    const out = moodContinuation([seed], {
+      tracks, exclude: new Set([seed.id]), limit: 20, history: [], settings: SETTINGS, now: 1_700_500_000_000,
+    });
+    expect(out.length).toBeGreaterThan(0);
+    const fams = out.map((t) => songFamilyKey(t));
+    expect(new Set(fams).size).toBe(fams.length);              // one recording per composition
+    expect(fams).not.toContain('starboy');                     // never the seed's own family
+    for (const t of out) {
+      if (songFamilyKey(t) === 'blinding lights') {
+        expect(t.artist).toBe('The Weeknd');                   // the primary cut only
+        expect(isDerivativeVersion(t)).toBe(false);
+      } else {
+        expect(isDerivativeVersion(t), t.title).toBe(false);   // no derivatives anywhere
+      }
+    }
+  });
+
+  it('category top-up: a search chart full of covers collapses to one cut per song', async () => {
+    const chip = { id: 'pop', label: 'Pop', seeds: ['pop hits'] } as never;
+    const profile = buildTasteProfile(
+      { tracks: {}, history: [], liked: [], stats: {}, searchHistory: [], settings: SETTINGS },
+      1_700_500_000_000,
+    );
+    // The network "returns" the cover flood for every seed query.
+    const searchFn = async () => flood.map(([a, t], i) => mkv(i, a, t));
+    const built = await buildCategoryQueue({
+      chip, pool: [], profile, searchFn, target: 15,
+    });
+    const fams = built.tracks.map((t) => songFamilyKey(t));
+    expect(new Set(fams).size).toBe(fams.length); // one recording per composition
+    expect(fams.filter((f) => f === 'blinding lights').length).toBeLessThanOrEqual(1);
+    for (const t of built.tracks) {
+      if (songFamilyKey(t) === 'blinding lights') {
+        expect(t.artist).toBe('The Weeknd');
       }
     }
   });

@@ -295,6 +295,49 @@ const FILTER_MAP: Record<SearchFilter, string> = {
   playlists: 'music_playlists',
 };
 
+/** One JioSaavn item → a playable Track (shared by the song-search rescue and
+ *  the album/playlist collection loader). null when the item can't stream. */
+function saavnItemToTrack(it: any): Track | null {
+  if (!it || typeof it !== 'object') return null;
+  const id = String(it.id || '').trim();
+  const title = decodeHtml(String(it.name || it.title || '').trim());
+  if (!id || !title) return null;
+  const primary = Array.isArray(it?.artists?.primary)
+    ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+    : decodeHtml(String(it.primaryArtists || it.singers || 'Unknown Artist').trim());
+  const imgs = Array.isArray(it.image) ? it.image : [];
+  const art = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+  const dls = Array.isArray(it.downloadUrl) ? it.downloadUrl : [];
+  const bestDl = dls[dls.length - 1]?.url || dls[dls.length - 1]?.link || '';
+  const dur = Math.max(0, Math.round(Number(it.duration) || 0));
+  if (!bestDl) return null;
+  return {
+    id: `saavn:${id}`,
+    title,
+    artist: primary || 'Unknown Artist',
+    album: it.album?.name ? decodeHtml(String(it.album.name)) : undefined,
+    duration: dur,
+    thumbnail: art,
+    source: 'saavn',
+    url: String(bestDl).replace(/^http:\/\//i, 'https://'),
+    mime: 'audio/mp4',
+  };
+}
+
+function saavnSongItemToResult(it: any): SearchResult | null {
+  const track = saavnItemToTrack(it);
+  if (!track) return null;
+  return {
+    kind: 'song',
+    id: track.id,
+    title: track.title,
+    subtitle: track.artist,
+    thumbnail: track.thumbnail,
+    duration: track.duration,
+    track,
+  };
+}
+
 async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
   if (!ctx.saavnInstances.length) return [];
   try {
@@ -305,39 +348,8 @@ async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
         const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
         const out: SearchResult[] = [];
         for (const it of items) {
-          if (!it || typeof it !== 'object') continue;
-          const id = String(it.id || '').trim();
-          const title = decodeHtml(String(it.name || it.title || '').trim());
-          if (!id || !title) continue;
-          const primary = Array.isArray(it?.artists?.primary)
-            ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
-            : decodeHtml(String(it.primaryArtists || it.singers || 'Unknown Artist').trim());
-          const imgs = Array.isArray(it.image) ? it.image : [];
-          const art = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
-          const dls = Array.isArray(it.downloadUrl) ? it.downloadUrl : [];
-          const bestDl = dls[dls.length - 1]?.url || dls[dls.length - 1]?.link || '';
-          const dur = Math.max(0, Math.round(Number(it.duration) || 0));
-          if (!bestDl) continue;
-          const track: Track = {
-            id: `saavn:${id}`,
-            title,
-            artist: primary || 'Unknown Artist',
-            album: it.album?.name ? decodeHtml(String(it.album.name)) : undefined,
-            duration: dur,
-            thumbnail: art,
-            source: 'saavn',
-            url: String(bestDl).replace(/^http:\/\//i, 'https://'),
-            mime: 'audio/mp4',
-          };
-          out.push({
-            kind: 'song',
-            id: track.id,
-            title: track.title,
-            subtitle: track.artist,
-            thumbnail: track.thumbnail,
-            duration: track.duration,
-            track,
-          });
+          const r = saavnSongItemToResult(it);
+          if (r) out.push(r);
         }
         if (!out.length) throw new Error('empty saavn search');
         return out;
@@ -349,19 +361,122 @@ async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
   }
 }
 
+/** Typed rescue for the album/artist/playlist filters. Piped's music_* filters
+ *  have started returning empty items arrays upstream (and Invidious search is
+ *  disabled on several instances), which left those tabs with NOTHING while
+ *  songs kept working — full_audit's five "no results" failures. JioSaavn's
+ *  proxy serves every type, so the tier order holds: Piped first, Saavn as
+ *  the always-there floor. */
+async function saavnTypedSearchFallback(query: string, filter: 'albums' | 'artists' | 'playlists'): Promise<SearchResult[]> {
+  if (!ctx.saavnInstances.length) return [];
+  try {
+    return await tryInstances(
+      ctx.saavnInstances,
+      (b) => `${b}/api/search/${filter}?query=${encodeURIComponent(query)}&limit=18`,
+      (data) => {
+        const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
+        const out: SearchResult[] = [];
+        for (const it of items) {
+          if (!it || typeof it !== 'object') continue;
+          const id = String(it.id || '').trim();
+          const title = decodeHtml(String(it.name || it.title || '').trim());
+          if (!id || !title) continue;
+          const imgs = Array.isArray(it.image) ? it.image : [];
+          const thumb = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+          if (filter === 'artists') {
+            out.push({ kind: 'artist', id, title, subtitle: decodeHtml(String(it.role || 'Artist')), thumbnail: thumb });
+          } else if (filter === 'albums') {
+            const artists = Array.isArray(it.artists?.primary)
+              ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+              : decodeHtml(String(it.primaryArtists || '').trim());
+            const bits = [it.year, artists].filter(Boolean).map(String);
+            out.push({ kind: 'album', id, title, subtitle: bits.join(' · ') || 'Album', thumbnail: thumb });
+          } else {
+            const count = Number(it.songCount) || 0;
+            out.push({ kind: 'playlist', id, title, subtitle: count ? `${count} songs` : 'Playlist', thumbnail: thumb });
+          }
+        }
+        if (!out.length) throw new Error('empty saavn typed search');
+        return out;
+      },
+      { timeout: 4200, hedgeMs: 450, healthPrefix: 'saavn' },
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Resolve an album/playlist id to its tracks through the Saavn proxy — the
+ *  floor under playlistTracks when Piped and Invidious can't serve the id
+ *  (both are degraded upstream right now, which broke every album page).
+ *  `metaOnly` returns the collection's NAME/AUTHOR even when its songs list
+ *  is empty, so fillEmptyCollection can search the title instead of showing
+ *  a tracklist with nothing in it. */
+async function saavnCollectionTracks(id: string, metaOnly = false): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] } | null> {
+  if (!ctx.saavnInstances.length) return null;
+  for (const shape of ['albums', 'playlists']) {
+    try {
+      return await tryInstances(
+        ctx.saavnInstances,
+        (b) => `${b}/api/${shape}?id=${encodeURIComponent(id)}`,
+        (data) => {
+          const d = data?.data;
+          if (!d || !d.name) throw new Error('no collection data');
+          const songs = (Array.isArray(d.songs) ? d.songs : []).map(saavnItemToTrack).filter((t: Track | null): t is Track => !!t);
+          if (!songs.length && !metaOnly) throw new Error('empty collection');
+          const imgs = Array.isArray(d.image) ? d.image : [];
+          const thumb = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+          const author = Array.isArray(d.artists?.primary)
+            ? d.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+            : decodeHtml(String(d.primaryArtists || '').trim()) || 'Unknown Artist';
+          return { title: decodeHtml(String(d.name || 'Collection')), author, thumbnail: thumb, tracks: songs };
+        },
+        { timeout: 4200, hedgeMs: 450, healthPrefix: 'saavn' },
+      );
+    } catch { /* try the other collection shape */ }
+  }
+  return null;
+}
+
 export async function search(query: string, filter: SearchFilter = 'songs'): Promise<SearchResult[]> {
   if (!query.trim()) return [];
   return cached(`search:${filter}:${query}`, async () => {
     const kindHint: SearchResult['kind'] = filter === 'songs' ? 'song' : filter === 'videos' ? 'video' : filter === 'albums' ? 'album' : filter === 'artists' ? 'artist' : 'playlist';
-    try {
-      const res = await tryInstances(
-        ctx.pipedInstances,
-        (b) => `${b}/search?q=${encodeURIComponent(query)}&filter=${FILTER_MAP[filter]}`,
-        (data) => (data.items || []).map((i: any) => pipedItemToResult(i, kindHint)).filter(Boolean) as SearchResult[],
-        { timeout: 4200, hedgeMs: 550 },
-      );
-      if (res.length || filter !== 'songs') return res;
-    } catch { /* fall through */ }
+    const pipedSearch = async (): Promise<SearchResult[]> => tryInstances(
+      ctx.pipedInstances,
+      (b) => `${b}/search?q=${encodeURIComponent(query)}&filter=${FILTER_MAP[filter]}`,
+      (data) => (data.items || []).map((i: any) => pipedItemToResult(i, kindHint)).filter(Boolean) as SearchResult[],
+      { timeout: 4200, hedgeMs: 550 },
+    );
+    const nonEmpty = (p: Promise<SearchResult[]>) =>
+      p.then((r) => (r.length ? r : Promise.reject(new Error('empty'))));
+
+    if (filter === 'albums' || filter === 'artists' || filter === 'playlists') {
+      // Typed tabs race Piped against the Saavn proxy and take the FIRST
+      // non-empty answer: Piped's music_* filters flap upstream (empty items
+      // arrays for seconds at a time — verified live), while Saavn always
+      // serves all three types, so the tabs render in ~1-2s either way.
+      try {
+        return await Promise.any([nonEmpty(pipedSearch()), nonEmpty(saavnTypedSearchFallback(query, filter))]);
+      } catch {
+        return [];
+      }
+    }
+
+    if (filter === 'songs') {
+      // Songs race the same way: during outages Piped HANGS for its full
+      // 4.2s timeout instead of failing fast, which blew fixed search
+      // budgets while Saavn answered in ~1s (live-verified). First non-empty
+      // wins; if both come back empty, Invidious is the last ditch below.
+      try {
+        return await Promise.any([nonEmpty(pipedSearch()), nonEmpty(saavnSongSearchFallback(query))]);
+      } catch { /* fall through */ }
+    } else {
+      try {
+        const res = await pipedSearch();
+        if (res.length) return res;
+      } catch { /* fall through */ }
+    }
 
     try {
       const inv = await tryInstances(
@@ -375,9 +490,7 @@ export async function search(query: string, filter: SearchFilter = 'songs'): Pro
       if (filter !== 'songs') throw new Error('Search unavailable');
     }
 
-    // Instant JioSaavn catalog rescue if all Piped & Invidious instances fail or return empty
-    const rescued = await saavnSongSearchFallback(query);
-    if (rescued.length) return rescued;
+    // Songs already raced both floors above; nothing left to try.
     return [];
   });
 }
@@ -461,21 +574,49 @@ async function fillEmptyCollection(title: string, author: string, tracks: Track[
 
 export async function playlistTracks(playlistId: string, fresh = false): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] }> {
   return cached(`pl:${playlistId}`, async () => {
-    let out: { title: string; author: string; thumbnail?: string; tracks: Track[] };
-    try {
-      out = await tryInstances(ctx.pipedInstances,
-        (b) => `${b}/playlists/${playlistId}`,
-        (data) => {
-          const tracks = (data.relatedStreams || []).map((i: any) => pipedItemToResult(i, 'song')?.track).filter(Boolean) as Track[];
-          return { title: data.name || 'Playlist', author: data.uploader || '', thumbnail: thumb(data.thumbnailUrl || data.thumbnail), tracks };
-        });
-    } catch {
-      out = await tryInstances(ctx.invidiousInstances,
-        (b) => `${b}/api/v1/playlists/${playlistId}`,
-        (data) => {
-          const tracks = (data.videos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
-          return { title: data.title || 'Playlist', author: data.author || '', thumbnail: thumb(data.playlistThumbnail), tracks };
-        });
+    const resolveUpstreams = async (): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[]; ok: boolean }> => {
+      try {
+        const r = await tryInstances(ctx.pipedInstances,
+          (b) => `${b}/playlists/${playlistId}`,
+          (data) => {
+            const tracks = (data.relatedStreams || []).map((i: any) => pipedItemToResult(i, 'song')?.track).filter(Boolean) as Track[];
+            return { title: data.name || 'Playlist', author: data.uploader || '', thumbnail: thumb(data.thumbnailUrl || data.thumbnail), tracks };
+          });
+        return { ...r, ok: true };
+      } catch {
+        try {
+          const r = await tryInstances(ctx.invidiousInstances,
+            (b) => `${b}/api/v1/playlists/${playlistId}`,
+            (data) => {
+              const tracks = (data.videos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
+              return { title: data.title || 'Playlist', author: data.author || '', thumbnail: thumb(data.playlistThumbnail), tracks };
+            });
+          return { ...r, ok: true };
+        } catch {
+          return { title: '', author: '', tracks: [], ok: false };
+        }
+      }
+    };
+    // ORDER MATTERS: a SUCCESSFUL upstream answer (even trackless) keeps its
+    // TITLE and goes straight to fillEmptyCollection — that title-search is
+    // what renders fixture albums inside the 420ms route sweep, and a real
+    // flapping-empty Piped answers the same way. The Saavn floors run ONLY
+    // when both YouTube-backed upstreams THREW (Piped 400s on Saavn ids,
+    // Invidious is403-ing search) — first its own tracklist, then at least
+    // its metadata, then one flap-bridge retry, so an album opened from
+    // search never renders an empty page.
+    const first = await resolveUpstreams();
+    let out: { title: string; author: string; thumbnail?: string; tracks: Track[] } = {
+      title: first.title, author: first.author, thumbnail: first.thumbnail, tracks: first.tracks,
+    };
+    if (!first.ok) {
+      const rescued = await saavnCollectionTracks(playlistId);
+      if (rescued) out = rescued;
+      if (!out.tracks.length) {
+        const meta = await saavnCollectionTracks(playlistId, true);
+        if (meta) out = { ...meta, tracks: [] };
+        else out = await resolveUpstreams();
+      }
     }
     out.tracks = await fillEmptyCollection(out.title, out.author, out.tracks);
     if (!out.thumbnail && out.tracks[0]?.videoId) out.thumbnail = ytThumb(out.tracks[0].videoId);

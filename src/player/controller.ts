@@ -694,6 +694,7 @@ class PlayerController {
     if (track.source === 'youtube' && !this.altTried.has(track.id)) {
       this.altTried.add(track.id);
       const alt = await this.findAlternative(track);
+      console.warn('[vinyl-fail]', message, 'alt=', alt || 'none', 'videoId=', track.videoId || 'MISSING');
       if (token !== this.playToken) return;
       if (alt) {
         this.altIds.set(track.id, alt);

@@ -21,6 +21,7 @@ import type { TasteProfile } from './taste';
 import type { CategoryChipLike } from './categories';
 import { buildCategoryQueue, libraryTracksForChip } from './categoryQueue';
 import { chipQuery, hourShapeCached, type HourShape } from './timebar';
+import { songFamilyKey } from './songFamily';
 
 export interface PlayCategoryDeps {
   playTracks: (tracks: Track[]) => void;
@@ -121,7 +122,9 @@ export async function playCategory(opts: PlayCategoryOpts, deps: PlayCategoryDep
       searchFn: opts.searchFn,
       shape, hour,
     });
-    const fresh = more.tracks.filter((t) => !opening.some((o) => o.id === t.id));
+    const openingFamilies = new Set(opening.map(songFamilyKey));
+    const fresh = more.tracks.filter((t) =>
+      !opening.some((o) => o.id === t.id) && !openingFamilies.has(songFamilyKey(t)));
     if (fresh.length) {
       deps.addToQueue(shuffle ? shuffleList(fresh) : fresh);
       deps.toast(`+${fresh.length} more ${chip.label}`, 'info');

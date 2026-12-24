@@ -21,6 +21,7 @@ import { search } from './api';
 import { scoreTrackForTaste, type TasteProfile } from './taste';
 import { categoriesOf, trackHourFit, type HourShape } from './timebar';
 import { isChartish, type CategoryChipLike } from './categories';
+import { familyCap } from './songFamily';
 
 export interface BuildQueueOpts {
   chip: CategoryChipLike;
@@ -132,7 +133,9 @@ export function libraryTracksForChip(opts: {
     .map((t) => ({ t, s: scoreTrackForTaste(t, profile, { hideExplicit, recentIds }) * (1 + 0.6 * timeFit(t)) }))
     .sort((a, b) => b.s - a.s)
     .map((x) => x.t);
-  return [...rank(named), ...rank(charts)];
+  // ONE recording per composition: a library holding eleven "Blinding Lights"
+  // variants must not open a mood with all eleven (songFamily.ts).
+  return familyCap([...rank(named), ...rank(charts)]);
 }
 
 export async function buildCategoryQueue(opts: BuildQueueOpts): Promise<BuiltQueue> {
@@ -173,7 +176,10 @@ export async function buildCategoryQueue(opts: BuildQueueOpts): Promise<BuiltQue
       }
     }
     const before = queue.length;
-    queue = capPerArtist(dedupe([...queue, ...gathered]), 3);
+    // Search results are cover/karaoke-heavy (the "eleven Blinding Lights"
+    // incident): family-cap merges them against what the library already put
+    // in the queue, so a composition never appears twice by any artist.
+    queue = capPerArtist(familyCap(dedupe([...queue, ...gathered])), 3);
     fromSearch = Math.max(0, queue.length - before);
   }
 
@@ -181,7 +187,7 @@ export async function buildCategoryQueue(opts: BuildQueueOpts): Promise<BuiltQue
   // track is exactly what made the bar feel generic.
   if (queue.length < 2) {
     const extra = libraryTracksForChip({ ...opts, chip: opts.chip }).slice(0, target);
-    queue = dedupe([...queue, ...extra]);
+    queue = familyCap(dedupe([...queue, ...extra]));
   }
 
   return { tracks: queue.slice(0, target), fromLibrary: Math.min(lib.length, queue.length), fromSearch, queries };

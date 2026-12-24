@@ -1,4 +1,5 @@
 import type { Track } from './types';
+import { songFamilyKey } from './songFamily';
 
 /**
  * Smart Shuffle — Spotify's playlist algorithm, rebuilt client-side
@@ -47,10 +48,14 @@ export function smartShufflePicks(playlist: Track[], pool: Track[], opts: SmartS
   const want = smartShuffleWant(playlist.length);
   if (want <= 0) return [];
   const inPlaylist = new Set(playlist.map((t) => t.id));
+  // A pick may never be another recording of a song already in the playlist
+  // (no covers/karaoke of the playlist's own tracks — songFamily.ts).
+  const playlistFamilies = new Set(playlist.map((t) => songFamilyKey(t)));
   const scored: { t: Track; s: number }[] = [];
   for (const t of pool) {
     if (inPlaylist.has(t.id)) continue;
     if (opts.hideExplicit && t.explicit) continue;
+    if (playlistFamilies.has(songFamilyKey(t))) continue;
     const s = opts.taste(t);
     if (s > 0) scored.push({ t, s });
   }
@@ -58,12 +63,16 @@ export function smartShufflePicks(playlist: Track[], pool: Track[], opts: SmartS
 
   const out: Track[] = [];
   const artistRun = new Map<string, number>();
+  const pickFamilies = new Set<string>();
   for (const { t } of scored) {
     if (out.length >= want) break;
     const run = artistRun.get(t.artist || '') || 0;
     if (run >= 2) continue; // artist diversity among the picks
+    const family = songFamilyKey(t);
+    if (pickFamilies.has(family)) continue; // one recording per composition
     out.push(t);
     artistRun.set(t.artist || '', run + 1);
+    pickFamilies.add(family);
   }
   return out;
 }

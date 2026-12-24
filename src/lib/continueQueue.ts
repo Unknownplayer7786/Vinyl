@@ -9,6 +9,7 @@ import {
   type FlowContext,
 } from './flow';
 import { buildTasteProfile, scoreTrackForTaste, type TasteProfile } from './taste';
+import { songFamilyKey, isDerivativeVersion } from './songFamily';
 
 /**
  * Queue continuation — Flow Engine edition (docs/ALGORITHM_FLOW.md).
@@ -126,6 +127,9 @@ export function moodContinuation(seeds: Track[], opts: ContinuationOpts): Track[
   if (!seeds.length || opts.limit <= 0) return [];
   const seedIds = new Set(seeds.map((s) => s.id));
   const seedKey = seeds.map((s) => s.id).join('|');
+  // Compositions already playing: their covers/remixes/karaoke/instrumentals
+  // can never follow them (the "eleven Blinding Lights" bug — songFamily.ts).
+  const seedFamilies = new Set(seeds.map((s) => songFamilyKey(s)));
 
   // Previous track = last of the active session (the real "what just played").
   const history = opts.history || [];
@@ -137,10 +141,14 @@ export function moodContinuation(seeds: Track[], opts: ContinuationOpts): Track[
   const taste = tasteScorer(opts);
   const ctx: FlowContext = buildFlowContext({ history, stats: opts.stats }, taste, previous);
 
-  const ranked: { track: Track; score: number }[] = [];
+  type Cand = { track: Track; score: number; family: string };
+  const ranked: Cand[] = [];
+  const rankedDeriv: Cand[] = [];
   for (const c of opts.tracks) {
     if (opts.exclude.has(c.id) || seedIds.has(c.id)) continue;
     if (opts.hideExplicit && c.explicit) continue;
+    const family = songFamilyKey(c);
+    if (seedFamilies.has(family)) continue; // never follow a song with its own versions
     // Hierarchy first (the standing product contract: same artist is the
     // strongest "same kind", then album, then shared mood) — the ensemble
     // then orders WITHIN a class and the connected-only candidates (pure
@@ -156,13 +164,29 @@ export function moodContinuation(seeds: Track[], opts: ContinuationOpts): Track[
     if (bucket === null) continue;
     // 0.09× keeps the ensemble strictly inside its class (max shift .09 <
     // the smallest class gap .41).
-    ranked.push({ track: c, score: bucket + 0.09 * ensemble });
+    const entry: Cand = { track: c, score: bucket + 0.09 * ensemble, family };
+    if (isDerivativeVersion(c)) rankedDeriv.push(entry);
+    else ranked.push(entry);
   }
-  ranked.sort((a, b) => b.score - a.score || hash(seedKey + a.track.id) - hash(seedKey + b.track.id));
+  const byScore = (a: Cand, b: Cand) =>
+    b.score - a.score || hash(seedKey + a.track.id) - hash(seedKey + b.track.id);
+  ranked.sort(byScore);
+  rankedDeriv.sort(byScore);
+  // ONE recording per composition: the highest-ranked cut of each family
+  // stays (max score ⇒ max bucket inside a family, so the class ladder is
+  // unaffected), every sibling version falls away. Derivatives only ever
+  // fill the tail when no clean recording connects at all.
+  const onePerFamily = (list: Cand[]): Cand[] => {
+    const seen = new Set<string>();
+    return list.filter((e) => (seen.has(e.family) ? false : (seen.add(e.family), true)));
+  };
+  let finalRanked = onePerFamily(ranked);
+  if (!finalRanked.length) finalRanked = onePerFamily(rankedDeriv);
+  if (!finalRanked.length) return [];
 
   const explore = opts.settings && history.length >= 4;
   return rerankBatch({
-    ranked,
+    ranked: finalRanked.map((e) => ({ track: e.track, score: e.score })),
     limit: opts.limit,
     seedArtists: seeds.map((s) => s.artist).filter((a): a is string => !!a),
     recentIds: ctx.recentIds,
