@@ -9,7 +9,7 @@ import {
   gatedLyricsRequest,
   DEFAULT_MIN_GAP_MS,
 } from '../src/lib/lyricsRateGate';
-import { fetchLyrics, clearLyricsCache, synthesizeWords } from '../src/lib/lyrics';
+import { fetchLyrics, clearLyricsCache, synthesizeWords, parseLRC, parseTTML, normalizeLyricQuery, lyricCandidateMatches } from '../src/lib/lyrics';
 import type { Track } from '../src/lib/types';
 
 const track = (over: Partial<Track> = {}): Track => ({
@@ -197,5 +197,179 @@ describe('auto-sync of plain lyrics (they must still follow the song)', () => {
   it('never leaves a word with a zero or negative duration', () => {
     const words = synthesizeWords('a bb ccc dddd', 5, 5.2);
     for (const w of words) expect(w.end - w.start).toBeGreaterThan(0);
+  });
+});
+
+describe('LRC [offset:±ms] (task 35 — accurate lyrics)', () => {
+  it('shifts line and word timings by a positive offset', () => {
+    const lines = parseLRC('[offset:500]\n[00:10.00]Hello world\n[00:14.50]Second line\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0].time).toBeCloseTo(10.5, 3);
+    expect(lines[1].time).toBeCloseTo(15.0, 3);
+    for (const w of lines[0]?.words ?? []) {
+      expect(w.start).toBeGreaterThanOrEqual(10.5 - 1e-6);
+    }
+  });
+
+  it('applies a negative offset and never goes below zero', () => {
+    const lines = parseLRC('[offset:-800]\n[00:00.30]Early\n[00:10.00]Later\n');
+    expect(lines[0].time).toBeCloseTo(0, 3); // 0.3 - 0.8 clamps to 0
+    expect(lines[1].time).toBeCloseTo(9.2, 3);
+  });
+
+  it('leaves lyrics untouched when no offset tag exists', () => {
+    const lines = parseLRC(lrc);
+    expect(lines[0].time).toBeCloseTo(10, 3);
+  });
+});
+
+describe('lyric candidate validation (task 35 — no wrong-song lyrics)', () => {
+  it('normalizes titles for comparison', () => {
+    expect(normalizeLyricQuery('Weird Fishes (feat. Someone) - Remastered')).toBe('weird fishes remastered');
+    expect(normalizeLyricQuery('  Song: Part 1 ')).toBe('song part 1');
+  });
+
+  it('accepts a duration + title fingerprint even when artist strings differ', () => {
+    expect(lyricCandidateMatches(
+      { trackName: 'Weird Fishes', artistName: 'Radiohead feat. someone', duration: 200 },
+      'Weird Fishes', 'Radiohead', 200,
+    )).toBe(true);
+    // Same exact title + duration is a recording fingerprint (romanized names etc).
+    expect(lyricCandidateMatches(
+      { trackName: 'Weird Fishes', artistName: 'ラジオヘッド', duration: 200 },
+      'Weird Fishes', 'Radiohead', 200,
+    )).toBe(true);
+  });
+
+  it('rejects a candidate whose duration is far off', () => {
+    expect(lyricCandidateMatches(
+      { trackName: 'Weird Fishes', artistName: 'Radiohead', duration: 420 },
+      'Weird Fishes', 'Radiohead', 200,
+    )).toBe(false);
+  });
+
+  it('rejects a different song entirely', () => {
+    expect(lyricCandidateMatches(
+      { trackName: 'Creep', artistName: 'Radiohead', duration: 200 },
+      'Weird Fishes', 'Radiohead', 200,
+    )).toBe(false);
+  });
+
+  it('rejects a shared-title collision with a different artist when duration is unknown', () => {
+    expect(lyricCandidateMatches(
+      { trackName: 'Hello', artistName: 'Someone Else', duration: 0 },
+      'Hello', 'Adele', 0,
+    )).toBe(false);
+  });
+
+  it('falls back to the plain mirror when search only returns wrong songs', async () => {
+    clearLyricsCache();
+    resetLyricsGate();
+    configureLyricsGate({ minGapMs: 0, maxConcurrency: 2 });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url));
+      if (url.includes('/api/search')) {
+        // One synced hit that is clearly a different recording (duration way
+        // off + no shared artist token): must NOT be trusted.
+        return jsonRes([{ id: 7, trackName: 'Completely Different', artistName: 'Other Artist', duration: 99, syncedLyrics: lrc, plainLyrics: 'x' }]);
+      }
+      if (url.includes('lyrics.ovh')) return jsonRes({ lyrics: 'In the deepest ocean, the bottom of the sea' });
+      return jsonRes({}, 404);
+    }));
+    try {
+      const res = await fetchLyrics(track({ duration: 200 }));
+      expect(res).not.toBeNull();
+      expect(res!.source).toBe('lyrics.ovh');
+      expect(res!.synced).toHaveLength(0);
+      expect(res!.plain).toContain('deepest ocean');
+      expect(calls.some((u) => u.includes('/api/search'))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      resetLyricsGate();
+    }
+  });
+});
+
+describe('BetterLyrics TTML source (task 35 — synced before plain)', () => {
+  const ttml = `<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="en">
+  <body><div>
+    <p begin="00:00:12.340" end="00:00:15.100">In the <span begin="00:00:12.340" end="00:00:12.900">deepest</span> <span begin="00:00:12.900" end="00:00:15.100">ocean</span></p>
+    <p begin="00:00:15.500" end="00:00:18.000">The bottom of the sea</p>
+  </div></body>
+</tt>`;
+
+  it('parses line timings and word spans', () => {
+    const lines = parseTTML(ttml);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.time).toBeCloseTo(12.34, 3);
+    expect(lines[0]?.text).toBe('In the deepest ocean');
+    const w0 = (lines[0] && lines[0].words) || [];
+    expect(w0.length).toBeGreaterThanOrEqual(4); // "In the deepest ocean"
+    expect((lines[0]?.words ?? []).map((w) => w.text).join(' ')).toBe('In the deepest ocean');
+    expect(lines[1]?.time).toBeCloseTo(15.5, 3);
+    expect(lines[1]?.text).toBe('The bottom of the sea');
+  });
+
+  it('handles clock without fractions and rejects non-TTML payloads', () => {
+    const lines = parseTTML('<tt><body><div><p begin="00:01:00" end="00:01:03">Hello there</p></div></body></tt>');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.time).toBeCloseTo(60, 3);
+    expect(parseTTML('not xml at all')).toHaveLength(0);
+    expect(parseTTML('')).toHaveLength(0);
+  });
+
+  it('uses BetterLyrics when LRCLIB has nothing, plain only as last resort', async () => {
+    clearLyricsCache();
+    resetLyricsGate();
+    configureLyricsGate({ minGapMs: 0, maxConcurrency: 2 });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url));
+      if (url.includes('lrclib.net')) {
+        if (url.includes('/api/get')) return jsonRes({}, 404);
+        return jsonRes([]); // search: no candidates at all
+      }
+      if (url.includes('lyrics-api.boidu.dev')) {
+        return jsonRes({ ttml });
+      }
+      if (url.includes('lyrics.ovh')) return jsonRes({ lyrics: 'plain mirror text that is long enough to keep' });
+      return jsonRes({}, 404);
+    }));
+    try {
+      const res = await fetchLyrics(track());
+      expect(res).not.toBeNull();
+      expect(res!.source).toBe('BetterLyrics');
+      expect(res!.synced).toHaveLength(2);
+      expect(res!.plain).toContain('deepest ocean');
+    } finally {
+      vi.unstubAllGlobals();
+      resetLyricsGate();
+    }
+  });
+
+  it('falls through to lyrics.ovh when BetterLyrics says 401 (not cached)', async () => {
+    clearLyricsCache();
+    resetLyricsGate();
+    configureLyricsGate({ minGapMs: 0, maxConcurrency: 2 });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('lrclib.net')) {
+        if (url.includes('/api/get')) return jsonRes({}, 404);
+        return jsonRes([]);
+      }
+      if (url.includes('lyrics-api.boidu.dev')) return jsonRes({ error: 'API key required' }, 401);
+      if (url.includes('lyrics.ovh')) return jsonRes({ lyrics: 'plain mirror text that is long enough to keep' });
+      return jsonRes({}, 404);
+    }));
+    try {
+      const res = await fetchLyrics(track());
+      expect(res).not.toBeNull();
+      expect(res!.source).toBe('lyrics.ovh');
+      expect(res!.synced).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+      resetLyricsGate();
+    }
   });
 });

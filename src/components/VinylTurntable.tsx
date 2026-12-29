@@ -5,6 +5,7 @@ import type { Track } from '../lib/types';
 import { library, useSettings } from '../state/library';
 import { player } from '../player/controller';
 import Artwork from './Artwork';
+import { useDelayedFlag } from '../lib/useDelayedFlag';
 
 interface Props {
   track: Track | null;
@@ -26,6 +27,7 @@ interface Props {
  *   as the song advances to 100%, parking outside at -4.5° (r = 1.064 R) when no track is loaded.
  */
 export default function VinylTurntable({ track, playing, loading, duration, time }: Props) {
+  const showLoading = useDelayedFlag(!!loading, 300);
   const settings = useSettings();
   const showVinyl = settings.vinylMode || settings.hidePlayerThumbnail;
   const discRef = useRef<HTMLDivElement>(null);
@@ -41,7 +43,7 @@ export default function VinylTurntable({ track, playing, loading, duration, time
     virtualTime: number;
   } | null>(null);
 
-  const spinning = showVinyl && playing && !loading && Boolean(track);
+  const spinning = showVinyl && playing && !showLoading && Boolean(track);
 
   useEffect(() => {
     if (!showVinyl) return;
@@ -212,7 +214,7 @@ export default function VinylTurntable({ track, playing, loading, duration, time
           <div className="fp-platter-ring" aria-hidden="true" />
           <div
             ref={discRef}
-            className={`fp-vinyl fp-vinyl-disc${loading ? ' is-loading' : ''}`}
+            className={`fp-vinyl fp-vinyl-disc${showLoading ? ' is-loading' : ''}`}
             onPointerDown={onDiscPointerDown}
             title={track ? 'Drag vinyl rim to scrub' : undefined}
           >

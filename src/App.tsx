@@ -14,6 +14,8 @@ import PlaylistEditor from './components/PlaylistEditor';
 import CommandPalette from './components/CommandPalette';
 import PlaylistImportModal from './components/PlaylistImportModal';
 import ListenTogetherModal from './components/ListenTogetherModal';
+import StreamInfoSheet from './components/StreamInfoSheet';
+import Radio from './pages/Radio';
 import FloatingMiniPlayer from './components/FloatingMiniPlayer';
 import RouteBoundary from './components/RouteBoundary';
 import { isArrowKey, uiOwnsArrowKey } from './lib/shortcuts';
@@ -162,11 +164,19 @@ export default function App() {
   useEffect(() => initAutoSync(), [settings.autoSync, settings.syncIntervalMinutes, settings.syncOnStart, settings.syncArtists, settings.syncPlaylists]);
   useEffect(() => initCloudSync(), []);
   useEffect(() => initHomeFeed(), []);
-  // Warm the lossless / JioSaavn / Piped hosts once, off the critical path, so
-  // the first FLAC play does not pay for DNS + TLS on every mirror at once.
+  // Warm the lossless / JioSaavn / Piped hosts off the critical path: the old
+  // fixed 1.2s timer fired mid-initialization on phones (DNS+TLS probes for
+  // every mirror at once) — idle-callback keeps it after the boot settles.
   useEffect(() => {
-    const id = setTimeout(() => warmStreamHosts(), 1200);
-    return () => clearTimeout(id);
+    let cancel: () => void;
+    if (typeof window.requestIdleCallback === 'function') {
+      const h = window.requestIdleCallback(() => warmStreamHosts(), { timeout: 6000 });
+      cancel = () => window.cancelIdleCallback(h);
+    } else {
+      const h = window.setTimeout(() => warmStreamHosts(), 3000);
+      cancel = () => window.clearTimeout(h);
+    }
+    return cancel;
   }, []);
   useEffect(() => initAutoMiniPlayer(), []);
   useEffect(() => initAdaptivePerfMonitor(settings.perfMode), []);
@@ -194,7 +204,27 @@ export default function App() {
     root.dataset.sheetFallback = canRegister ? 'false' : 'true';
     delete root.dataset.sheetDragging;
     root.dataset.fullPlayer = ui.fullPlayerOpen ? 'true' : 'false';
-    root.style.setProperty('--sheet-p', ui.fullPlayerOpen ? '1' : '0');
+    const target = ui.fullPlayerOpen ? 1 : 0;
+    root.style.setProperty('--sheet-p', String(target));
+    // WebKit can stall a reversing @property transition: a close followed by a
+    // fast reopen left the inline style at 1 while the computed value stayed
+    // at 0 — sheet visually closed, state open, invisible full-screen scrim
+    // swallowing every tap (every sidebar/button click dead on macOS Safari).
+    // Re-check once the .5s transition window has passed and hard-set the
+    // value (transition suppressed for one flush) if it never moved; a second
+    // pass covers a first snap that WebKit re-stalled while the main thread
+    // was busy. Browsers whose transition is healthy see no change.
+    const repair = () => {
+      const now = parseFloat(getComputedStyle(root).getPropertyValue('--sheet-p'));
+      if (Number.isFinite(now) && Math.abs(now - target) > 0.02) {
+        root.style.transition = 'none';
+        root.style.setProperty('--sheet-p', String(target));
+        void document.body.offsetHeight;
+        root.style.transition = '';
+      }
+    };
+    const timers = [window.setTimeout(repair, 580), window.setTimeout(repair, 1600)];
+    return () => timers.forEach((t) => clearTimeout(t));
   }, [ui.fullPlayerOpen]);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -243,7 +273,7 @@ export default function App() {
         ui.setCommandOpen(!ui.commandOpen);
         return;
       }
-      if (ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen) return;
+      if (ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen || ui.streamInfoOpen) return;
 
       const target = e.target as HTMLElement;
       const isRangeInput = target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'range';
@@ -286,7 +316,7 @@ export default function App() {
   // means "close". Without this, Back under the queue sheet navigated away.
   const anyOverlay =
     ui.fullPlayerOpen || ui.queueOpen || ui.sidebarOpen ||
-    ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen;
+    ui.commandOpen || ui.importModalOpen || ui.listenRoomOpen || ui.streamInfoOpen;
   const overlayHistRef = useRef<OverlayHistory | null>(null);
   if (!overlayHistRef.current) {
     overlayHistRef.current = createOverlayHistory(
@@ -335,6 +365,7 @@ export default function App() {
   else if (seg[0] === 'playlist') page = <PlaylistPage id={route.params.id} />;
   else if (seg[0] === 'album') page = <AlbumPage id={route.params.id} />;
   else if (seg[0] === 'artist') page = <ArtistPage id={route.params.id} />;
+  else if (seg[0] === 'radio') page = <Radio />;
   else if (seg[0] === 'stats') page = <Stats />;
   else if (seg[0] === 'wrapped') page = <Wrapped />;
   else if (seg[0] === 'settings') page = <Settings />;
@@ -414,6 +445,7 @@ export default function App() {
       <CommandPalette />
       <PlaylistImportModal />
       <ListenTogetherModal />
+      <StreamInfoSheet />
       <FloatingMiniPlayer />
       <GlobalContextMenu />
       <StartupSplash />

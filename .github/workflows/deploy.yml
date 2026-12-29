@@ -61,7 +61,7 @@ jobs:
       # core accessibility contract still holds on the built bundle.
       - run: node tests/secrets_e2e.mjs
       - run: node tests/a11y_audit.mjs
-      - run: node tests/time_of_day_bar_e2e.mjs
+      - run: node tests/home_mood_e2e.mjs
       # Real service worker: install, offline reload, cold-route deep link,
       # relaunch — the release-gate items the UI matrix never covers (N-03).
       - run: node tests/pwa_offline_e2e.mjs

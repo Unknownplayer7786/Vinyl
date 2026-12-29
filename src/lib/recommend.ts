@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { Track } from './types';
+import { buildFlowContext, sequenceForFlow, type FlowContext } from './flow';
 import { library, type LibraryState } from '../state/library';
 import { player } from '../player/controller';
 import { toast } from '../state/toast';
@@ -322,7 +323,27 @@ export function diversifyMixTracks(
       }
     }
   }
-  return interleaved.slice(0, limit);
+  // Spotify's algotorial step: selection is done — now ORDER it to flow.
+  // The greedy path opens with the taste-strongest track and walks the
+  // ensemble (content flow + learned transitions + taste), keeping the
+  // anti-clump guarantee as a hard rule inside the walk.
+  return sequenceForFlow(interleaved.slice(0, limit), mixFlowContext(lib, profile));
+}
+
+/** Flow context for sequencing a generated mix (taste from the given profile). */
+function mixFlowContext(lib: LibraryState, profile: TasteProfile): FlowContext {
+  const history = lib.history || [];
+  const last = history.length ? history.reduce((a, b) => (b.at > a.at ? b : a)) : undefined;
+  const previous = last ? lib.tracks[last.trackId] : undefined;
+  const taste = (t: Track) => {
+    const s = scoreTrackForTaste(t, profile, {
+      hideExplicit: lib.settings.hideExplicit,
+      discovery: lib.settings.discoveryIntensity,
+      noveltyBias: 1,
+    });
+    return s <= 0 ? 0 : Math.min(1, s / 8);
+  };
+  return buildFlowContext({ history, stats: lib.stats }, taste, previous);
 }
 
 function buildPlaylistMembership(lib: LibraryState): Map<string, string> {

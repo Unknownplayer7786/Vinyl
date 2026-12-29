@@ -37,6 +37,8 @@ interface Deck {
   sawState: boolean;
   sawPlaying: boolean;
   nudges: number;
+  /** Transient error-5 reloads already spent for the current play(). */
+  ytRetries: number;
 }
 
 export type YtEvent = { type: 'ended' } | { type: 'error'; code: number } | { type: 'playing' } | { type: 'paused' } | { type: 'buffering' };
@@ -107,7 +109,7 @@ export class YouTubeEngine {
     const make = (idx: number) => new Promise<void>((resolve) => {
       const el = document.createElement('div');
       this.container.appendChild(el);
-      const deck: Deck = { player: null, ready: false, videoId: null, el, retired: true, settle: null, startTimer: null, watchdog: null, sawState: false, sawPlaying: false, nudges: 0 };
+      const deck: Deck = { player: null, ready: false, videoId: null, el, retired: true, settle: null, startTimer: null, watchdog: null, sawState: false, sawPlaying: false, nudges: 0, ytRetries: 0 };
       this.decks[idx] = deck;
       deck.player = new window.YT.Player(el, {
         width: 320, height: 180,
@@ -183,7 +185,59 @@ export class YouTubeEngine {
 
   private onDeckError(deck: Deck, code: number) {
     this.clearTimers(deck);
-    if (deck.settle) { this.settle(deck, false, new Error(code < 0 ? 'This upload would not start' : `YouTube error ${code}`)); return; }
+    // YouTube's error 5 ("player configuration error") is TRANSIENT: the
+    // same perfectly-embeddable videoId fails with ERR5 during player-quota
+    // blips and plays on the very next attempt (verified side-by-side:
+    // ERR5 → reload → STATE playing). One quick reload of the SAME upload
+    // before we call the deck dead — non-transient codes (100/150/101 …)
+    // skip straight to the normal failure path.
+    if (deck.settle && code === 5 && deck.videoId && deck.ytRetries < 1) {
+      deck.ytRetries += 1;
+      const vid = deck.videoId;
+      setTimeout(() => {
+        if (!deck.settle || deck.retired) return;
+        try {
+          deck.sawState = false;
+          deck.sawPlaying = false;
+          deck.player.loadVideoById(vid);
+          deck.player.playVideo();
+          deck.startTimer = setTimeout(() => {
+            if (deck.settle) this.settle(deck, false, new Error('This track took too long to load'));
+          }, LOAD_TIMEOUT);
+        } catch (e: any) {
+          this.settle(deck, false, new Error(e?.message || 'Could not load the video'));
+        }
+      }, 1000);
+      return;
+    }
+    if (deck.settle) {
+      const msg = code < 0 ? 'This upload would not start' : `YouTube error ${code}`;
+      console.warn('[vinyl-yt]', msg, 'videoId=', deck.videoId, 'retries=', deck.ytRetries);
+      this.settle(deck, false, new Error(msg)); return;
+    }
+    // Mid-play form of the same transient blip: the deck had already
+    // resolved play() (settle cleared) when error 5 lands a second into the
+    // video. Reload the SAME upload at the current position instead of
+    // killing the track; a second error5 (ytRetries spent) falls through to
+    // the normal failure path below.
+    if (code === 5 && deck.videoId && !deck.retired && this.isCurrent(deck) && deck.ytRetries < 1) {
+      deck.ytRetries += 1;
+      const vid = deck.videoId;
+      let at = 0;
+      try { at = deck.player.getCurrentTime() || 0; } catch { /* ignore */ }
+      console.warn('[vinyl-yt-reload]', vid, 'at=', at);
+      setTimeout(() => {
+        if (deck.retired || !this.isCurrent(deck)) return;
+        try {
+          deck.player.loadVideoById(vid, at);
+          deck.player.playVideo();
+        } catch {
+          if (this.isCurrent(deck)) this.emit({ type: 'error', code });
+        }
+      }, 1000);
+      return;
+    }
+    console.warn('[vinyl-yt-emit]', 'code=', code, 'videoId=', deck.videoId, 'retired=', deck.retired, 'current=', this.isCurrent(deck), 'hasPlay=', !!deck.settle);
     if (this.isCurrent(deck)) this.emit({ type: 'error', code });
   }
 
@@ -243,6 +297,7 @@ export class YouTubeEngine {
     deck.sawState = false;
     deck.sawPlaying = false;
     deck.nudges = 0;
+    deck.ytRetries = 0;
     this.expectPlaying = true;
     const started = new Promise<boolean>((resolve, reject) => {
       deck.settle = (ok, err) => (err ? reject(err) : resolve(ok));

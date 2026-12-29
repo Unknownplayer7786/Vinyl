@@ -4,13 +4,20 @@ import { chartQueriesFor, isChartSong, interleaveTracks } from './charts';
 import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, decodeHtml, matchSaavnSong } from './saavn';
 import {
   DEFAULT_LOSSLESS_INSTANCES,
+  GDSTUDIO_BASE,
+  INSTABLE_BASE,
   buildLosslessQuery,
   formatLosslessLabel,
   isLosslessCorsSafe,
   losslessQueryVariants,
   matchLosslessCandidates,
   probeAudioUrl,
+  searchArchiveOrgFlac,
+  searchGdStudioFlac,
+  searchInstableFlac,
+  searchWikimediaFlac,
 } from './lossless';
+import { oEmbedUrlFor } from './linkParse';
 import { networkMonitor } from './network';
 import { streamSession, retryAfterMs, ttlForUrl } from './streamSession';
 
@@ -36,7 +43,7 @@ let ctx: ApiContext = {
   losslessInstances: [...DEFAULT_LOSSLESS_INSTANCES],
   saavnInstances: [...DEFAULT_SAAVN_INSTANCES],
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
-  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de'],
+  invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://invidious.darkness.services'],
   customProxy: '',
   country: 'US',
   safeSearch: false,
@@ -293,6 +300,49 @@ const FILTER_MAP: Record<SearchFilter, string> = {
   playlists: 'music_playlists',
 };
 
+/** One JioSaavn item → a playable Track (shared by the song-search rescue and
+ *  the album/playlist collection loader). null when the item can't stream. */
+function saavnItemToTrack(it: any): Track | null {
+  if (!it || typeof it !== 'object') return null;
+  const id = String(it.id || '').trim();
+  const title = decodeHtml(String(it.name || it.title || '').trim());
+  if (!id || !title) return null;
+  const primary = Array.isArray(it?.artists?.primary)
+    ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+    : decodeHtml(String(it.primaryArtists || it.singers || 'Unknown Artist').trim());
+  const imgs = Array.isArray(it.image) ? it.image : [];
+  const art = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+  const dls = Array.isArray(it.downloadUrl) ? it.downloadUrl : [];
+  const bestDl = dls[dls.length - 1]?.url || dls[dls.length - 1]?.link || '';
+  const dur = Math.max(0, Math.round(Number(it.duration) || 0));
+  if (!bestDl) return null;
+  return {
+    id: `saavn:${id}`,
+    title,
+    artist: primary || 'Unknown Artist',
+    album: it.album?.name ? decodeHtml(String(it.album.name)) : undefined,
+    duration: dur,
+    thumbnail: art,
+    source: 'saavn',
+    url: String(bestDl).replace(/^http:\/\//i, 'https://'),
+    mime: 'audio/mp4',
+  };
+}
+
+function saavnSongItemToResult(it: any): SearchResult | null {
+  const track = saavnItemToTrack(it);
+  if (!track) return null;
+  return {
+    kind: 'song',
+    id: track.id,
+    title: track.title,
+    subtitle: track.artist,
+    thumbnail: track.thumbnail,
+    duration: track.duration,
+    track,
+  };
+}
+
 async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
   if (!ctx.saavnInstances.length) return [];
   try {
@@ -303,39 +353,8 @@ async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
         const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
         const out: SearchResult[] = [];
         for (const it of items) {
-          if (!it || typeof it !== 'object') continue;
-          const id = String(it.id || '').trim();
-          const title = decodeHtml(String(it.name || it.title || '').trim());
-          if (!id || !title) continue;
-          const primary = Array.isArray(it?.artists?.primary)
-            ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
-            : decodeHtml(String(it.primaryArtists || it.singers || 'Unknown Artist').trim());
-          const imgs = Array.isArray(it.image) ? it.image : [];
-          const art = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
-          const dls = Array.isArray(it.downloadUrl) ? it.downloadUrl : [];
-          const bestDl = dls[dls.length - 1]?.url || dls[dls.length - 1]?.link || '';
-          const dur = Math.max(0, Math.round(Number(it.duration) || 0));
-          if (!bestDl) continue;
-          const track: Track = {
-            id: `saavn:${id}`,
-            title,
-            artist: primary || 'Unknown Artist',
-            album: it.album?.name ? decodeHtml(String(it.album.name)) : undefined,
-            duration: dur,
-            thumbnail: art,
-            source: 'saavn',
-            url: String(bestDl).replace(/^http:\/\//i, 'https://'),
-            mime: 'audio/mp4',
-          };
-          out.push({
-            kind: 'song',
-            id: track.id,
-            title: track.title,
-            subtitle: track.artist,
-            thumbnail: track.thumbnail,
-            duration: track.duration,
-            track,
-          });
+          const r = saavnSongItemToResult(it);
+          if (r) out.push(r);
         }
         if (!out.length) throw new Error('empty saavn search');
         return out;
@@ -347,19 +366,122 @@ async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
   }
 }
 
+/** Typed rescue for the album/artist/playlist filters. Piped's music_* filters
+ *  have started returning empty items arrays upstream (and Invidious search is
+ *  disabled on several instances), which left those tabs with NOTHING while
+ *  songs kept working — full_audit's five "no results" failures. JioSaavn's
+ *  proxy serves every type, so the tier order holds: Piped first, Saavn as
+ *  the always-there floor. */
+async function saavnTypedSearchFallback(query: string, filter: 'albums' | 'artists' | 'playlists'): Promise<SearchResult[]> {
+  if (!ctx.saavnInstances.length) return [];
+  try {
+    return await tryInstances(
+      ctx.saavnInstances,
+      (b) => `${b}/api/search/${filter}?query=${encodeURIComponent(query)}&limit=18`,
+      (data) => {
+        const items = data?.data?.results || data?.results || (Array.isArray(data?.data) ? data.data : []);
+        const out: SearchResult[] = [];
+        for (const it of items) {
+          if (!it || typeof it !== 'object') continue;
+          const id = String(it.id || '').trim();
+          const title = decodeHtml(String(it.name || it.title || '').trim());
+          if (!id || !title) continue;
+          const imgs = Array.isArray(it.image) ? it.image : [];
+          const thumb = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+          if (filter === 'artists') {
+            out.push({ kind: 'artist', id, title, subtitle: decodeHtml(String(it.role || 'Artist')), thumbnail: thumb });
+          } else if (filter === 'albums') {
+            const artists = Array.isArray(it.artists?.primary)
+              ? it.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+              : decodeHtml(String(it.primaryArtists || '').trim());
+            const bits = [it.year, artists].filter(Boolean).map(String);
+            out.push({ kind: 'album', id, title, subtitle: bits.join(' · ') || 'Album', thumbnail: thumb });
+          } else {
+            const count = Number(it.songCount) || 0;
+            out.push({ kind: 'playlist', id, title, subtitle: count ? `${count} songs` : 'Playlist', thumbnail: thumb });
+          }
+        }
+        if (!out.length) throw new Error('empty saavn typed search');
+        return out;
+      },
+      { timeout: 4200, hedgeMs: 450, healthPrefix: 'saavn' },
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Resolve an album/playlist id to its tracks through the Saavn proxy — the
+ *  floor under playlistTracks when Piped and Invidious can't serve the id
+ *  (both are degraded upstream right now, which broke every album page).
+ *  `metaOnly` returns the collection's NAME/AUTHOR even when its songs list
+ *  is empty, so fillEmptyCollection can search the title instead of showing
+ *  a tracklist with nothing in it. */
+async function saavnCollectionTracks(id: string, metaOnly = false): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] } | null> {
+  if (!ctx.saavnInstances.length) return null;
+  for (const shape of ['albums', 'playlists']) {
+    try {
+      return await tryInstances(
+        ctx.saavnInstances,
+        (b) => `${b}/api/${shape}?id=${encodeURIComponent(id)}`,
+        (data) => {
+          const d = data?.data;
+          if (!d || !d.name) throw new Error('no collection data');
+          const songs = (Array.isArray(d.songs) ? d.songs : []).map(saavnItemToTrack).filter((t: Track | null): t is Track => !!t);
+          if (!songs.length && !metaOnly) throw new Error('empty collection');
+          const imgs = Array.isArray(d.image) ? d.image : [];
+          const thumb = String(imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '').replace(/^http:\/\//i, 'https://') || undefined;
+          const author = Array.isArray(d.artists?.primary)
+            ? d.artists.primary.map((a: any) => decodeHtml(String(a?.name || '').trim())).filter(Boolean).join(', ')
+            : decodeHtml(String(d.primaryArtists || '').trim()) || 'Unknown Artist';
+          return { title: decodeHtml(String(d.name || 'Collection')), author, thumbnail: thumb, tracks: songs };
+        },
+        { timeout: 4200, hedgeMs: 450, healthPrefix: 'saavn' },
+      );
+    } catch { /* try the other collection shape */ }
+  }
+  return null;
+}
+
 export async function search(query: string, filter: SearchFilter = 'songs'): Promise<SearchResult[]> {
   if (!query.trim()) return [];
   return cached(`search:${filter}:${query}`, async () => {
     const kindHint: SearchResult['kind'] = filter === 'songs' ? 'song' : filter === 'videos' ? 'video' : filter === 'albums' ? 'album' : filter === 'artists' ? 'artist' : 'playlist';
-    try {
-      const res = await tryInstances(
-        ctx.pipedInstances,
-        (b) => `${b}/search?q=${encodeURIComponent(query)}&filter=${FILTER_MAP[filter]}`,
-        (data) => (data.items || []).map((i: any) => pipedItemToResult(i, kindHint)).filter(Boolean) as SearchResult[],
-        { timeout: 4200, hedgeMs: 550 },
-      );
-      if (res.length || filter !== 'songs') return res;
-    } catch { /* fall through */ }
+    const pipedSearch = async (): Promise<SearchResult[]> => tryInstances(
+      ctx.pipedInstances,
+      (b) => `${b}/search?q=${encodeURIComponent(query)}&filter=${FILTER_MAP[filter]}`,
+      (data) => (data.items || []).map((i: any) => pipedItemToResult(i, kindHint)).filter(Boolean) as SearchResult[],
+      { timeout: 4200, hedgeMs: 550 },
+    );
+    const nonEmpty = (p: Promise<SearchResult[]>) =>
+      p.then((r) => (r.length ? r : Promise.reject(new Error('empty'))));
+
+    if (filter === 'albums' || filter === 'artists' || filter === 'playlists') {
+      // Typed tabs race Piped against the Saavn proxy and take the FIRST
+      // non-empty answer: Piped's music_* filters flap upstream (empty items
+      // arrays for seconds at a time — verified live), while Saavn always
+      // serves all three types, so the tabs render in ~1-2s either way.
+      try {
+        return await Promise.any([nonEmpty(pipedSearch()), nonEmpty(saavnTypedSearchFallback(query, filter))]);
+      } catch {
+        return [];
+      }
+    }
+
+    if (filter === 'songs') {
+      // Songs race the same way: during outages Piped HANGS for its full
+      // 4.2s timeout instead of failing fast, which blew fixed search
+      // budgets while Saavn answered in ~1s (live-verified). First non-empty
+      // wins; if both come back empty, Invidious is the last ditch below.
+      try {
+        return await Promise.any([nonEmpty(pipedSearch()), nonEmpty(saavnSongSearchFallback(query))]);
+      } catch { /* fall through */ }
+    } else {
+      try {
+        const res = await pipedSearch();
+        if (res.length) return res;
+      } catch { /* fall through */ }
+    }
 
     try {
       const inv = await tryInstances(
@@ -373,9 +495,7 @@ export async function search(query: string, filter: SearchFilter = 'songs'): Pro
       if (filter !== 'songs') throw new Error('Search unavailable');
     }
 
-    // Instant JioSaavn catalog rescue if all Piped & Invidious instances fail or return empty
-    const rescued = await saavnSongSearchFallback(query);
-    if (rescued.length) return rescued;
+    // Songs already raced both floors above; nothing left to try.
     return [];
   });
 }
@@ -459,21 +579,49 @@ async function fillEmptyCollection(title: string, author: string, tracks: Track[
 
 export async function playlistTracks(playlistId: string, fresh = false): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[] }> {
   return cached(`pl:${playlistId}`, async () => {
-    let out: { title: string; author: string; thumbnail?: string; tracks: Track[] };
-    try {
-      out = await tryInstances(ctx.pipedInstances,
-        (b) => `${b}/playlists/${playlistId}`,
-        (data) => {
-          const tracks = (data.relatedStreams || []).map((i: any) => pipedItemToResult(i, 'song')?.track).filter(Boolean) as Track[];
-          return { title: data.name || 'Playlist', author: data.uploader || '', thumbnail: thumb(data.thumbnailUrl || data.thumbnail), tracks };
-        });
-    } catch {
-      out = await tryInstances(ctx.invidiousInstances,
-        (b) => `${b}/api/v1/playlists/${playlistId}`,
-        (data) => {
-          const tracks = (data.videos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
-          return { title: data.title || 'Playlist', author: data.author || '', thumbnail: thumb(data.playlistThumbnail), tracks };
-        });
+    const resolveUpstreams = async (): Promise<{ title: string; author: string; thumbnail?: string; tracks: Track[]; ok: boolean }> => {
+      try {
+        const r = await tryInstances(ctx.pipedInstances,
+          (b) => `${b}/playlists/${playlistId}`,
+          (data) => {
+            const tracks = (data.relatedStreams || []).map((i: any) => pipedItemToResult(i, 'song')?.track).filter(Boolean) as Track[];
+            return { title: data.name || 'Playlist', author: data.uploader || '', thumbnail: thumb(data.thumbnailUrl || data.thumbnail), tracks };
+          });
+        return { ...r, ok: true };
+      } catch {
+        try {
+          const r = await tryInstances(ctx.invidiousInstances,
+            (b) => `${b}/api/v1/playlists/${playlistId}`,
+            (data) => {
+              const tracks = (data.videos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
+              return { title: data.title || 'Playlist', author: data.author || '', thumbnail: thumb(data.playlistThumbnail), tracks };
+            });
+          return { ...r, ok: true };
+        } catch {
+          return { title: '', author: '', tracks: [], ok: false };
+        }
+      }
+    };
+    // ORDER MATTERS: a SUCCESSFUL upstream answer (even trackless) keeps its
+    // TITLE and goes straight to fillEmptyCollection — that title-search is
+    // what renders fixture albums inside the 420ms route sweep, and a real
+    // flapping-empty Piped answers the same way. The Saavn floors run ONLY
+    // when both YouTube-backed upstreams THREW (Piped 400s on Saavn ids,
+    // Invidious is403-ing search) — first its own tracklist, then at least
+    // its metadata, then one flap-bridge retry, so an album opened from
+    // search never renders an empty page.
+    const first = await resolveUpstreams();
+    let out: { title: string; author: string; thumbnail?: string; tracks: Track[] } = {
+      title: first.title, author: first.author, thumbnail: first.thumbnail, tracks: first.tracks,
+    };
+    if (!first.ok) {
+      const rescued = await saavnCollectionTracks(playlistId);
+      if (rescued) out = rescued;
+      if (!out.tracks.length) {
+        const meta = await saavnCollectionTracks(playlistId, true);
+        if (meta) out = { ...meta, tracks: [] };
+        else out = await resolveUpstreams();
+      }
     }
     out.tracks = await fillEmptyCollection(out.title, out.author, out.tracks);
     if (!out.thumbnail && out.tracks[0]?.videoId) out.thumbnail = ytThumb(out.tracks[0].videoId);
@@ -599,7 +747,9 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   // for ten minutes because of a single unavailable song, which is how a
   // listener ended up on JioSaavn for the rest of the session.
   const ready = bases.filter((b) => available(`lossless:${b}`) && sourceUsable(`lossless:${b}`));
-  if (!ready.length) return null;
+  // Every addon mirror may be parked (public gateways come and go) — the
+  // built-in Internet Archive source still has somewhere to look, so an empty
+  // addon pool is not a dead tier.
   const pool = ready;
   const best = bestLosslessBase;
   if (best && pool.includes(best)) pool.sort((a, b) => (a === best ? -1 : b === best ? 1 : 0));
@@ -611,7 +761,9 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
     void warmMirror(found.url);
     const host = /^(https?:\/\/[^/]+)/i.exec(found.url)?.[1];
     if (host) bestLosslessBase = /monochrome\.st$/i.test(host) ? host : (mirroredBase.get(track.id) || host);
-    streamSession.reportSuccess(`lossless:${pool[0]}`);
+    // With every addon mirror parked the winner came from the built-in
+    // Archive source — credit the host that actually answered.
+    streamSession.reportSuccess(`lossless:${pool[0] || host || 'archive.org'}`);
     streamSession.clearMiss(`lossless:${q}`);
     streamSession.remember(key, found, ttlForUrl(found.url));
   }
@@ -666,6 +818,23 @@ async function resolveLosslessVerified(
   let okRuns = 0;
   let errRuns = 0;
   let pendingRuns = 0;
+  // Built-in FLAC sources: start on the same clock as the addon catalogue
+  // searches but fail differently (public, session-free, no mirror gateway).
+  // archive.org is a reliable direct CORS pull; GDStudio/NetEase and
+  // Wikimedia Commons answer directly too, but their edges drop the ACAO
+  // header under burst load, so their fetches ride the user's proxy whenever
+  // one is configured; Instable (Qobuz) sends no CORS headers of its own and
+  // only answers through that proxy, failing fast (harmlessly) without one.
+  // Whatever lands first joins `shelves` before candidate ordering; slow
+  // shelves never hold the probe queue hostage.
+  const proxiedFetch: typeof fetch = (input: any, init?: any) => {
+    const url = typeof input === 'string' ? input : input?.url;
+    return fetch(proxied(String(url)), init);
+  };
+  const archiveRun = searchArchiveOrgFlac(track, fetch, 4600).catch(() => [] as any[]);
+  const gdRun = searchGdStudioFlac(track, proxiedFetch, 4600).catch(() => [] as any[]);
+  const commonsRun = searchWikimediaFlac(track, proxiedFetch, 4200).catch(() => [] as any[]);
+  const instableRun = searchInstableFlac(track, proxiedFetch, 4600, qTier).catch(() => [] as any[]);
   const runs = catalogues.flatMap((base) => queries.map(async (qq: string) => {
     pendingRuns += 1;
     try {
@@ -677,11 +846,44 @@ async function resolveLosslessVerified(
     } catch { errRuns += 1; /* a slow or dead variant costs nothing — others are in flight */ }
     finally { pendingRuns -= 1; }
   }));
+  // Built-in shelves join `shelves` the moment they land (handlers attached
+  // before any await, so landing order is preserved). GDStudio/NetEase is
+  // promoted ahead of archive.org at snapshot time because it carries the
+  // full commercial catalogue, whereas archive.org's strength is deep
+  // public-domain/odd-release coverage.
+  void gdRun.then((items) => { if (Array.isArray(items) && items.length) shelves.push({ base: GDSTUDIO_BASE, items }); });
+  void archiveRun.then((items) => { if (Array.isArray(items) && items.length) shelves.push({ base: 'https://archive.org', items }); });
+  void commonsRun.then((items) => { if (Array.isArray(items) && items.length) shelves.push({ base: 'https://commons.wikimedia.org', items }); });
+  void instableRun.then((items) => { if (Array.isArray(items) && items.length) shelves.push({ base: INSTABLE_BASE, items }); });
   await Promise.race([
     Promise.allSettled(runs),
     new Promise((r) => setTimeout(r, GATHER_WALL_MS)),
   ]);
-  const searches = shelves.slice();
+  // Collect the built-in shelves with whatever budget is left after reserving
+  // room for the stream probes (the part that actually proves playback).
+  // GDStudio/NetEase is promoted ahead of archive.org because it carries the
+  // full commercial catalogue, whereas archive.org's strength is deep
+  // public-domain/odd-release coverage. The probe reserve is 1.2s (a Range
+  // first-bytes check is one fast request, probed four at a time) so the
+  // two-step GDStudio search→url shelf has room to land inside the deadline.
+  const collectUntil = Math.max(350, remaining() - 1200);
+  // Probe as soon as the GDStudio shelf lands — do NOT wait for the
+  // secondary shelves: a healthy two-step GDStudio answer otherwise sits
+  // idle behind archive.org's full window and loses the race to the
+  // playback tier's FLAC budget (measured live: ~1.6s of dead collect time,
+  // the winner landing just after the tier had fallen back to JioSaavn).
+  // Secondaries landing inside the same window still join the snapshot;
+  // slower ones simply miss this run.
+  await Promise.race([
+    gdRun,
+    new Promise((r) => setTimeout(r, collectUntil)),
+  ]);
+  const BUILTIN_ORDER = [GDSTUDIO_BASE, 'https://archive.org', 'https://commons.wikimedia.org', INSTABLE_BASE];
+  const builtinSet = new Set(BUILTIN_ORDER);
+  const searches = [
+    ...shelves.filter((s) => !builtinSet.has(s.base)),
+    ...BUILTIN_ORDER.flatMap((b) => shelves.filter((s) => s.base === b)),
+  ];
   const catalogueDefinitive = pendingRuns === 0 && errRuns === 0 && okRuns === runs.length;
 
   type Cand = { id: string; base: string; directUrl?: string };
@@ -690,7 +892,8 @@ async function resolveLosslessVerified(
   const fallback: Cand[] = [];
   for (const { base, items } of searches) {
     const apiBase = base.replace(/\/c$/, '');
-    for (const m of matchLosslessCandidates(track, items)) {
+    const matches = matchLosslessCandidates(track, items);
+    for (const m of matches) {
       // The same recording is listed under both catalogue views; keep the first.
       if (seen.has(m.id)) continue;
       seen.add(m.id);
@@ -858,7 +1061,38 @@ export async function resolveSaavnStream(track: Track, forceCompact = false): Pr
   return found;
 }
 
-export async function resolveStream(videoId: string): Promise<ResolvedStream | null> {
+/**
+ * Codec preference for direct adaptive streams — the same ordering Yuma's
+ * PlaybackFormatSelector uses (opus > AAC > other), with lossless first to
+ * match Vinyl's standing tier rule. `audio/webm` without a codec string is
+ * treated as Opus because YouTube's WebM audio adaptive format always is.
+ */
+export function codecRank(mime: string): number {
+  const m = (mime || '').toLowerCase();
+  if (!m) return 0;
+  if (m.includes('flac')) return 4;
+  if (m.includes('opus') || m.startsWith('audio/webm')) return 3;
+  if (m.includes('mp4a') || m.includes('aac') || m.startsWith('audio/mp4')) return 2;
+  if (m.startsWith('audio/')) return 1;
+  return 0;
+}
+
+/**
+ * Rejects teaser/preview renditions the way Yuma does: when we know the real
+ * track length (>= 90s), a stream whose size/bandwidth implies less than 90%
+ * of that length is a preview, not the song. Streams without size metadata
+ * pass (a whole-track googlevideo URL is the norm on this tier).
+ */
+export function isLikelyPreviewStream(stream: { contentLength?: number | string; bitrate?: number | string }, expectedDurationSec: number): boolean {
+  if (!(expectedDurationSec >= 90)) return false;
+  const bytes = Number(stream.contentLength) || 0;
+  const bps = Number(stream.bitrate) || 0;
+  if (bytes <= 0 || bps <= 0) return false;
+  const estSec = (bytes * 8) / bps;
+  return estSec > 0 && estSec < expectedDurationSec * 0.9;
+}
+
+export async function resolveStream(videoId: string, durationSec = 0): Promise<ResolvedStream | null> {
   if (!videoId) return null;
   const key = `stream:${videoId}:${ctx.lowDataMode ? 'low' : 'hi'}`;
   const hit = streamSession.recall<ResolvedStream>(key);
@@ -866,12 +1100,21 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
   const timeout = ctx.customProxy ? 4000 : 1800;
   const nonCorsInvidious = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
   const attempts: Promise<ResolvedStream>[] = [];
+  const rankOf = (a: any) => codecRank(String(a.mimeType || a.type || ''));
   const sortByMode = (a: any, b: any) => {
     const ba = Number(a.bitrate) || 0;
     const bb = Number(b.bitrate) || 0;
-    if (ctx.lowDataMode) return Math.abs(ba - 64000) - Math.abs(bb - 64000);
+    if (ctx.lowDataMode) {
+      const prox = Math.abs(ba - 64000) - Math.abs(bb - 64000);
+      if (prox) return prox;
+    }
+    // Opus (and FLAC, if a mirror ever serves it) before AAC at equal class,
+    // then the existing bitrate ordering inside each class.
+    const rank = rankOf(b) - rankOf(a);
+    if (rank) return rank;
     return bb - ba;
   };
+  const notPreview = (a: any) => !isLikelyPreviewStream(a, durationSec);
   for (const rawBase of ctx.pipedInstances) {
     const base = rawBase.replace(/\/$/, '');
     if (!base || (!ctx.customProxy && (!available(`stream:${base}`) || !sourceUsable(`stream:${base}`)))) continue;
@@ -886,7 +1129,7 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
         classifySourceError(`stream:${base}`, e);
         throw e;
       }
-      const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4'));
+      const aud = (data.audioStreams || []).filter((a: any) => a.url && canPlayMime(a.mimeType || 'audio/mp4') && notPreview(a));
       if (!aud.length) throw new Error('no audio');
       aud.sort(sortByMode);
       const best = aud[0];
@@ -908,7 +1151,7 @@ export async function resolveStream(videoId: string): Promise<ResolvedStream | n
       }
       const aud = (data.adaptiveFormats || []).filter((a: any) => {
         const mime = (a.type || 'audio/mp4').split(';')[0];
-        return (a.type || '').startsWith('audio') && a.url && canPlayMime(mime);
+        return (a.type || '').startsWith('audio') && a.url && canPlayMime(mime) && notPreview(a);
       });
       if (!aud.length) throw new Error('no audio');
       aud.sort(sortByMode);
@@ -1018,15 +1261,23 @@ export async function calibrateStartupNetwork(maxWaitMs = 950): Promise<StartupC
   const saavnBases = (ctx.saavnInstances || []).filter(Boolean).slice(0, 2).map((b) => b.replace(/\/$/, ''));
   const flacBases = (ctx.losslessInstances || []).filter(Boolean).slice(0, 2).map((b) => b.replace(/\/$/, ''));
   const pipedBases = (ctx.pipedInstances || []).filter(Boolean).slice(0, 2).map((b) => b.replace(/\/$/, ''));
+  // The built-in GDStudio/NetEase shelf is calibration-relevant in its own
+  // right: when the add-on pool is dead (the Dec-2026 status quo) this is the
+  // probe that keeps `losslessFast` honest about the pull source that will
+  // actually answer first.
+  const gdProbeUrl = `${GDSTUDIO_BASE}/api.php?types=search&source=netease&name=daft&count=1&pages=1`;
 
   const runProbes = async () => {
-    const [saavnRtts, flacRtts] = await Promise.all([
+    const [saavnRtts, flacRtts, gdRtts] = await Promise.all([
       Promise.all(saavnBases.map((b) => probeEndpoint(`${b}/api/search/songs?query=daft&limit=1`, `saavn:${b}`, maxWaitMs))),
       Promise.all(flacBases.map((b) => probeEndpoint(`${b}/search?q=daft&limit=1`, `lossless:${b}`, maxWaitMs))),
       Promise.all(pipedBases.map((b) => probeEndpoint(`${b}/trending?region=${ctx.country || 'US'}`, b, maxWaitMs))),
+      probeEndpoint(gdProbeUrl, `lossless:${GDSTUDIO_BASE}`, maxWaitMs).then((r) => [r]),
     ]);
     const bestSaavn = Math.min(...(saavnRtts.length ? saavnRtts : [Infinity]));
-    const bestFlac = Math.min(...(flacRtts.length ? flacRtts : [Infinity]));
+    const bestFlacPool = Math.min(...(flacRtts.length ? flacRtts : [Infinity]));
+    const bestGd = Math.min(...(gdRtts && gdRtts.length ? gdRtts : [Infinity]));
+    const bestFlac = Math.min(bestFlacPool, bestGd);
     startupCalib.bestSaavnRtt = Number.isFinite(bestSaavn) ? bestSaavn : 0;
     startupCalib.bestLosslessRtt = Number.isFinite(bestFlac) ? bestFlac : 0;
     // On mobile/iPhone, only hold playback for FLAC if the lossless mirror answered crisply (<680ms)
@@ -1057,6 +1308,10 @@ export async function refreshMirrorHealth(): Promise<void> {
 }
 
 async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, rttMs: number, ok: boolean) => void): Promise<void> {
+  // On a slow (2G-class) link the whole point of the tier is to stop touching
+  // FLAC infrastructure — background mirror pings would burn metered bytes
+  // for zero playback benefit. The next tick after recovery re-probes.
+  if (networkMonitor.getSnapshot().tier === 'slow') return;
   const probe = async (label: string, key: string, url: string) => {
     const c = new AbortController();
     const timer = setTimeout(() => c.abort(), 3000);
@@ -1093,7 +1348,10 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
   }
   for (const raw of ctx.invidiousInstances.slice(0, 2)) {
     const base = raw.replace(/\/$/, '');
-    jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/trending?region=${ctx.country || 'US'}`));
+    // Probe the capability the resolver actually uses: `videos?local=true`
+    // (instance-proxied audio). `trending` is DB-backed on some instances and
+    // reports healthy-capable hosts as down.
+    jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/videos/aqz-KE-bpKQ?local=true`));
   }
   // A mirror that never answers must not hold the whole check (and the
   // "Checking…" label) open: each probe is already aborted at 3 s, this is the
@@ -1171,7 +1429,7 @@ async function resolveDirectAudioInternal(
   // audio fetch starts on an already-open connection (first-play buffering).
   if (wantLossless) void probeLosslessMirrors(track);
   const saavnP = opts?.skipSaavn ? Promise.resolve(null) : resolveSaavnStream(track, forceCompactSaavn);
-  const ytStreamP = vid && !opts?.skipPiped ? resolveStream(vid) : Promise.resolve(null);
+  const ytStreamP = vid && !opts?.skipPiped ? resolveStream(vid, Math.round(track.duration || 0)) : Promise.resolve(null);
   // Never leave an unhandled rejection behind when we return from an earlier tier.
   losslessP.catch(() => null);
   saavnP.catch(() => null);
@@ -1189,12 +1447,29 @@ async function resolveDirectAudioInternal(
     // reason — the exact failure this change exists to fix.
     let shortBudgetMs = mobile
       ? (startupCalib.calibrated && !startupCalib.losslessFast ? 1500 : 2000)
-      : (startupCalib.calibrated && !startupCalib.losslessFast ? 2000 : 2800);
+      // 3.6s desktop: the verifying resolver's shelves (search → stream URL →
+      // byte probe) need the headroom, or a healthy FLAC answer loses to
+      // JioSaavn on budget alone. A true miss costs +800ms over the old 2.8s.
+      : (startupCalib.calibrated && !startupCalib.losslessFast ? 2000 : 3600);
     // A merely "moderate" link still gets the chance to play the real FLAC —
     // it just gets a tighter window before JioSaavn takes over. This is the
-    // difference between "keep the good stream" and "always demote".
+    // difference between "keep the good stream" and "always demote". The cap
+    // must stay ABOVE the verifying resolver's floor (850ms gather + a real
+    // byte-probe round trip ≳ 1.2s even on a healthy link): at 1100ms the
+    // moderate tier could essentially never win a FLAC stream at all.
     if (ctx.adaptiveQuality && net.tier === 'moderate') {
-      shortBudgetMs = Math.min(shortBudgetMs, mobile ? 900 : 1100);
+      shortBudgetMs = Math.min(shortBudgetMs, mobile ? 1600 : 2400);
+    }
+    // When the track already carries a playable direct stream (e.g. a Saavn
+    // CDN MP4 from search results), the FLAC upside is worth a bounded try
+    // only — a catalogue miss must not hold an already-playable song behind
+    // the full FLAC window. The common search→tap path is unaffected:
+    // prewarmed/session-cached FLAC returns inside any budget.
+    const hasPlayableDirectUrl = Boolean(
+      track.url && /^https?:\/\//i.test(track.url) && !/flac|alac|x-flac/i.test(String((track as any).mime || '')),
+    );
+    if (hasPlayableDirectUrl) {
+      shortBudgetMs = Math.min(shortBudgetMs, mobile ? 1300 : 1800);
     }
     const totalBudgetMs = strictLossless ? (mobile ? 4200 : 5400) : shortBudgetMs;
     let flac = await withBudget(losslessP, shortBudgetMs, null);
@@ -1255,14 +1530,72 @@ export async function resolveDirectAudio(
   opts?: { skipLossless?: boolean; skipSaavn?: boolean },
 ): Promise<ResolvedStream | null> {
   // Join any in-flight or fresh prewarmed stream from Search so post-search tap takes 0ms!
+  // The map key is `${track.id}::${configKey}` (see prewarmTrackStream) — a bare
+  // track.id lookup never matched, so every tap re-ran the full tier race and
+  // re-probed candidates the prewarm had already proven.
   if (!videoIdOverride && !opts?.skipLossless && !opts?.skipSaavn && track?.id) {
-    const pre = prewarmedStreams.get(track.id);
+    const pre = prewarmedStreams.get(`${track.id}::${prewarmConfigKey()}`);
     if (pre && Date.now() - pre.at < PREWARM_TTL_MS) {
       const hit = await pre.promise;
       if (hit) return hit;
     }
   }
   return resolveDirectAudioInternal(track, videoIdOverride, opts);
+}
+
+/**
+ * Metadata for a pasted YouTube link (Mornye-style link ingestion): Piped
+ * `/streams` first, Invidious `videos` second. Null when both miss — the
+ * caller then plays the id with an honest placeholder title.
+ */
+export async function fetchYoutubeMeta(videoId: string): Promise<Track | null> {
+  if (!videoId) return null;
+  try {
+    const data = await tryInstances(ctx.pipedInstances, (b) => `${b}/streams/${encodeURIComponent(videoId)}`, (d) => d);
+    if (data && data.title) {
+      const { title, artist } = guessArtist(String(data.title || ''), String(data.uploader || data.uploaderName || ''));
+      return {
+        id: `yt:${videoId}`,
+        title: title || 'YouTube',
+        artist,
+        duration: Number(data.duration) > 0 ? Number(data.duration) : 0,
+        thumbnail: ytThumb(videoId),
+        source: 'youtube',
+        videoId,
+      };
+    }
+  } catch { /* fall through to Invidious */ }
+  try {
+    const data = await tryInstances(ctx.invidiousInstances, (b) => `${b}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`, (d) => d);
+    if (data && data.title) {
+      const { title, artist } = guessArtist(String(data.title || ''), String(data.author || ''));
+      return {
+        id: `yt:${videoId}`,
+        title,
+        artist,
+        duration: Number(data.lengthSeconds) || 0,
+        thumbnail: ytThumb(videoId),
+        source: 'youtube',
+        videoId,
+      };
+    }
+  } catch { /* give up */ }
+  return null;
+}
+
+/** Page title for a pasted Spotify link via oEmbed (CORS-open) → catalog search. */
+export async function fetchOembedTitle(href: string): Promise<string | null> {
+  const target = oEmbedUrlFor(href);
+  if (!target) return null;
+  try {
+    const res = await fetch(target, { signal: AbortSignal.timeout(4500), headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const title = typeof j?.title === 'string' ? j.title.trim() : '';
+    return title || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function relatedTracks(videoId: string, fallbackQuery: string): Promise<Track[]> {

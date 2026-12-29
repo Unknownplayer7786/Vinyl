@@ -68,7 +68,7 @@ export interface HomeFeedState {
 let state: HomeFeedState = {
   trending: [], trendingLoading: true, trendingError: null,
   creatorRadar: [], creatorLoading: false,
-  rows: [], rowsLoading: false, spotlights: [], spotlightsLoading: false, personalized: false, confidence: 0,
+  rows: [], rowsLoading: true, spotlights: [], spotlightsLoading: true, personalized: false, confidence: 0,
   topArtist: '', topGenre: '', country: '', login: '', updatedAt: 0,
 };
 
@@ -389,8 +389,21 @@ export function initHomeFeed(): () => void {
   const unLib = library.subscribe(schedule);
   const unAcc = account.subscribe(schedule);
   signature = currentSignature();
-  void build(false);
-  return () => { unLib(); unAcc(); clearTimeout(debounce); started = false; };
+  // The first build reaches charts, radar and personal-row hosts — on a phone
+  // that fetch storm used to start before the first paint and initialization
+  // paid for it in seconds. The shell paints immediately (skeletons up), the
+  // rows fill in once the main thread goes idle (4s timeout so a busy tab
+  // still gets its feed).
+  const kick = () => { void build(false); };
+  let cancelKick: () => void;
+  if (typeof window.requestIdleCallback === 'function') {
+    const h = window.requestIdleCallback(kick, { timeout: 4000 });
+    cancelKick = () => window.cancelIdleCallback(h);
+  } else {
+    const h = window.setTimeout(kick, 2500);
+    cancelKick = () => window.clearTimeout(h);
+  }
+  return () => { unLib(); unAcc(); clearTimeout(debounce); cancelKick(); started = false; };
 }
 
 /** Manual refresh (also used right after a cloud connect/pull). */

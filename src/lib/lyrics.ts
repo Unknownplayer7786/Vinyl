@@ -96,6 +96,11 @@ export function synthesizeWords(text: string, start: number, nextLineTime?: numb
 }
 
 export function parseLRC(lrc: string): LyricLine[] {
+  // `[offset:±ms]` shifts every timestamp: positive = lyrics appear later
+  // (the `time + offset` convention shared by TTML players and most LRC
+  // editors). Applied once, after parsing, to lines and word timings alike.
+  const offsetMatch = /\[offset:\s*([+-]?\d+)\s*\]/i.exec(lrc || '');
+  const offsetSec = offsetMatch ? (parseInt(offsetMatch[1], 10) || 0) / 1000 : 0;
   const rawEntries: { time: number; body: string }[] = [];
   const leadRe = /^(?:\s*\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\])+/;
   const tagRe = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
@@ -118,7 +123,7 @@ export function parseLRC(lrc: string): LyricLine[] {
 
   rawEntries.sort((a, b) => a.time - b.time);
 
-  return rawEntries.map((entry, idx) => {
+  const lines = rawEntries.map((entry, idx) => {
     const nextTime = idx + 1 < rawEntries.length ? rawEntries[idx + 1].time : undefined;
     const inline = parseInlineWords(entry.body, entry.time, nextTime);
     if (inline) {
@@ -135,6 +140,67 @@ export function parseLRC(lrc: string): LyricLine[] {
       words: cleanText ? synthesizeWords(cleanText, entry.time, nextTime) : [],
     };
   });
+
+  if (!offsetSec) return lines;
+  const shift = (t: number) => Math.max(0, Number((t + offsetSec).toFixed(3)));
+  return lines.map((l) => ({
+    ...l,
+    time: shift(l.time),
+    words: l.words.map((w) => ({ ...w, start: shift(w.start), end: shift(w.end) })),
+  }));
+}
+
+/**
+ * Normalized comparison key for lyric metadata: lowercase, parentheticals
+ * dropped (feat/credits/live/remaster tags), "feat …" suffix cut, everything
+ * non-wordy collapsed to single spaces. "Song (feat. X) - Remastered" and
+ * "song" both reduce to comparable tokens.
+ */
+export function normalizeLyricQuery(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/\s*[（(][^)）]*[)）]\s*/g, ' ')
+    .replace(/\s*-\s*(?:feat|ft|featuring)\b.*$/i, ' ')
+    .replace(/\s+\b(?:feat|ft|featuring)\.?\s.*$/i, ' ')
+    .replace(/[^a-z0-9\u00C0-\u024F\u0400-\u04FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF]+/g, ' ')
+    .trim();
+}
+
+/**
+ * True when an LRCLIB search hit is plausibly THIS track. Wrong-song lyrics
+ * are the #1 accuracy failure of bare `find(x => x.syncedLyrics)`, so a
+ * candidate must survive three gates:
+ *   - title: normalized equality or strong containment (>= 4 chars each way),
+ *   - artist: at least one shared meaningful token — bypassed only when title
+ *     AND duration are both an exact fingerprint of the same recording,
+ *   - duration: within ±3s whenever both sides know it.
+ */
+export function lyricCandidateMatches(
+  candidate: { trackName?: string; artistName?: string; duration?: number },
+  title: string,
+  artist: string,
+  duration: number,
+): boolean {
+  const cT = normalizeLyricQuery(candidate.trackName || '');
+  const tT = normalizeLyricQuery(title);
+  if (!cT || !tT) return false;
+  const titleExact = cT === tT;
+  const titleOk = titleExact
+    || (Math.min(cT.length, tT.length) >= 4 && (cT.includes(tT) || tT.includes(cT)));
+  if (!titleOk) return false;
+
+  const cD = Math.round(Number(candidate.duration) || 0);
+  const tD = Math.round(duration || 0);
+  const durationExact = cD > 0 && tD > 0 && Math.abs(cD - tD) <= 1;
+  const durationOk = cD > 0 && tD > 0 ? Math.abs(cD - tD) <= 3 : true;
+  if (!durationOk) return false;
+
+  if (durationExact && titleExact) return true;
+
+  const cA = normalizeLyricQuery(candidate.artistName || '').split(' ').filter((w) => w.length > 1);
+  const tA = normalizeLyricQuery(artist).split(' ').filter((w) => w.length > 1);
+  if (!cA.length || !tA.length) return false;
+  return tA.some((w) => cA.includes(w));
 }
 
 export function activeLineIndex(lines: LyricLine[], time: number): number {
@@ -184,6 +250,138 @@ async function lyricsJSON(url: string, timeout = 9000, retryOn429 = true): Promi
     return once();
   }
   return first;
+}
+
+/**
+ * Parses Apple-style TTML (`<p begin end>` lines, optional `<span begin end>`
+ * word timing) into lyric lines — the payload BetterLyrics serves for cached
+ * tracks. Word spans become karaoke words; bare lines fall through to the
+ * same synthesizer LRC uses.
+ */
+export function parseTTML(ttml: string): LyricLine[] {
+  if (!ttml || !/<tt[\s>]/i.test(ttml)) return [];
+  const decode = (x: string) => x
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+  const parseTime = (v: string | null | undefined): number => {
+    if (!v) return NaN;
+    const m = /^(\d+):(\d{2}):(\d{2})(?:[.,](\d{1,3}))?$/.exec(v.trim());
+    if (m) return (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (m[4] ? +(m[4].padEnd(3, '0')) / 1000 : 0);
+    const sec = /^([0-9]+(?:\.[0-9]+)?)(ms|s)?$/.exec(v.trim());
+    if (sec) return +sec[1] * (sec[2] === 'ms' ? 0.001 : 1);
+    return NaN;
+  };
+  const attrOf = (attrs: string, name: string): string | null => {
+    const m = new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"', 'i').exec(attrs);
+    return m ? m[1] : null;
+  };
+
+  const paras: { attrs: string; inner: string }[] = [];
+  const paraRe = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = paraRe.exec(ttml))) paras.push({ attrs: pm[1], inner: pm[2] });
+
+  const lines: LyricLine[] = [];
+  for (let i = 0; i < paras.length; i++) {
+    const { attrs, inner } = paras[i];
+    const startT = parseTime(attrOf(attrs, 'begin'));
+    if (!Number.isFinite(startT)) continue;
+    const endT = parseTime(attrOf(attrs, 'end'));
+    const nextStartT = i + 1 < paras.length ? parseTime(attrOf(paras[i + 1].attrs, 'begin')) : NaN;
+
+    // Walk the line in document order so plain text BEFORE/AFTER spans ("In
+    // the <span>deepest</span>...") keeps its place: dropping it silently
+    // truncated active lines in karaoke mode.
+    type Piece = { text: string; start?: number; end?: number };
+    const pieces: Piece[] = [];
+    const partRe = /<span\b([^>]*)>([\s\S]*?)<\/span>|([^<]+)/gi;
+    let sm: RegExpExecArray | null;
+    while ((sm = partRe.exec(inner))) {
+      if (sm[0].toLowerCase().startsWith('<span')) {
+        const txt = decode(sm[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+        if (!txt) continue;
+        const ws = parseTime(attrOf(sm[1], 'begin'));
+        const we = parseTime(attrOf(sm[1], 'end'));
+        pieces.push({ text: txt, start: Number.isFinite(ws) ? ws : undefined, end: Number.isFinite(we) ? we : undefined });
+      } else {
+        const txt = decode(sm[3]).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (txt) pieces.push({ text: txt });
+      }
+    }
+    if (!pieces.length) continue;
+    const text = pieces.map((pc) => pc.text).join(' ').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+
+    const timedStartAt = (from: number): number => {
+      for (let k = from + 1; k < pieces.length; k++) {
+        const st = pieces[k].start;
+        if (st !== undefined && Number.isFinite(st)) return st;
+      }
+      return Number.isFinite(endT) ? endT : Number.isFinite(nextStartT) ? nextStartT : NaN;
+    };
+
+    const words: LyricWord[] = [];
+    for (let k = 0; k < pieces.length; k++) {
+      const pc = pieces[k];
+      const tokens = pc.text.split(/\s+/).filter(Boolean);
+      let wStart: number;
+      let wEnd: number;
+      if (pc.start !== undefined) {
+        wStart = pc.start;
+        const anchorEnd = pc.end !== undefined && Number.isFinite(pc.end)
+          ? pc.end
+          : timedStartAt(k);
+        wEnd = Number.isFinite(anchorEnd) && anchorEnd > wStart ? anchorEnd : wStart + Math.max(0.3, tokens.length * 0.35);
+      } else {
+        const prevEnd = words.length ? words[words.length - 1].end : startT;
+        const anchor = timedStartAt(k);
+        const span = Number.isFinite(anchor) && anchor > prevEnd
+          ? anchor - prevEnd
+          : Math.max(0.4, tokens.length * 0.35);
+        wStart = prevEnd;
+        wEnd = prevEnd + span;
+      }
+      const per = Math.max(0.08, (wEnd - wStart) / Math.max(1, tokens.length));
+      tokens.forEach((tok, idx) => {
+        const a = wStart + per * idx;
+        const b = wStart + per * (idx + 1);
+        words.push({ start: Number(a.toFixed(3)), end: Number(b.toFixed(3)), text: tok });
+      });
+    }
+
+    lines.push({
+      time: Number(startT.toFixed(3)),
+      text,
+      words: words.length ? words : synthesizeWords(text, startT, Number.isFinite(endT) ? endT : undefined),
+    });
+  }
+  return lines;
+}
+
+let betterLyricsAt = 0;
+/** Silent, throttled BetterLyrics probe (cached tracks only — 401 otherwise). */
+async function fetchBetterLyrics(title: string, artist: string, duration: number, timeout = 6000): Promise<string | null> {
+  // Their edge allows ~15 requests per window; one probe per lookup with a
+  // small floor keeps skip-fests polite without a full gate like LRCLIB's.
+  const now = Date.now();
+  if (now - betterLyricsAt < 4000) return null;
+  betterLyricsAt = now;
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeout);
+  try {
+    const q = new URLSearchParams({ s: title, a: artist });
+    if (duration > 0) q.set('d', String(Math.round(duration)));
+    const r = await fetch(`https://lyrics-api.boidu.dev/getLyrics?${q.toString()}`, { signal: c.signal });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const ttml = typeof d?.ttml === 'string' ? d.ttml : '';
+    return ttml && /<tt[\s>]/i.test(ttml) ? ttml : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 /** Plain-lyrics mirror (lyrics.ovh): CORS-open, no key, no sync timings. Used when
@@ -337,8 +535,11 @@ export async function fetchLyrics(track: Track, opts: { lrclib?: boolean; force?
         `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`,
       );
       if (found.ok && Array.isArray(found.data) && found.data.length) {
-        const withSync = found.data.find((x: any) => x.syncedLyrics);
-        data = withSync || found.data[0];
+        // Only trust hits that still look like this track (see
+        // lyricCandidateMatches): a wrong-song sync is worse than no sync.
+        const validated = found.data.filter((x: any) => lyricCandidateMatches(x, title, artist, duration));
+        const withSync = validated.find((x: any) => x.syncedLyrics);
+        data = withSync || validated[0] || null;
       } else if (!found.ok && found.rateLimited) sawBusy = true;
       else if (!found.ok && (found.status === 0 || found.status >= 500)) sawTransient = true;
     }
@@ -367,7 +568,20 @@ export async function fetchLyrics(track: Track, opts: { lrclib?: boolean; force?
     // second or two and the panel retries on its own.
     if (sawBusy && !data) return remember(empty('rate-limited'));
 
-    // Genuinely absent from LRCLIB → a plain-lyrics mirror, then honest not-found.
+    // LRCLIB has nothing usable → BetterLyrics' cached word-timed TTML (the
+    // source Yuma uses) before falling back to a plain mirror. 401 = not in
+    // their cache, which fetchBetterLyrics treats as a silent miss.
+    if (!data) {
+      const ttml = await fetchBetterLyrics(title, artist, duration);
+      if (ttml) {
+        const synced = parseTTML(ttml);
+        if (synced.length) {
+          return remember({ synced, plain: synced.map((l) => l.text).join('\n'), source: 'BetterLyrics' });
+        }
+      }
+    }
+
+    // Genuinely absent from every synced source → a plain-lyrics mirror, then honest not-found.
     const fallback = await fetchPlainFallback(title, artist);
     if (fallback) {
       return remember({ synced: [], plain: fallback, source: 'lyrics.ovh' });
@@ -405,4 +619,4 @@ export async function toRomaji(text: string): Promise<string> {
   return '';
 }
 
-export function clearLyricsCache() { lyricCache.clear(); missCache.clear(); }
+export function clearLyricsCache() { lyricCache.clear(); missCache.clear(); betterLyricsAt = 0; }

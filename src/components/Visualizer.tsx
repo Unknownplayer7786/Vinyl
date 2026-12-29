@@ -23,12 +23,31 @@ export default function Visualizer({ playing, trackId, colorHint }: { playing: b
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const w = canvas.width, h = canvas.height;
+
+    // Crispness: the backing store must be sized in DEVICE pixels, not CSS
+    // pixels — a fixed 280×44 bitmap stretched over a 1.25×/1.5×/2× display
+    // is what made the bars look blurry. Everything draws in CSS space;
+    // ctx.setTransform(dpr) maps it onto the high-res bitmap.
     const bars = 28;
-    const barW = w / bars;
+    let w = 280, h = 44;
+    const layout = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      // Integer CSS width — fractional container widths resample too.
+      w = Math.max(120, Math.min(280, Math.floor(canvas.clientWidth || 280)));
+      h = 44;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    layout();
+    let idleNow = () => {};
+    const ro = new ResizeObserver(() => { layout(); idleNow(); });
+    ro.observe(canvas);
 
     const readAccent = () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff7a59';
+      getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1ed760';
     let accent = colorHint || readAccent();
 
     // Dynamic theming rewrites --accent imperatively; watch the style
@@ -58,6 +77,7 @@ export default function Visualizer({ playing, trackId, colorHint }: { playing: b
 
     /** Glass pill: frosted tray + sheened capsule. */
     const drawBar = (i: number, v: number) => {
+      const barW = w / bars;
       const x = i * barW + 1.5;
       const bw = barW - 3;
       const bh = Math.max(6, v * (h - 4));
@@ -93,6 +113,8 @@ export default function Visualizer({ playing, trackId, colorHint }: { playing: b
       }
       ctx.globalAlpha = 1;
     };
+
+    idleNow = idle;
 
     const analyser = player.getAnalyser();
     const bitPerfect = player.isBitPerfect();
@@ -144,10 +166,11 @@ export default function Visualizer({ playing, trackId, colorHint }: { playing: b
     document.addEventListener('visibilitychange', onVis);
     return () => {
       obs.disconnect();
+      ro.disconnect();
       document.removeEventListener('visibilitychange', onVis);
       cancelAnimationFrame(raf);
     };
   }, [playing, settings.animations, settings.accent, trackId, colorHint]);
 
-  return <canvas ref={ref} width={280} height={44} style={{ width: '100%', maxWidth: 280, height: 44, display: 'block' }} aria-hidden="true" />;
+  return <canvas ref={ref} width={280} height={44} style={{ width: 280, maxWidth: '100%', height: 44, display: 'block' }} aria-hidden="true" />;
 }

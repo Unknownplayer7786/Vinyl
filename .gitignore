@@ -18,3 +18,5 @@ tests/matrix_report*.json
 
 # Chromium/Firefox host libraries unpacked by scripts/pw-deps.sh
 .pw-libs/
+.wk-libs/
+dist-battery/

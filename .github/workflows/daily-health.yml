@@ -9,7 +9,11 @@ jobs:
   health:
     # ubuntu-latest is 26.04; playwright 1.49.1 webkit deps need <=24.04
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The live 3-engine × 11-device matrix alone needs well over an hour on a
+    # shared runner; 90m cancelled the run mid-matrix after every other step
+    # had already passed. 240m keeps headroom without masking a hung suite
+    # (GitHub's hard job cap is 6h).
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 

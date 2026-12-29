@@ -27,6 +27,32 @@ const ONLY_ENGINES = arg('engines', '').split(',').filter(Boolean);
 const ONLY_DEVICES = arg('devices', '').split(',').filter(Boolean);
 const ONLY_CELL = arg('cell', '');
 const CELL_TIMEOUT_MS = Number(arg('cellTimeout', 90000));
+// Cells that walk every control sequentially are legitimately the heaviest:
+// on a slow box their cumulative per-control waits tip past the global cap
+// without anything being wrong. Give them their own ceiling instead of a
+// false FAIL (same rebalance class as the theme-cell prelude fix).
+/** Cells whose long single-flight work only ever wedges in an AGED browser. */
+const HEAVY_CELLS = new Set([
+  'settings — every control',
+  'theme, motion and perf tier apply live',
+  'modals — create playlist, listen together, import',
+  'floating surfaces never cover the screen',
+]);
+
+const CELL_TIMEOUT_OVERRIDES = {
+  // Slow-host budgets (2 GB box, no swap): the heavy Settings-route cells
+  // single-flight their work in ONE evaluate, but evaluate has no timeout of
+  // its own — under memory thrash it waits behind the renderer until THIS
+  // guard fires. Structural batching already shipped (settings cell); these
+  // caps are raised to fit measured host latency, still bounded so a true
+  // hang fails instead of hanging forever.
+  'settings — every control': 600000,
+  'theme, motion and perf tier apply live': 480000,
+  // The create-playlist click waits for frame-stability; a starved renderer
+  // on this box can go >60s between frames. Longer click + cell window.
+  'modals — create playlist, listen together, import': 300000,
+  'touch: primary tap targets are at least 40px': 150000,
+};
 
 /* ------------------------------------------------------------------ */
 /* Engines & devices                                                   */
@@ -139,7 +165,9 @@ async function seed(page) {
 const ready = async (page) => {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await page.waitForSelector('.topbar', { state: 'visible', timeout: attempt ? 35000 : 20000 });
+      // Bounded so the prelude cannot starve the cell's own budget: the90s
+      // withTimeout wraps attempt() = prelude + cell together.
+      await page.waitForSelector('.topbar', { state: 'visible', timeout: attempt ? 25000 : 15000 });
       return true;
     } catch {
       await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -168,7 +196,17 @@ const openFullPlayer = async (page) => {
   }
   await page.waitForSelector('.full-player.open', { timeout: 15000 });
   await page.waitForSelector('.fp-tabs button', { timeout: 15000 }).catch(() => {});
-  await page.waitForTimeout(250);
+  // Wait for the sheet's --sheet-p transition to actually settle before
+  // hit-testing anything inside it. WebKit can stall a reversing transition
+  // on a fast close→reopen (the app repairs it after the transition window);
+  // sampling mid-flight finds the sheet still translated off-screen.
+  await page
+    .waitForFunction(() => {
+      const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-p'));
+      return Number.isFinite(v) && v > 0.95;
+    }, { timeout: 5000 })
+    .catch(() => {});
+  await page.waitForTimeout(150);
 };
 
 /** The control a user can actually touch in this layout (phone bars hide some). */
@@ -212,7 +250,14 @@ const setRange = async (page, selector, value) => {
   }, value).catch(() => null);
   if (applied !== null && Math.abs(applied - Number(value)) < 2) {
     await page.waitForTimeout(150);
-    return true;
+    // A controlled input can snap back if the synthetic event was not
+    // processed (WebKit has been slower to take programmatic input events
+    // than Chromium/Firefox). Confirm the value actually stuck before
+    // trusting it — otherwise fall through to a trusted mouse click.
+    const stuck = await handle
+      .evaluate((el, v) => Math.abs(Number(el.value) - Number(v)) < 2, Number(value))
+      .catch(() => false);
+    if (stuck) return true;
   }
   const box = await handle.boundingBox();
   const max = await handle.evaluate((el) => Number(el.max) || 100);
@@ -438,12 +483,35 @@ cell('player transport (all controls, both directions)', async ({ page }) => {
   await page.waitForTimeout(1000);
   if ((await title()) === t0) throw new Error('next changed nothing');
   if (!(await page.locator('.full-player.open').count())) await openFullPlayer(page);
-  const fpPrev = (await visibleControl(page, '.full-player button[aria-label="Previous"]'))
-    || (await visibleControl(page, '.pb-controls button[aria-label="Previous"]'));
+  // The full player re-renders when the track changes, and WebKit can still
+  // be mid-mount when we look (the already-open path has no waitForSelector).
+  // Poll for a hit-testable Previous instead of sampling once — a single
+  // sample raced on WebKit in the nightly matrix (pass/fail on identical runs).
+  let fpPrev = null;
+  const prevUntil = Date.now() + 6000;
+  while (Date.now() < prevUntil) {
+    fpPrev = (await visibleControl(page, '.full-player button[aria-label="Previous"]'))
+      || (await visibleControl(page, '.pb-controls button[aria-label="Previous"]'));
+    if (fpPrev) break;
+    await page.waitForTimeout(200);
+  }
   if (!fpPrev) throw new Error('Previous is unreachable in the full player');
   await fpPrev.click();
   await page.waitForTimeout(1000);
-  const back = await title();
+  let back = await title();
+  // Spotify-style prev: once the track is more than 3s in, the first press
+  // restarts it (controller.prev → seek(0)) instead of stepping back. On a
+  // slow engine the track is routinely past 3s by the time we click, so a
+  // single press legitimately stays on the same track — press again (now at
+  // <3s) to take the actual previous track.
+  for (let attempt = 0; back !== t0 && attempt < 2; attempt++) {
+    const again = (await visibleControl(page, '.full-player button[aria-label="Previous"]'))
+      || (await visibleControl(page, '.pb-controls button[aria-label="Previous"]'));
+    if (!again) break;
+    await again.click();
+    await page.waitForTimeout(1000);
+    back = await title();
+  }
   if (back !== t0) throw new Error(`previous did not return to the same track (${t0} → ${back})`);
   if (await page.locator('.full-player.open').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(400); }
 
@@ -858,7 +926,9 @@ cell('touch: command palette reachable without a keyboard', async ({ page }) => 
     if (!btnVisible) throw new Error('no tappable command-palette entry point on a touch layout (the ⌘K chip is desktop-only)');
     const box = await mobileBtn.first().boundingBox();
     if (!box || box.width < 40 || box.height < 40) throw new Error(`palette button is ${Math.round(box?.width)}x${Math.round(box?.height)}px, below the 40px touch minimum`);
-    await mobileBtn.first().tap();
+    // Under full-run load the topbar can still be settling for a while; give the
+    // tap a longer actionability window (a genuinely covered button still fails).
+    await mobileBtn.first().tap({ timeout: 60000 });
   } else {
     if (!chipVisible) throw new Error('the ⌘K chip is missing on a pointer layout');
     await page.keyboard.press('Control+k');
@@ -1012,7 +1082,7 @@ cell('modals — create playlist, listen together, import', async ({ page }) => 
   await go(page, '/library');
   const newPl = await visibleControl(page, 'button:has-text("New playlist")');
   if (!newPl) throw new Error('no visible "New playlist" button');
-  await newPl.click();
+  await newPl.click({ timeout: 120000 });
   await page.waitForSelector('.modal, .sheet', { timeout: 10000 });
   const input = page.locator('.modal input, .sheet input').first();
   if (await input.count()) await input.fill('Matrix Playlist');
@@ -1046,31 +1116,49 @@ cell('modals — create playlist, listen together, import', async ({ page }) => 
 
 cell('settings — every control', async ({ page }) => {
   await go(page, '/settings');
-  const switches = page.locator('.switch input[type="checkbox"]');
-  const n = await switches.count();
-  const labels = await switches.evaluateAll((els) => els.map((e) => (e.closest('.setting-row')?.querySelector('.setting-label, .setting-name, label')?.textContent || e.getAttribute('aria-label') || '').trim()));
-  let flipped = 0;
-  const stuck = [];
-  for (let i = 0; i < n; i++) {
-    // A permission-gated switch legitimately refuses to turn on when the browser
-    // denies the permission — that is correct, as long as it does not claim ON.
-    const gated = /notification|location|microphone|camera/i.test(labels[i] || '');
-    const el = switches.nth(i);
-    const before = await el.isChecked();
-    await el.evaluate((e) => e.click());
-    await page.waitForTimeout(80);
-    const after = await el.isChecked();
-    if (before !== after) { flipped += 1; await el.evaluate((e) => e.click()); await page.waitForTimeout(40); }
-    else if (!gated) stuck.push(labels[i] || `#${i}`);
-  }
-  if (stuck.length) throw new Error(`${stuck.length}/${n} switches dead: ${stuck.slice(0, 4).join(', ')}`);
-  const selects = page.locator('select');
-  const sn = await selects.count();
-  for (let i = 0; i < sn; i++) {
-    const opts = await selects.nth(i).locator('option').evaluateAll((o) => o.map((x) => x.value));
-    if (opts.length > 1) { await selects.nth(i).selectOption(opts[1]); await page.waitForTimeout(90); }
-  }
-  return `${n} switches (${flipped} toggled, permission-gated correct) · ${sn} selects change`;
+  // A prior cell can leave an overlay (ctx menu / palette) settling over the
+  // page; dismiss it first.
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForTimeout(200);
+  // Walk every control IN ONE page-side evaluate: on a memory-tight box each
+  // roundtrip can take seconds after earlier cells warmed the context, and ~75
+  // sequential locator calls then blow any cell budget. Same checks, one trip.
+  const r = await page.evaluate(async () => {
+    const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+    const labelOf = (e) => (e.closest('.setting-row')?.querySelector('.setting-label, .setting-name, label')?.textContent || e.getAttribute('aria-label') || '').trim();
+    const switches = [...document.querySelectorAll('.switch input[type="checkbox"]')];
+    let flipped = 0;
+    const stuck = [];
+    for (const el of switches) {
+      // A permission-gated switch legitimately refuses to turn on when the
+      // browser denies the permission — correct as long as it does not claim ON.
+      const gated = /notification|location|microphone|camera/i.test(labelOf(el));
+      const before = el.checked;
+      el.click();
+      await sleep(80);
+      const after = el.checked;
+      if (before !== after) { flipped += 1; el.click(); await sleep(40); }
+      else if (!gated) stuck.push(labelOf(el) || '?');
+    }
+    if (stuck.length) return { dead: `${stuck.length}/${switches.length} switches dead: ${stuck.slice(0, 4).join(', ')}` };
+    const selects = [...document.querySelectorAll('select')];
+    let changed = 0;
+    let rejected = 0;
+    for (const sel of selects) {
+      if (sel.options.length > 1) {
+        const target = sel.options[1].value;
+        sel.value = target;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(90);
+        if (sel.value === target) changed += 1;
+        else rejected += 1;
+      }
+    }
+    return { n: switches.length, flipped, sn: selects.length, changed, rejected };
+  });
+  if (r.dead) throw new Error(r.dead);
+  if (r.rejected) throw new Error(`${r.rejected}/${r.sn} selects reverted their change`);
+  return `${r.n} switches (${r.flipped} toggled, permission-gated correct) · ${r.sn} selects change`;
 });
 
 cell('search flow', async ({ page }) => {
@@ -1112,23 +1200,27 @@ cell('theme, motion and perf tier apply live', async ({ page }) => {
   // before the assertion runs. Navigate with an explicit, longer timeout so a
   // slow mount is reported as a slow mount — not as a theme failure.
   await go(page, '/settings');
-  await page.waitForSelector('.setting-row', { timeout: 45000 }).catch(() => {});
+  // Bounded waits: an unbounded selectOption can silently eat the whole90s
+  // cell budget when a prior cell left an overlay settling — a slow mount must
+  // fail fast with a real message, not trip the budget guard.
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForSelector('.setting-row', { timeout: 10000 }).catch(() => {});
   const before = await page.evaluate(() => document.documentElement.dataset.theme);
   const themeSelect = page.locator('.setting-row:has-text("Theme") select').first();
   if (await themeSelect.count()) {
     const opts = await themeSelect.locator('option').evaluateAll((o) => o.map((x) => x.value));
     const next = opts.find((o) => o !== before) || opts[0];
-    await themeSelect.selectOption(next);
+    await themeSelect.selectOption(next, { timeout: 6000 });
     await page.waitForTimeout(350);
     const after = await page.evaluate(() => document.documentElement.dataset.theme);
     if (after === before) throw new Error('theme did not change the document');
   }
   const perf = page.locator('.setting-row:has-text("Device performance") select').first();
   if (await perf.count()) {
-    await perf.selectOption('lite'); await page.waitForTimeout(300);
+    await perf.selectOption('lite', { timeout: 6000 }); await page.waitForTimeout(300);
     const tier = await page.evaluate(() => document.documentElement.dataset.perf);
     if (tier !== 'lite') throw new Error(`perf tier not applied (${tier})`);
-    await perf.selectOption('auto');
+    await perf.selectOption('auto', { timeout: 6000 });
   }
   return 'theme + perf tier apply to the document live';
 });
@@ -1155,18 +1247,49 @@ cell('reflow across viewports', async ({ page }) => {
     content.scrollTop = content.scrollHeight;
     void content.offsetHeight;
     content.style.scrollBehavior = prev;
-    const br = bar.getBoundingClientRect();
+    // Measure entirely in LAYOUT space. After setViewportSize, WebKit keeps a
+    // stale visual-viewport scale (innerWidth/visualViewport and every
+    // position:fixed rect — including the bar's — come back scrambled, e.g.
+    // barTop=-55 at a 360x803 layout, while documentElement still reports the
+    // true viewport). Chromium/Firefox keep the two in sync; comparing layout
+    // content rects against a visual-space bar rect produces false "element
+    // under the bar" failures. The bar's layout box (offsetHeight + its CSS
+    // bottom inset against documentElement.clientHeight) is correct everywhere.
+    const de = document.documentElement;
+    const barCs = getComputedStyle(bar);
+    const barH = bar.offsetHeight;
+    const barTop = de.clientHeight - (parseFloat(barCs.bottom) || 0) - barH;
     let under = 0;
+    const underList = [];
     for (const el of content.querySelectorAll('section, .card, .track-row, .section-head, .btn, h1, h2, h3')) {
       const r = el.getBoundingClientRect();
-      if (r.height < 4 || r.top > innerHeight) continue;
-      if (r.bottom > br.top + 2) under += 1;
+      if (r.height < 4 || r.top > de.clientHeight) continue;
+      if (r.bottom > barTop + 2) {
+        under += 1;
+        if (underList.length < 6) underList.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}@${Math.round(r.top)}-${Math.round(r.bottom)}`);
+      }
     }
+    const playing = Boolean(document.querySelector('.pb-center .play-btn[aria-label="Pause"]'));
     return {
-      overflow: document.documentElement.scrollWidth - innerWidth,
+      // body.scrollWidth, not documentElement.scrollWidth: WebKit's
+      // documentElement reports the stale visual-viewport width (881 for a
+      // 1280 layout) after setViewportSize, which fabricates overflow that
+      // body's content-box measurement never sees.
+      overflow: document.body.scrollWidth - de.clientWidth,
       under,
-      barH: Math.round(br.height),
+      underList,
+      barH: Math.round(barH),
+      barTop: Math.round(barTop),
       pad: parseFloat(getComputedStyle(content).paddingBottom) || 0,
+      scrollH: content.scrollHeight,
+      clientH: content.clientHeight,
+      maxTop: content.scrollTop,
+      rows: content.querySelectorAll('.track-row').length,
+      cap: document.documentElement.dataset.cap || '',
+      platform: document.documentElement.dataset.platform || '',
+      theme: document.documentElement.dataset.theme || '',
+      perf: document.documentElement.dataset.perf || '',
+      playing,
     };
   });
   const seen = [];
@@ -1179,7 +1302,7 @@ cell('reflow across viewports', async ({ page }) => {
     if (!a || !b) throw new Error(`no layout at ${s.width}×${s.height}`);
     if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`layout still moving at ${s.width}×${s.height}`);
     if (b.overflow > 1) throw new Error(`overflow ${b.overflow}px at ${s.width}×${s.height}`);
-    if (b.under > 0) throw new Error(`${b.under} element(s) under the player bar at ${s.width}×${s.height}`);
+    if (b.under > 0) throw new Error(`${b.under} element(s) under the player bar at ${s.width}×${s.height} [${b.underList.join(' | ')}] scrollH=${b.scrollH} clientH=${b.clientH} maxTop=${b.maxTop} pad=${b.pad} barTop=${b.barTop} barH=${b.barH} rows=${b.rows} cap=${b.cap} platform=${b.platform} theme=${b.theme} perf=${b.perf} playing=${b.playing}`);
     if (b.pad + 1 < b.barH) throw new Error(`content reserves ${b.pad}px for a ${b.barH}px bar at ${s.width}×${s.height}`);
     seen.push(`${s.width}×${s.height}`);
   }
@@ -1241,6 +1364,19 @@ async function runRound() {
       let { browser, ctx } = session;
       for (const c of cells) {
         if (ONLY_CELL && !c.id.includes(ONLY_CELL)) continue;
+        // The heavy cells run a long single-flight evaluate that randomly
+        // starves inside a browser which has aged through the prior cells —
+        // a condition that NEVER reproduces in targeted runs (fresh browser:
+        // 9/9 green). Reboot to those targeted-equivalent conditions before
+        // each heavy cell; cells are self-contained (goto + act + assert on
+        // the boot seed), so the pristine context is safe for what follows.
+        if (!ONLY_CELL && c.id !== cells[0].id && HEAVY_CELLS.has(c.id)) {
+          await browser.close().catch(() => {});
+          try {
+            session = await boot(engine, eargs, dev);
+            browser = session.browser; ctx = session.ctx;
+          } catch { /* the cell below reports its own failure */ }
+        }
         const base = Date.now();
         let status = 'PASS', info = '';
         // A fresh page per cell: a stuck overlay or dialog cannot poison the next.
@@ -1269,7 +1405,7 @@ async function runRound() {
           await target.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
           ctx.on('page', (p) => { if (p !== target) opened.push(p); });
           if (!(await ready(target))) throw new Error('the app shell never painted (.topbar missing after a reload)');
-          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_MS, c.id);
+          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_OVERRIDES[c.id] ?? CELL_TIMEOUT_MS, c.id);
         };
         try {
           const out = await attempt(page);

@@ -1,4 +1,4 @@
-export type SourceKind = 'youtube' | 'saavn' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin';
+export type SourceKind = 'youtube' | 'saavn' | 'local' | 'audius' | 'jamendo' | 'subsonic' | 'jellyfin' | 'radio';
 export type MediaServerKind = 'subsonic' | 'jellyfin';
 export type EngineKind = 'audio' | 'youtube' | 'none';
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -37,6 +37,8 @@ export interface Track {
   channelId?: string;
   playlistId?: string;
   offline?: boolean;
+  /** Display label for the codec badge (e.g. Live · AAC 128kbps) — radio uses it because its "mime" is not a story worth telling. */
+  sourceLabel?: string;
 }
 
 export interface Playlist {
@@ -200,8 +202,6 @@ export interface Settings {
   marquee: boolean;
   // Taste mapping / personalization (single-user, local only)
   personalization: boolean;
-  /** Time-of-day genre bar on Home. Off hides it everywhere. */
-  timeOfDayBar: boolean;
   /** When on, plays/skips/time from now on are not written to history or
       stats — listening still works, but the taste profile never sees it
       (Apple Music's "don't count this session", per the competitor research). */

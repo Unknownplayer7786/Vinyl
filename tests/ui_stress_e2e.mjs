@@ -76,6 +76,8 @@ await check('A guide expands, reflows cleanly and collapses again', async () => 
 });
 
 await check('A failed Last.fm connect reports inline, right under the input', async () => {
+  // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+  await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
   await page.route('**/ws.audioscrobbler.com/**', (r) => r.abort());
   await page.fill('.settings-section .ts-row input.input', 'this-user-does-not-exist-9x');
   await page.locator('.settings-section .ts-row button.btn').first().click();

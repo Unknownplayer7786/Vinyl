@@ -30,6 +30,22 @@ export function isAppleWebKit(): boolean {
 }
 
 /**
+ * Any Safari browser — macOS included. `isAppleWebKit()` only covers iPhone/
+ * iPad-class devices, which left macOS Safari (a MacBook's default browser)
+ * classified as a plain desktop: it got the full backdrop-filter stack
+ * (sidebar blur 22px, topbar 24px, player bar 30px+saturate) over animated
+ * ambient layers, and Safari's compositor repaints that blur every frame —
+ * the flicker/"glitch" users report, worst once playback starts moving things
+ * behind the glass. `data-safari="true"` lets CSS give Safari the same
+ * opaque pseudo-glass treatment iOS/Android get, at every viewport size.
+ */
+export function isSafariBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg|OPR|SamsungBrowser|YaBrowser/i.test(ua);
+}
+
+/**
  * `data-platform="ios|android|desktop"` drives the rendering fallbacks that iOS
  * needs (no animated compositor layers on large surfaces, no backdrop filters
  * behind them). Pure CSS can't detect this, so it is set once at boot.
@@ -40,6 +56,10 @@ export function applyPlatformFlag() {
   const ios = isIOSDevice() || isAppleWebKit();
   const android = /Android/i.test(ua);
   document.documentElement.dataset.platform = ios ? 'ios' : android ? 'android' : 'desktop';
+  // Separate from platform: macOS Safari is a desktop layout on the same
+  // WebKit compositor that drops blurred layers on iOS, so rendering
+  // fallbacks key off this flag at any size (see isSafariBrowser).
+  document.documentElement.dataset.safari = isSafariBrowser() ? 'true' : 'false';
 }
 
 /**
@@ -85,6 +105,19 @@ export function isMobileOrTouchDevice(): boolean {
 }
 
 /**
+ * Automotive head units (BYD DiLink, Android Automotive), smart TVs, and
+ * embedded Android WebViews (`; wv)`) often report 4–8 CPU cores and >=4 GB
+ * RAM even though their shared GPU cannot composite backdrop blurs or large
+ * animated layers at 60 fps. Detect them so they start directly in `lite`
+ * mode (crisp pseudo-glass sheen, zero blur jank).
+ */
+export function isConstrainedEmbeddedBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /;\s*wv\)|BYD|DiLink|Automotive|CarPlay|Tesla|SMART-TV|SmartTV|Tizen|Web0S|WebOS|HbbTV|CrKey|AFT[A-Z0-9]+|Silk\//i.test(ua);
+}
+
+/**
  * Hardware capability baseline: inspects CPU cores, RAM hint, Save-Data,
  * reduced-motion preference, and mobile GPU thermal envelope.
  */
@@ -95,6 +128,8 @@ export function detectHardwarePerfTier(): EffectivePerfTier {
       return 'lite';
     }
   } catch { /* ignore */ }
+
+  if (isConstrainedEmbeddedBrowser()) return 'lite';
 
   const cores = Number(navigator.hardwareConcurrency || 4);
   const memory = Number((navigator as any).deviceMemory || 0);
@@ -338,7 +373,22 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
    * for them while idle. Re-arm the animation whenever the accent changes or the
    * tab comes back, so the drift still happens on every arrival.
    */
-  const restartAmbient = () => {
+  // The observer below fires on *every* html style write (accent updates,
+  // theme toggles, sheet-progress writes during a drag). Restarting three
+  // 62vw gradient layers — three forced reflows plus a fresh 30–44s
+  // animation each — on every write made playback visibly hitch on Safari,
+  // where the drifting layers also force the backdrop-blurred chrome to
+  // repaint continuously. Only a real accent change restarts the drift,
+  // at most once per 2.5s; returning to the tab always re-arms it.
+  let lastAmbientRestart = 0;
+  let lastAmbientAccent = '';
+  const restartAmbient = (force = false) => {
+    const now = performance.now();
+    const accent = document.documentElement.style.getPropertyValue('--accent');
+    if (!force && lastAmbientRestart && now - lastAmbientRestart < 2500) return;
+    if (!force && accent && accent === lastAmbientAccent && lastAmbientRestart) return;
+    lastAmbientRestart = now;
+    lastAmbientAccent = accent;
     const nodes = document.querySelectorAll<HTMLElement>('.ambient-bg span');
     for (const n of nodes) {
       n.style.animation = 'none';
@@ -347,10 +397,10 @@ export function initAdaptivePerfMonitor(initialMode: PerfMode = 'auto'): () => v
       n.style.animation = '';
     }
   };
-  const onAmbientVisible = () => { if (document.visibilityState === 'visible') restartAmbient(); };
+  const onAmbientVisible = () => { if (document.visibilityState === 'visible') restartAmbient(true); };
   // MutationObserver is absent in some embedded/older webviews; the drift then
   // simply plays once on load, which is the documented behaviour anyway.
-  const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(restartAmbient) : null;
+  const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => restartAmbient()) : null;
   if (observer) observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-theme', 'data-accent'] });
   document.addEventListener('visibilitychange', onAmbientVisible);
   const ambientCleanup = () => {

@@ -23,7 +23,7 @@ await ctx.addInitScript(() => {
   set('liked', Object.keys(tracks).filter((id) => id.startsWith('yt:l')).slice(0, 8));
   set('stats', {});
   set('queue', { ids: [], index: 0 });
-  set('settings', { timeOfDayBar: true });
+  set('settings', {});
   set('playlists', [{ id: 'pl1', name: 'Deep focus', trackIds: ['yt:l0','yt:l1','yt:l2','yt:l3'], createdAt: Date.now(), updatedAt: Date.now() }]);
 });
 const page = await ctx.newPage();

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "verified-defaults",
+      "name": "Verified defaults",
+      "description": "The set Vinyl ships with: Bitchord lossless addon mirrors, JioSaavn pair, Piped pair, and four Invidious hosts (darkness.services verified with local=true audio).",
+      "instances": {
+        "losslessInstances": [
+          "https://bitchord-lossless-extension.vercel.app",
+          "https://bitchord-lossless-extension.vercel.app/c"
+        ],
+        "saavnInstances": ["https://saavn.vercel.app", "https://saavn.sumit.co"],
+        "pipedInstances": ["https://api.piped.private.coffee", "https://pipedapi.ducks.party"],
+        "invidiousInstances": [
+          "https://inv.nadeko.net",
+          "https://yewtu.be",
+          "https://invidious.nerdvpn.de",
+          "https://invidious.darkness.services"
+        ]
+      }
+    },
+    {
+      "id": "archive-only-lossless",
+      "name": "Archive-only lossless",
+      "description": "Clears the addon mirror list so the lossless tier runs purely on the built-in Internet Archive source — no third-party gateways at all.",
+      "instances": {
+        "losslessInstances": []
+      }
+    },
+    {
+      "id": "verified-minimal",
+      "name": "Verified minimal",
+      "description": "Only hosts proven live from this app: the Piped search pair and the darkness Invidious instance for direct audio. Smallest attack/runtime surface.",
+      "instances": {
+        "pipedInstances": ["https://api.piped.private.coffee", "https://pipedapi.ducks.party"],
+        "invidiousInstances": ["https://invidious.darkness.services"]
+      }
+    }
+  ]
+}

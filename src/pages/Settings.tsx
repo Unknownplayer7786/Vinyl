@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { HelpCircle, RefreshCw, Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { HelpCircle, RefreshCw, Palette, SlidersHorizontal, Globe, Mic2, Network, Plug, Database, Trash2, Download, Upload, RotateCcw, Shield, Info, Sparkles, Radio, Cloud, Server, CheckCircle2, AlertCircle, Package } from 'lucide-react';
 import { useAccount } from '../state/account';
 import { syncNow, requestSyncNotifications } from '../lib/sync';
 import { refreshSuggestions } from '../lib/recommend';
@@ -26,6 +26,7 @@ import { AUTOEQ_PROFILES } from '../lib/autoeq';
 import { authenticateLastFm } from '../lib/scrobble';
 import { toast } from '../state/toast';
 import { navigate } from '../state/router';
+import { fetchSourcePacks, patchFromPack, type SourcePack } from '../lib/sourcePacks';
 import type { MediaServerKind, PerfMode, ThemeMode } from '../lib/types';
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
@@ -86,6 +87,18 @@ function Range({ value, min, max, step, onChange, suffix, label }: { value: numb
 }
 
 export default function Settings() {
+  const [sourcePacks, setSourcePacks] = useState<SourcePack[]>([]);
+  const [packState, setPackState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [appliedPack, setAppliedPack] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    fetchSourcePacks().then((packs) => {
+      if (cancelled) return;
+      setSourcePacks(packs);
+      setPackState(packs.length ? 'ready' : 'unavailable');
+    });
+    return () => { cancelled = true; };
+  }, []);
   const s = useSettings();
   const lib = useLibrary();
   const acc = useAccount();
@@ -170,10 +183,10 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Palette size={17} /> Appearance</h3>
         <Row label="Theme"><select className="select" value={s.theme} onChange={(e) => set({ theme: e.target.value as ThemeMode })}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></Row>
-        <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away.">
+        <Row label="Accent color" info="Pick freely, roll a random color, or tap a preset — saved accents stay one tap away. Picking any color switches Adaptive accents (next row) off; tap Adaptive to return to the normal adaptive look.">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#ff7a59'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
+              <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#1ed760'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
               <button className="btn secondary small" title="Roll a random accent" onClick={() => {
                 const h = Math.floor(Math.random() * 360);
                 const sat = 58 + Math.random() * 36;
@@ -185,10 +198,16 @@ export default function Settings() {
                 set({ accent: `#${to2(f(0))}${to2(f(8))}${to2(f(4))}`, dynamicTheme: false });
               }}>Roll</button>
               <button className="btn secondary small" title="Save the current accent" onClick={() => {
-                const cur = (s.accent.startsWith('#') ? s.accent : '#ff7a59').toLowerCase();
+                const cur = (s.accent.startsWith('#') ? s.accent : '#1ed760').toLowerCase();
                 if (s.accentPresets.some((p) => p.hex.toLowerCase() === cur)) return;
                 set({ accentPresets: [...s.accentPresets, { name: `Accent ${s.accentPresets.length + 1}`, hex: cur }] });
               }}>Save</button>
+              <button
+                className="btn secondary small"
+                title="Return to the normal adaptive accents — the accent follows the now-playing artwork"
+                onClick={() => set({ accent: '#1ed760', dynamicTheme: true })}
+                style={s.dynamicTheme ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
+              >Adaptive</button>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {ACCENT_PRESETS.map(([name, hex]) => (
@@ -206,7 +225,12 @@ export default function Settings() {
             </div>
           </div>
         </Row>
-        <Row label="Dynamic theme"><Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} /></Row>
+        <Row
+          label="Adaptive accents"
+          info="Vinyl's normal look: the accent (and the full-player theme) follow the now-playing artwork. Choosing any fixed color above flips this off — flip it back on, or tap Adaptive above, to revert."
+        >
+          <Toggle checked={s.dynamicTheme} onChange={(v) => set({ dynamicTheme: v })} />
+        </Row>
         <Row label="Pure black"><Toggle checked={s.pureBlack} onChange={(v) => set({ pureBlack: v })} /></Row>
         <Row label="Animations"><Toggle checked={s.animations} onChange={(v) => set({ animations: v })} /></Row>
         <Row label="Blur / glass effects" info="Frosted panels. Costs GPU time on weak devices — Lite tier turns it off automatically."><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>
@@ -218,7 +242,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
-        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. FLAC comes from community lossless mirrors — coverage varies by song and mirror, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served).">
+        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. FLAC comes from the built-in Internet Archive (live tapes, bootlegs, netlabels — always on) plus community lossless mirrors you can add below — coverage varies by song and mirror, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served).">
           <Toggle
             checked={s.preferLossless && !s.lowDataMode}
             onChange={(v) => {
@@ -286,7 +310,6 @@ export default function Settings() {
         <h3><Sparkles size={17} /> Personalization</h3>
         <Row label="Taste mapping" info="Learns artists, genres, energy and listening habits locally. Nothing leaves this device."><Toggle checked={s.personalization} onChange={(v) => { set({ personalization: v }); if (v) refreshSuggestions(); }} /></Row>
         <Row label="Don't count this session" info="Plays, skips and listening time from now on stay private: playback works normally, but history, stats and your taste profile stop learning until you switch this back off."><Toggle checked={s.sessionPrivate} onChange={(v) => set({ sessionPrivate: v })} /></Row>
-        <Row label="Time-of-day bar" info="A one-line strip on Home that suggests genres for the current hour. It reads your listening at that hour and gets sharper the more you play."><Toggle checked={s.timeOfDayBar !== false} onChange={(v) => set({ timeOfDayBar: v })} /></Row>
         <Row label="Taste memory" info="Half-life: how fast old listening fades. Your profile never resets on its own — it keeps decaying and re-learning every session."><Range label="Taste memory" value={s.tasteHalfLifeDays} min={3} max={90} step={1} onChange={(v) => set({ tasteHalfLifeDays: v })} suffix=" days" /></Row>
         <Row label="Discovery intensity" info="How much discovery mixes reach for artists you have not played yet. Personal mixes always stay inside your artists."><Range label="Discovery intensity" value={Math.round(s.discoveryIntensity * 100)} min={0} max={100} step={5} onChange={(v) => set({ discoveryIntensity: v / 100 })} suffix="%" /></Row>
         <Row label="Mix refresh speed" info="How quickly Home, For You and spotlights rebuild after you play, like or sync something new.">
@@ -361,10 +384,35 @@ export default function Settings() {
             </div>
           )}
         </div>
-        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)</label><textarea aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea aria-label="JioSaavn instances (ad-free 320kbps audio, one per line)" className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Piped instances (one per line)</label><textarea aria-label="Piped instances (one per line)" className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
-        <div className="form-field"><label>Invidious instances (one per line)</label><textarea aria-label="Invidious instances (one per line)" className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field">
+          <label><Package size={13} style={{ verticalAlign: -2 }} /> Source packs (one tap fills the lists below)</label>
+          <div className="setting-desc">Data-only presets from the bundled registry — validated URL lists, never scripts.</div>
+          {packState === 'loading' && <div className="setting-desc">Loading packs…</div>}
+          {packState === 'unavailable' && <div className="setting-desc">Registry unavailable — edit the lists by hand (everything still works).</div>}
+          {sourcePacks.length > 0 && (
+            <div className="chips" style={{ marginTop: 6 }}>
+              {sourcePacks.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`chip ${appliedPack === p.id ? 'active' : ''}`}
+                  title={p.description}
+                  onClick={() => {
+                    library.updateSettings(patchFromPack(p));
+                    setAppliedPack(p.id);
+                    toast(`Source pack applied: ${p.name}`, 'success');
+                  }}
+                >
+                  <Package size={12} /> {p.name}{appliedPack === p.id ? ' ✓' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="form-field"><label>Lossless FLAC instances (Monochrome / Hi-Res addon, one per line — the Internet Archive is built in and needs no instance)</label><textarea key={`losslessInstances-` + (s.losslessInstances || []).join("|")} aria-label="Lossless FLAC instances (Monochrome / Hi-Res addon, one per line)" className="textarea" defaultValue={(s.losslessInstances || []).join('\n')} onBlur={(e) => set({ losslessInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>JioSaavn instances (ad-free 320kbps audio, one per line)</label><textarea key={`saavnInstances-` + (s.saavnInstances || []).join("|")} aria-label="JioSaavn instances (ad-free 320kbps audio, one per line)" className="textarea" defaultValue={(s.saavnInstances || []).join('\n')} onBlur={(e) => set({ saavnInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Piped instances (one per line)</label><textarea key={`pipedInstances-` + (s.pipedInstances || []).join("|")} aria-label="Piped instances (one per line)" className="textarea" defaultValue={s.pipedInstances.join('\n')} onBlur={(e) => set({ pipedInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
+        <div className="form-field"><label>Invidious instances (one per line)</label><textarea key={`invidiousInstances-` + (s.invidiousInstances || []).join("|")} aria-label="Invidious instances (one per line)" className="textarea" defaultValue={s.invidiousInstances.join('\n')} onBlur={(e) => set({ invidiousInstances: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /></div>
         <div className="form-field"><label>Custom CORS proxy (optional, use {'{url}'} placeholder)</label><input aria-label="Custom CORS proxy" className="input" defaultValue={s.customProxy} onBlur={(e) => set({ customProxy: e.target.value.trim() })} placeholder="https://proxy.example/?url={url}" /></div>
         <Row label="SponsorBlock" info="Skips non-music segments when a song falls back to the YouTube player."><Toggle checked={s.sponsorblockEnabled} onChange={(v) => set({ sponsorblockEnabled: v })} /></Row>
         {s.sponsorblockEnabled && (

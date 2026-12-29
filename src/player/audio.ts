@@ -1,4 +1,5 @@
 import { EQ_FREQS } from '../lib/defaults';
+import { equalPowerCurve } from '../lib/fadeCurve';
 import { canPlayMime } from '../lib/saavn';
 import { transcodeAacToWavUrl } from '../lib/aacFallback';
 import { isIOSDevice } from '../lib/perf';
@@ -691,12 +692,17 @@ export class AudioEngine {
       deck = this.directDecks[this.directIdx];
     }
 
+    // The previous deck always survives the handover window: a full
+    // crossfade blends over `crossfade` seconds, a manual skip gets a
+    // click-free 60ms equal-power ramp instead of a hard cut (task 35 —
+    // buttery skips). Every other deck is dropped immediately.
+    const rampSec = crossfade > 0 ? crossfade : 0.06;
     for (const d of this.allDecks()) {
       if (d !== deck) {
         d.retired = true;
         d.settling = false;
         this.clearStallWatch(d);
-        if (crossfade <= 0 || d !== oldDeck) {
+        if (d !== oldDeck) {
           this.unloadDeck(d);
         }
       }
@@ -730,33 +736,35 @@ export class AudioEngine {
     (deck.audio as any).preservesPitch = this.preservesPitch;
     deck.audio.load();
 
-    // Set up gain / volume crossfade across either WebAudio or Direct decks
+    // Set up gain / volume crossfade across either WebAudio or Direct decks.
+    // Everything starts at 0 and ramps over `rampSec` — 6s for a natural
+    // auto-advance, 60ms for a manual skip — so no transition ever clicks.
     if (deck.kind === 'webaudio' && this.ctx && deck.gain) {
       const now = this.ctx.currentTime;
       deck.gain.gain.cancelScheduledValues(now);
-      deck.gain.gain.setValueAtTime(crossfade > 0 ? 0 : 1, now);
-      if (crossfade > 0) deck.gain.gain.linearRampToValueAtTime(1, now + crossfade);
+      // Equal-power value curve: the new deck rises on sin while the old
+      // falls on cos (below) — total power stays flat, no −3 dB mid-fade
+      // dip (the linear ramp this replaces was audible on long fades).
+      deck.gain.gain.setValueCurveAtTime(equalPowerCurve(true), now, rampSec);
     } else {
-      deck.fadeFactor = crossfade > 0 ? 0 : 1;
+      deck.fadeFactor = 0;
     }
 
     const oldStartFade = oldDeck && oldDeck !== deck ? oldDeck.fadeFactor : 0;
     if (oldDeck && oldDeck !== deck) {
       if (oldDeck.kind === 'webaudio' && this.ctx && oldDeck.gain) {
         const now = this.ctx.currentTime;
+        const startGain = oldDeck.gain.gain.value;
         oldDeck.gain.gain.cancelScheduledValues(now);
-        oldDeck.gain.gain.setValueAtTime(oldDeck.gain.gain.value, now);
-        if (crossfade > 0) oldDeck.gain.gain.linearRampToValueAtTime(0, now + crossfade);
-        else oldDeck.gain.gain.setValueAtTime(0, now);
-      } else if (crossfade <= 0) {
-        oldDeck.fadeFactor = 0;
+        oldDeck.gain.gain.setValueCurveAtTime(equalPowerCurve(false, 24, startGain || oldStartFade || 1), now, rampSec);
       }
+      // A direct old deck is ramped down by the interval below (equal-power).
     }
     this.syncDirectVolumes();
 
-    if (crossfade > 0 && (deck.kind === 'direct' || (oldDeck && oldDeck !== deck && oldDeck.kind === 'direct'))) {
+    if (deck.kind === 'direct' || (oldDeck && oldDeck !== deck && oldDeck.kind === 'direct')) {
       const started = Date.now();
-      const totalMs = crossfade * 1000;
+      const totalMs = rampSec * 1000;
       this.fadeInterval = setInterval(() => {
         const p = Math.min(1, (Date.now() - started) / totalMs);
         // Equal-power sin/cos envelope prevents mid-crossfade loudness dip
@@ -825,10 +833,10 @@ export class AudioEngine {
       throw new StalePlayback();
     }
 
-    if (crossfade > 0 && oldDeck && oldDeck !== deck) {
+    if (oldDeck && oldDeck !== deck) {
       this.fadeTimer = setTimeout(() => {
         if (oldDeck.retired) this.unloadDeck(oldDeck);
-      }, crossfade * 1000 + 100);
+      }, rampSec * 1000 + 100);
     }
   }
 

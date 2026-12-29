@@ -47,7 +47,7 @@ const seed = function (kind) {
   set('liked', Object.keys(tracks).filter((id) => (kind === 'morning' ? id.startsWith('yt:l') : id.startsWith('yt:t'))).slice(0, 8));
   set('stats', {});
   set('queue', { ids: [], index: 0 });
-  set('settings', { timeOfDayBar: true });
+  set('settings', {});
   const RealDate = Date;
   const fixedInstant = new RealDate(now);
   fixedInstant.setHours(hour, 20, 0, 0);
@@ -66,7 +66,7 @@ const emptySeed = function () {
   localStorage.setItem('vinyl:history', JSON.stringify([]));
   localStorage.setItem('vinyl:liked', JSON.stringify([]));
   localStorage.setItem('vinyl:queue', JSON.stringify({ ids: [], index: 0 }));
-  localStorage.setItem('vinyl:settings', JSON.stringify({ timeOfDayBar: true }));
+  localStorage.setItem('vinyl:settings', JSON.stringify({}));
 };
 
 const IGNORE = /saavn|jiosaavn|lossless|piped|invidious|yewtu|nadeko|lrclib|audius|jamendo|youtube|googlevideo|access control|CORS|Failed to load|NetworkError|Load failed|ERR_FAILED|net::/i;

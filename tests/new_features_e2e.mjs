@@ -164,7 +164,8 @@ async function wireContext(ctx, enableDocPipMock = true) {
   }, enableDocPipMock);
 
   await ctx.route('https://img.mock/**', (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/png', body: COLOR_PNG }));
-  await ctx.route(/bitchord-lossless-extension/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) }));
+  await ctx.route(/gdstudio|commons\.wikimedia\.org|instable\.arcod\.xyz/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{}' }));
+  await ctx.route(/bitchord-(lossless-extension|monochrome-addon)/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) }));
 
   await ctx.route(/\/api\/search\/songs/, (r) => {
     const u = decodeURIComponent(r.request().url()).toLowerCase();

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Search as SearchIcon, Music2, Disc3, User, ListMusic, Video, Clock, Radio, Server, Globe } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
 import { useLibrary, library } from '../state/library';
-import { search, prewarmSearchTracks } from '../lib/api';
+import { search, prewarmSearchTracks, fetchYoutubeMeta, fetchOembedTitle, ytThumb } from '../lib/api';
+import { parseMusicLink } from '../lib/linkParse';
 import { parseSearchOperators, hasOperators, matchesOperators, operatorChips } from '../lib/searchOperators';
 import { audiusSearch, audiusTrending, jamendoSearch, jamendoTrending } from '../lib/openmusic';
 import { isMediaServerConfigured, searchMediaServer } from '../lib/mediaserver';
@@ -55,18 +56,53 @@ export default function Search() {
       if (!q.trim()) { setResults([]); setLoading(false); return; }
       setLoading(true); setError(null);
       library.addSearchHistory(q);
-      const ops = parseSearchOperators(q);
-      search(ops.providerQuery, filter)
-        .then((r) => {
-          if (cancelled) return;
-          setResults(hasOperators(ops) ? r.filter((x) => !x.track || matchesOperators(x.track, ops)) : r);
-          setLoading(false);
-          if (filter === 'songs' || filter === 'videos') {
-            const topTracks = r.map((x) => x.track).filter((t): t is Track => Boolean(t));
-            if (topTracks.length) prewarmSearchTracks(topTracks, 3);
-          }
-        })
-        .catch(() => { if (!cancelled) { setError('Search is unavailable. Check your network or try another instance in Settings → Network.'); setLoading(false); } });
+
+      const runCatalog = (effectiveQuery: string) => {
+        const ops = parseSearchOperators(effectiveQuery);
+        search(ops.providerQuery, filter)
+          .then((r) => {
+            if (cancelled) return;
+            setResults(hasOperators(ops) ? r.filter((x) => !x.track || matchesOperators(x.track, ops)) : r);
+            setLoading(false);
+            if (filter === 'songs' || filter === 'videos') {
+              const topTracks = r.map((x) => x.track).filter((t): t is Track => Boolean(t));
+              if (topTracks.length) prewarmSearchTracks(topTracks, 3);
+            }
+          })
+          .catch(() => { if (!cancelled) { setError('Search is unavailable. Check your network or try another instance in Settings → Network.'); setLoading(false); } });
+      };
+
+      // Paste-a-link ingestion: a pasted streaming link resolves directly
+      // (YouTube → play, Spotify → oEmbed title → search, JioSaavn/Apple →
+      // slug → search) instead of being searched as a literal URL.
+      const link = parseMusicLink(q);
+      if (link?.type === 'youtube') {
+        fetchYoutubeMeta(link.id)
+          .then((meta) => {
+            if (cancelled) return;
+            const track: Track = meta || {
+              id: `yt:${link.id}`, title: 'YouTube link', artist: link.id,
+              duration: 0, thumbnail: ytThumb(link.id), source: 'youtube', videoId: link.id,
+            };
+            setResults([{ kind: 'song', id: track.id, title: track.title, subtitle: track.artist, thumbnail: track.thumbnail || '', duration: track.duration, track }]);
+            setLoading(false);
+            player.playTracks([track]);
+          })
+          .catch(() => { if (!cancelled) { setError('Could not read that link — try pasting it again, or search by name.'); setLoading(false); } });
+        return () => { cancelled = true; };
+      }
+      if (link?.type === 'oembed') {
+        fetchOembedTitle(link.original)
+          .then((title) => {
+            if (cancelled) return;
+            if (!title) { setError('Could not read that link — search by song name instead.'); setLoading(false); return; }
+            void runCatalog(title);
+          })
+          .catch(() => { if (!cancelled) { setError('Could not read that link — search by song name instead.'); setLoading(false); } });
+        return () => { cancelled = true; };
+      }
+
+      runCatalog(link?.type === 'search' ? link.q : q);
       return () => { cancelled = true; };
     }
 

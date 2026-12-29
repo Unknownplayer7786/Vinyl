@@ -195,7 +195,7 @@ export default function LibraryPage() {
         <>
         <div className="card-grid">
           <div className="card" onClick={() => setTab('liked')}>
-            <div className="card-art-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#14101a' }}>
+            <div className="card-art-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--accent), #ffb86b)', color: '#000' }}>
               <Heart size={48} fill="currentColor" />
               {likedTracks.length > 0 && (
                 <button
@@ -273,7 +273,7 @@ export default function LibraryPage() {
                 return (
                   <div key={sp.id} className="card" onClick={() => { if (matches.length) player.playTracks(matches); }}
                     title={sp.rules.map(summarizeRule).join(' AND ')}>
-                    <div className="card-art-wrap" style={{ display: 'grid', placeItems: 'center', background: 'linear-gradient(135deg, var(--accent), #7dd3fc)', color: '#14101a' }}>
+                    <div className="card-art-wrap" style={{ display: 'grid', placeItems: 'center', background: 'linear-gradient(135deg, var(--accent), #7dd3fc)', color: '#000' }}>
                       <Disc3 size={42} />
                       <button type="button" className="card-more"
                         onClick={(e) => { e.stopPropagation(); setSmartEditing(sp); }}

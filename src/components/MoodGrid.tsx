@@ -268,11 +268,10 @@ export default function MoodGrid() {
       </button>
 
       {/* --------------------------------- the rest ------------------------------ */}
-      <div className="mood-row" role="list">
+      <div className="mood-row">
         {rest.map((t) => (
           <button
             key={t.key}
-            role="listitem"
             className={`mood-tile ${t.now ? 'is-now' : ''} ${busy === t.key ? 'busy' : ''}`}
             style={{ ['--m1' as never]: t.hue, ['--m2' as never]: t.hue2 }}
             onClick={() => play(t)}

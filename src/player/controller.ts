@@ -15,9 +15,11 @@ import { fetchSponsorSegments, segmentAt, type SbSegment } from '../lib/sponsorb
 import { clamp } from '../lib/format';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { buildTasteProfile, scoreTrackForTaste } from '../lib/taste';
+import { smartShufflePicks, SMART_SHUFFLE_MIN_TRACKS } from '../lib/smartShuffle';
 import { networkMonitor, type NetworkTier } from '../lib/network';
 import { computeEffectiveEq } from '../lib/autoeq';
 import { dispatchNowPlaying, dispatchScrobble } from '../lib/scrobble';
+import { moodContinuation } from '../lib/continueQueue';
 
 /** Who asked for this track: a person, or the queue rolling on by itself. */
 type Origin = 'user' | 'auto';
@@ -124,6 +126,33 @@ class PlayerController {
 
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   getSnapshot = (): PlayerSnapshot => this.state;
+
+  /**
+   * What the current track is *actually* playing through — the Stream info
+   * sheet reads this instead of guessing from the badge string. Null before
+   * the first resolve of the loaded track.
+   */
+  getSourceInfo(): {
+    tier: 'local' | 'lossless' | 'saavn' | 'piped' | 'youtube';
+    engine: 'audio' | 'youtube';
+    host: string;
+    mime: string;
+    corsSafe: boolean;
+    codec: string;
+  } | null {
+    const t = this.state.current;
+    if (!t) return null;
+    const r = this.resolvedCache.get(t.id);
+    if (!r) return null;
+    let host = '';
+    if (r.url) {
+      if (r.url.startsWith('blob:')) host = 'blob: local buffer';
+      else {
+        try { host = new URL(r.url, window.location.href).origin; } catch { host = ''; }
+      }
+    }
+    return { tier: r.tier, engine: r.engine, host, mime: r.mime, corsSafe: r.corsSafe, codec: r.codec };
+  }
   private set(patch: Partial<PlayerSnapshot>) {
     const wasLoading = this.state.loading;
     this.state = { ...this.state, ...patch };
@@ -375,8 +404,19 @@ class PlayerController {
       this.resolvedCache.set(track.id, r);
       return r;
     }
-    if (track.url && !track.url.startsWith('idb:')) {
-      const r: ResolvedEntry = { url: track.url, mime: track.mime || 'audio/mp4', engine: 'audio', codec: track.mime || 'direct', corsSafe: true, tier: 'local' };
+    // Direct-URL shortcut — but NOT when the user prefers lossless and this
+    // URL isn't already lossless: Saavn-sourced tracks carry their CDN MP4 in
+    // `track.url`, and taking the shortcut unconditionally meant "Lossless
+    // FLAC on" never even raced the FLAC tier for those tracks (they played
+    // as tier 'local' MP4 while the resolver had a proven FLAC winner ready).
+    // Falling through costs one tier race (usually prewarmed to ~0ms); the
+    // Saavn tier re-resolves the same recording when FLAC truly misses.
+    const directIsLossless = /flac|alac|x-flac/i.test(track.mime || '');
+    const wantLosslessFirst = Boolean(
+      !opts?.skipLossless && settings.preferLossless && !settings.lowDataMode && directStreamsEnabled(),
+    );
+    if (track.url && !track.url.startsWith('idb:') && (directIsLossless || !wantLosslessFirst)) {
+      const r: ResolvedEntry = { url: track.url, mime: track.mime || 'audio/mp4', engine: 'audio', codec: track.sourceLabel || track.mime || 'direct', corsSafe: true, tier: 'local' };
       this.resolvedCache.set(track.id, r);
       return r;
     }
@@ -478,7 +518,16 @@ class PlayerController {
     this.set({ queue: tracks, index, current: tracks[index], error: null });
     this.queueInsertCursor = null;
     this.saveQueue();
-    this.prewarmQueueEntry(tracks[index + 1]?.id);
+    // Smart Shuffle (Spotify's playlist algorithm): with shuffle ON, one
+    // taste pick per three playlist tracks rides along (playlists >15) —
+    // appended BEHIND, so the queue protocol is untouched and the shuffle
+    // order scatters them through the session.
+    if (this.state.shuffle && tracks.length >= SMART_SHUFFLE_MIN_TRACKS) this.smartShuffleAugment(tracks);
+    // A specific single song keeps going with its own kind (user directive):
+    // similar tracks are appended BEHIND it — never in front, never instead of
+    // the choice — so the queue already holds what follows before it plays.
+    if (tracks.length === 1) this.ensureMoodTail([tracks[index]], 8);
+    this.prewarmQueueEntry(this.state.queue[index + 1]?.id);
     await this.playCurrent(0, 'user');
   }
 
@@ -656,6 +705,7 @@ class PlayerController {
     if (track.source === 'youtube' && !this.altTried.has(track.id)) {
       this.altTried.add(track.id);
       const alt = await this.findAlternative(track);
+      console.warn('[vinyl-fail]', message, 'alt=', alt || 'none', 'videoId=', track.videoId || 'MISSING');
       if (token !== this.playToken) return;
       if (alt) {
         this.altIds.set(track.id, alt);
@@ -1049,6 +1099,10 @@ class PlayerController {
     }
     this.saveQueue();
     if (mode !== 'append') toast(`Added ${tracks.length} to queue — plays after this song`, 'success');
+    // Mood-matched followers for what was just added (user directive): the add
+    // itself kept the old protocol above — this only tops the TAIL up, and
+    // only when the upcoming depth is thin, so repeated adds never snowball.
+    if (mode !== 'append') this.ensureMoodTail(tracks, 6);
   }
   playNext(tracks: Track[]) {
     if (!tracks.length) return;
@@ -1063,6 +1117,64 @@ class PlayerController {
     this.set({ queue: q });
     this.saveQueue();
     toast(`Playing next: ${tracks[0]?.title || ''}`, 'success');
+    // Same tail rule as an add: followers match the mood of what was queued.
+    this.ensureMoodTail(tracks, 6);
+  }
+
+  /**
+   * Keep the mood being built alive at the tail of the queue (user directive):
+   * a single-song start continues with similar kind, and an add/play-next
+   * brings followers that match the mood of what was just queued. Fill is
+   * append-only — the opening list and every earlier add keep their exact
+   * positions — and it only tops up while the upcoming depth is below
+   * `minUpcoming`, so nothing here can displace or snowball the queue.
+   */
+  /** Smart Shuffle's taste picks, appended behind a shuffled playlist. */
+  private smartShuffleAugment(playlist: Track[]) {
+    try {
+      const snap = library.getSnapshot();
+      const profile = buildTasteProfile(snap);
+      const recentIds = new Set(snap.history.slice(0, 16).map((h) => h.trackId));
+      const picks = smartShufflePicks(playlist, Object.values(snap.tracks), {
+        taste: (t) => {
+          const s = scoreTrackForTaste(t, profile, {
+            recentIds,
+            discovery: snap.settings.discoveryIntensity,
+            hideExplicit: snap.settings.hideExplicit,
+          });
+          return s > 0 ? s : 0;
+        },
+        hideExplicit: snap.settings.hideExplicit,
+      });
+      if (picks.length) this.addToQueue(picks, 'append');
+    } catch {
+      /* taste inputs unavailable — shuffle stays pure */
+    }
+  }
+
+  private ensureMoodTail(seeds: Track[], minUpcoming: number) {
+    if (!seeds.length) return;
+    const snap = library.getSnapshot();
+    const queue = this.state.queue;
+    const upcoming = queue.length - this.state.index - 1;
+    if (upcoming >= minUpcoming) return;
+    const exclude = new Set(queue.map((t) => t.id));
+    const batch = moodContinuation(seeds, {
+      tracks: Object.values(snap.tracks),
+      exclude,
+      limit: minUpcoming - upcoming,
+      hideExplicit: snap.settings.hideExplicit,
+      // Flow Engine signals: sessions/transitions learn from history, the
+      // taste ensemble from profile inputs — all from the same snapshot.
+      history: snap.history,
+      stats: snap.stats,
+      liked: snap.liked,
+      searchHistory: snap.searchHistory,
+      following: snap.following,
+      playlists: snap.playlists,
+      settings: snap.settings,
+    });
+    if (batch.length) this.addToQueue(batch, 'append');
   }
   removeFromQueue(index: number) {
     const q = this.state.queue.slice();

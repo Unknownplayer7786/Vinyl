@@ -82,7 +82,8 @@ async function wire(ctx) {
     HTMLMediaElement.prototype.canPlayType = () => 'probably';
   });
   await ctx.route('https://img.mock/**', (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/png', body: COLOR_PNG }));
-  await ctx.route(/bitchord-lossless-extension/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) }));
+  await ctx.route(/gdstudio|commons\.wikimedia\.org|instable\.arcod\.xyz/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{}' }));
+  await ctx.route(/bitchord-(lossless-extension|monochrome-addon)/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ tracks: [] }) }));
   await ctx.route(/saavn|piped|invidious|jiosaavn|audius|jamendo|musiccharts|charts/, (r) => r.fulfill({
     status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json',
     body: JSON.stringify({ success: true, data: { results: [] }, items: [], streams: [], data: [] }),
@@ -332,7 +333,11 @@ console.log('\n── 1. Cold-start gate, live mixes & frequent-artist spotlight
       return { paused: el.classList.contains('hero-paused'), playState: getComputedStyle(el).animationPlayState };
     });
     assert(back.paused === false, 'sleeve must resume when it scrolls back into view');
-    if (state.bottom <= 0) {
+    // Home's rect check treats anything within 80px of the viewport edge as
+    // still visible, so only a scroll that clears that grace can require a
+    // pause. A page that cannot scroll the sleeve past it is the same case as
+    // the short page below: verify the wiring instead of faking it.
+    if (state.bottom <= -80) {
       assert(state.paused, `offscreen sleeve must pause (bottom=${Math.round(state.bottom)})`);
       return `offscreen → paused (${state.playState}) · onscreen → running`;
     }
@@ -842,6 +847,8 @@ console.log('\n── Import (batch 6): pasted CSV really imports, dead Spotify 
     const page = await ctx.newPage();
     // In the real world every public CORS mirror answers 403/429/521 — reproduce
     // that, otherwise the mock mirror would "succeed" and hide the failure path.
+    // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
+    await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
     await page.route(/allorigins|corsproxy|codetabs|isomorphic-git|thingproxy|r\.jina\.ai|whateverorigin/, (r) => r.abort());
     await seedLibrary(page, { withTaste: true });
     await openImport(page);
