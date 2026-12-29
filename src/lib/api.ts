@@ -1313,6 +1313,9 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
   // for zero playback benefit. The next tick after recovery re-probes.
   if (networkMonitor.getSnapshot().tier === 'slow') return;
   const probe = async (label: string, key: string, url: string) => {
+    // Re-check per probe: a tick that started on a fast link but is still
+    // launching jobs when the link drops to slow must not fire the rest.
+    if (networkMonitor.getSnapshot().tier === 'slow') return;
     const c = new AbortController();
     const timer = setTimeout(() => c.abort(), 3000);
     const t0 = Date.now();
