@@ -162,7 +162,6 @@ describe('dead saavn mirror swap (saved settings migration)', () => {
     ]);
     expect(out).toEqual([
       'https://saavn.vercel.app',
-      'https://saavn.sumit.co',
       'https://my-private-saavn.example',
     ]);
   });

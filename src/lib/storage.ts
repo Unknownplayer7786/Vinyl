@@ -212,6 +212,13 @@ export function loadSettings(): Settings {
   // India default. Deliberate choices (countryExplicit) are untouched, and the
   // migration is idempotent — once country is 'IN' the condition never fires.
   if (!saved.countryExplicit && settings.country === 'US') settings.country = 'IN';
+  // Dead lossless addon cleanup (Dec 2026): the old default addon deployment
+  // now 404s at its root, so saved lists pinning it wasted a request on every
+  // search/play for nothing. Strip it; an empty list is valid (the built-in
+  // FLAC sources need no addon instance).
+  settings.losslessInstances = settings.losslessInstances.filter(
+    (b) => b.replace(/\/$/, '') !== 'https://bitchord-monochrome-addon.onrender.com',
+  );
   return settings;
 }
 

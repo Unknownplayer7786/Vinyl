@@ -18,10 +18,9 @@ import {
  * `402 DEPLOYMENT_DISABLED` — Vercel deleted the free deployment — and
  * Monochrome's own stream index (`tracks.monochrome.st`) 308s to an API that
  * returns `401 SESSION_REQUIRED` for anonymous playback, so the classic
- * BitChord `/c` Monochrome route no longer resolves streams at all. The
- * Singapore-hosted community addon below is the only live addon-shaped
- * instance found (search currently returns empty while its upstream HiFi
- * pool is down, but it tracks the pool automatically if it revives).
+ * BitChord `/c` Monochrome route no longer resolves streams at all. That
+ * community addon (the old default) is gone too — root 404s, every `/c`
+ * route dead — so the default instance list is now empty.
  *
  * The reliable FLAC coverage today comes from the built-in sources at the
  * bottom of this file — GDStudio/NetEase, Instable (Qobuz), Wikimedia
@@ -29,9 +28,7 @@ import {
  * Users can still add self-hosted `lossless-extension` / `flac-relay` URLs
  * or direct Monochrome servers in Settings -> Network & sources.
  */
-export const DEFAULT_LOSSLESS_INSTANCES = [
-  'https://bitchord-monochrome-addon.onrender.com',
-];
+export const DEFAULT_LOSSLESS_INSTANCES: string[] = [];
 
 export interface LosslessCandidateMatch {
   id: string;

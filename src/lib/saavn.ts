@@ -10,7 +10,6 @@ import type { ResolvedStream } from './api';
  */
 export const DEFAULT_SAAVN_INSTANCES = [
   'https://saavn.vercel.app',
-  'https://saavn.sumit.co',
 ];
 
 /** The default mirror that Vercel disabled (402 DEPLOYMENT_DISABLED). */
@@ -18,17 +17,22 @@ export const DEAD_SAAVN_MIRROR = 'https://saavnx.vercel.app';
 /** Verified replacement (15 Dec 2026): shape, CORS and 320 kbps AAC bytes. */
 export const VERIFIED_SAAVN_MIRROR = 'https://saavn.vercel.app';
 
+/** Dropped from defaults: success responses carry no Access-Control-Allow-Origin,
+ * so every direct browser fetch is CORS-blocked (verified live, Dec 2026; the
+ * host also rate-limits hard). Only reachable if a user re-adds it behind a proxy. */
+export const DEAD_CORS_SAAVN_MIRROR = 'https://saavn.sumit.co';
+
 /**
- * Settings saved by an older build pin the old default mirror list, which would
- * keep the dead host forever. Swap only that dead default for the verified one
- * and keep every other entry (custom mirrors stay exactly as configured).
+ * Settings saved by an older build pin old default mirror lists, which would
+ * keep dead hosts forever. Swap the dead vercel default for the verified one,
+ * strip the CORS-dead mirror, and keep every other entry (custom mirrors stay
+ * exactly as configured).
  */
 export function swapDeadSaavnMirror(list: string[]): string[] {
-  if (!list.includes(DEAD_SAAVN_MIRROR)) return list;
-  return [
-    VERIFIED_SAAVN_MIRROR,
-    ...list.filter((b) => b !== DEAD_SAAVN_MIRROR && b !== VERIFIED_SAAVN_MIRROR),
-  ];
+  const isDead = (b: string) => b === DEAD_SAAVN_MIRROR || b === DEAD_CORS_SAAVN_MIRROR;
+  if (!list.some(isDead)) return list;
+  const kept = list.filter((b) => !isDead(b) && b !== VERIFIED_SAAVN_MIRROR);
+  return [VERIFIED_SAAVN_MIRROR, ...kept];
 }
 
 const VARIANT_PATTERNS: [string, RegExp][] = [

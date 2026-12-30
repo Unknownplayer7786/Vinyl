@@ -96,7 +96,11 @@ async function cached<T>(key: string, fn: () => Promise<T>, fresh = false): Prom
   const hit = cache.get(key);
   if (!fresh && hit && Date.now() - hit.at < CACHE_TTL) return hit.data as T;
   const data = await fn();
-  cache.set(key, { at: Date.now(), data });
+  // Empty results are usually a transient upstream flap (see the search races
+  // below), not a truthful "nothing exists": caching [] for the full TTL
+  // turned a seconds-long Piped/Saavn hiccup into minutes of "No results"
+  // for the same query. Only cache non-empty data.
+  if (!(Array.isArray(data) && data.length === 0)) cache.set(key, { at: Date.now(), data });
   return data;
 }
 
@@ -359,7 +363,7 @@ async function saavnSongSearchFallback(query: string): Promise<SearchResult[]> {
         if (!out.length) throw new Error('empty saavn search');
         return out;
       },
-      { timeout: 2800, hedgeMs: 350, healthPrefix: 'saavn' },
+      { timeout: 4000, hedgeMs: 350, healthPrefix: 'saavn' },
     );
   } catch {
     return [];
@@ -456,16 +460,29 @@ export async function search(query: string, filter: SearchFilter = 'songs'): Pro
     const nonEmpty = (p: Promise<SearchResult[]>) =>
       p.then((r) => (r.length ? r : Promise.reject(new Error('empty'))));
 
+    const raceOnce = async (parts: Promise<SearchResult[]>[]): Promise<SearchResult[]> => {
+      try {
+        return await Promise.any(parts.map((p) => nonEmpty(p)));
+      } catch {
+        return [];
+      }
+    };
+    const withRetry = async (make: () => Promise<SearchResult[]>): Promise<SearchResult[]> => {
+      const first = await make();
+      if (first.length) return first;
+      // Both floors flapped empty at once (Piped music filters return empty
+      // items for seconds at a time — verified live). One retry after a
+      // short beat rescues most of these instead of showing "No results".
+      await new Promise((r) => setTimeout(r, 700));
+      return make();
+    };
+
     if (filter === 'albums' || filter === 'artists' || filter === 'playlists') {
       // Typed tabs race Piped against the Saavn proxy and take the FIRST
       // non-empty answer: Piped's music_* filters flap upstream (empty items
       // arrays for seconds at a time — verified live), while Saavn always
       // serves all three types, so the tabs render in ~1-2s either way.
-      try {
-        return await Promise.any([nonEmpty(pipedSearch()), nonEmpty(saavnTypedSearchFallback(query, filter))]);
-      } catch {
-        return [];
-      }
+      return withRetry(() => raceOnce([pipedSearch(), saavnTypedSearchFallback(query, filter)]));
     }
 
     if (filter === 'songs') {
@@ -473,9 +490,8 @@ export async function search(query: string, filter: SearchFilter = 'songs'): Pro
       // 4.2s timeout instead of failing fast, which blew fixed search
       // budgets while Saavn answered in ~1s (live-verified). First non-empty
       // wins; if both come back empty, Invidious is the last ditch below.
-      try {
-        return await Promise.any([nonEmpty(pipedSearch()), nonEmpty(saavnSongSearchFallback(query))]);
-      } catch { /* fall through */ }
+      const raced = await withRetry(() => raceOnce([pipedSearch(), saavnSongSearchFallback(query)]));
+      if (raced.length) return raced;
     } else {
       try {
         const res = await pipedSearch();
