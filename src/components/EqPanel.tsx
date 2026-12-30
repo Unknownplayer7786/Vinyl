@@ -156,7 +156,7 @@ export default function EqPanel() {
         {EQ_FREQS.map((f, i) => (
           <div className="eq-band" key={f}>
             <span className="gain">{eq.bands[i] > 0 ? '+' : ''}{eq.bands[i]}dB</span>
-            <input type="range" min={-12} max={12} step={0.5} value={eq.bands[i]} onChange={(e) => setBand(i, Number(e.target.value))} disabled={!eq.enabled} />
+            <input aria-label={`${f >= 1000 ? `${f / 1000}k` : f} band`} aria-valuetext={`${eq.bands[i]}dB`} type="range" min={-12} max={12} step={0.5} value={eq.bands[i]} onChange={(e) => setBand(i, Number(e.target.value))} disabled={!eq.enabled} />
             <span className="freq">{f >= 1000 ? `${f / 1000}k` : f}</span>
           </div>
         ))}
@@ -172,7 +172,7 @@ export default function EqPanel() {
       </div>
       <div className="form-field">
         <label><Gauge size={13} style={{ verticalAlign: -2 }} /> Tempo · {settings.tempo.toFixed(2)}×</label>
-        <input type="range" min={0.5} max={1.5} step={0.01} value={settings.tempo} onChange={(e) => library.updateSettings({ tempo: Number(e.target.value) })} />
+        <input aria-label="Tempo" aria-valuetext={`${settings.tempo.toFixed(2)}×`} type="range" min={0.5} max={1.5} step={0.01} value={settings.tempo} onChange={(e) => library.updateSettings({ tempo: Number(e.target.value) })} />
       </div>
       <div className="form-field">
         <label>Pitch · {settings.pitch.toFixed(2)}×</label>

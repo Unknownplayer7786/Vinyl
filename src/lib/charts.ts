@@ -49,12 +49,27 @@ export const CHART_QUERIES: Record<string, string[]> = {
 };
 
 export const GENERIC_CHARTS = ['top hits', 'trending songs', 'new music this week'];
-export const NOT_A_SONG = /\b(reaction|reacts|review|tutorial|lesson|how to play|explained|interview|podcast|vlog|news|trailer|full movie|full episode|gameplay|walkthrough|karaoke|backing track|teaser|behind the scenes|making of|audition|speech|sermon|bhajan loop|1 hour|10 hours|extended version)\b/i;
+export const NOT_A_SONG = /\b(reaction|reacts|review|tutorial|lesson|how to play|explained|interview|podcast|vlog|news|trailer|full movie|full episode|gameplay|walkthrough|karaoke|backing track|teaser|behind the scenes|making of|audition|speech|sermon|bhajan loop|1 hour|10 hours|extended version|shorts|live stream|livestream|live now|jukebox|non-stop|nonstop|compilation|continuous mix|ringtone|whatsapp status|status video|dialogue|movie scene|movie clip|serial|episode|headlines|prank|challenge|funny moments|comedy|asmr|study music|workout mix)\b/i;
+
+export const NOT_AN_ARTIST = /\b(news|podcast|serial|shorts|clips|movies)\b/i;
 
 export function isChartSong(t: Track): boolean {
   if (!t.videoId) return false;
   if (t.duration > 0 && (t.duration < 55 || t.duration > 720)) return false;
   if (NOT_A_SONG.test(t.title)) return false;
+  if (NOT_AN_ARTIST.test(t.artist || '')) return false;
+  return true;
+}
+
+/** Catalog songs (JioSaavn) carry no videoId — they stream from the catalog
+ * CDN instead — so the chart gate for that tier is a *known* song-like
+ * duration plus the same title/artist junk filters. Saavn rows always carry
+ * durations; a 0-duration row is a metadata stub, not a chart entry. */
+export function isCatalogSong(t: Track): boolean {
+  if (!t.title) return false;
+  if (!(t.duration >= 45 && t.duration <= 900)) return false;
+  if (NOT_A_SONG.test(t.title)) return false;
+  if (NOT_AN_ARTIST.test(t.artist || '')) return false;
   return true;
 }
 
@@ -94,5 +109,5 @@ export function interleaveTracks(lists: Track[][]): Track[] {
 
 /** Region-aware chart queries, falling back to a global set. */
 export function chartQueriesFor(country: string): string[] {
-  return CHART_QUERIES[(country || 'US').toUpperCase()] || GENERIC_CHARTS;
+  return CHART_QUERIES[(country || 'IN').toUpperCase()] || GENERIC_CHARTS;
 }

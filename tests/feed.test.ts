@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isChartSong, interleaveTracks, chartQueriesFor, CHART_QUERIES } from '../src/lib/charts';
+import { isChartSong, isCatalogSong, interleaveTracks, chartQueriesFor, CHART_QUERIES } from '../src/lib/charts';
 import { purgeDemo, isDemoTrack, isDemoPlaylist } from '../src/lib/purge';
 import { ytThumb } from '../src/lib/api';
 import type { Track, Playlist } from '../src/lib/types';
@@ -15,12 +15,32 @@ describe('chart song filtering', () => {
   it('rejects shorts and clips under 55s', () => { expect(isChartSong(song('a', { duration: 30 }))).toBe(false); });
   it('rejects hour-long loops', () => { expect(isChartSong(song('a', { duration: 3600 }))).toBe(false); });
   it('accepts unknown duration (0) rather than dropping the song', () => { expect(isChartSong(song('a', { duration: 0 }))).toBe(true); });
-  for (const junk of ['Song (REACTION)', 'My Review of Song', 'Song Tutorial', 'Song Karaoke', 'Song 1 hour version', 'Interview with Artist', 'Album Trailer']) {
+  for (const junk of ['Song (REACTION)', 'My Review of Song', 'Song Tutorial', 'Song Karaoke', 'Song 1 hour version', 'Interview with Artist', 'Album Trailer', 'Latest Bollywood Nonstop Jukebox', 'Song WhatsApp Status Video', 'Song LIVE Stream Now', 'Movie Dialogue Scene Clip', 'Song Ringtone Download', 'Hit Songs #shorts', 'Top Hits Continuous Mix 2026']) {
     it(`rejects non-song: ${junk}`, () => { expect(isChartSong(song('a', { title: junk }))).toBe(false); });
   }
   it('keeps legitimate covers and live versions', () => {
     expect(isChartSong(song('a', { title: 'Song (Acoustic Cover)' }))).toBe(true);
     expect(isChartSong(song('b', { title: 'Song - Live at Wembley' }))).toBe(true);
+  });
+  it('rejects news/podcast uploaders even with clean titles', () => {
+    expect(isChartSong(song('a', { artist: 'NDTV News' }))).toBe(false);
+    expect(isChartSong(song('a', { artist: 'Some Podcast' }))).toBe(false);
+  });
+});
+
+describe('catalog song filtering (JioSaavn tier)', () => {
+  const cat = (over: Partial<Track> = {}): Track => ({
+    id: 'saavn:qcEf8GY8', title: 'Apna Bana Le', artist: 'Arijit Singh', duration: 261,
+    source: 'saavn', ...over,
+  });
+  it('accepts a catalog song with no videoId', () => { expect(isCatalogSong(cat())).toBe(true); });
+  it('rejects unknown/zero durations (metadata stubs)', () => { expect(isCatalogSong(cat({ duration: 0 }))).toBe(false); });
+  it('rejects shorts-length and hour-long rows', () => {
+    expect(isCatalogSong(cat({ duration: 30 }))).toBe(false);
+    expect(isCatalogSong(cat({ duration: 3600 }))).toBe(false);
+  });
+  it('rejects junk titles on the catalog tier too', () => {
+    expect(isCatalogSong(cat({ title: 'Top 50 Jukebox Nonstop' }))).toBe(false);
   });
 });
 
@@ -45,7 +65,7 @@ describe('regional charts', () => {
   it('uses region-specific queries for India', () => { expect(chartQueriesFor('IN')).toEqual(CHART_QUERIES.IN); });
   it('is case-insensitive', () => { expect(chartQueriesFor('in')).toEqual(CHART_QUERIES.IN); });
   it('falls back for unknown regions', () => { expect(chartQueriesFor('ZZ').length).toBeGreaterThan(0); });
-  it('falls back when country is empty', () => { expect(chartQueriesFor('')).toEqual(CHART_QUERIES.US); });
+  it('falls back to India when country is empty', () => { expect(chartQueriesFor('')).toEqual(CHART_QUERIES.IN); });
   it('has queries for every supported market', () => {
     for (const [k, v] of Object.entries(CHART_QUERIES)) expect(v.length, k).toBeGreaterThanOrEqual(2);
   });

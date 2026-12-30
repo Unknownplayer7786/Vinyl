@@ -370,10 +370,12 @@ describe('artwork storage (V-06)', () => {
 });
 
 describe('V-27 — first-boot region default', () => {
-  it('country default is a real ISO region code (locale-derived, US fallback)', () => {
-    // detectCountry() resolves navigator.language's region at module load;
-    // in any environment this must be a two-letter uppercase code.
+  it('country default is India (Dec 2026 directive), a real ISO region code', () => {
+    // detectCountry() returns 'IN' unconditionally for first boot; users can
+    // change it in Settings (countryExplicit), and installs still carrying
+    // only the old 'US' auto-default are migrated once by loadSettings().
+    expect(DEFAULT_SETTINGS.country).toBe('IN');
     expect(DEFAULT_SETTINGS.country).toMatch(/^[A-Z]{2}$/);
-    expect(DEFAULT_SETTINGS.country.length).toBe(2);
+    expect(DEFAULT_SETTINGS.countryExplicit).toBe(false);
   });
 });

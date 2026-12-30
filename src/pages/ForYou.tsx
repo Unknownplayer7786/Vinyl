@@ -114,7 +114,7 @@ export default function ForYou() {
                 <img src={preview.cover} alt="" style={{ width: 56, height: 56, borderRadius: 12 }} />
                 <div><h3 style={{ margin: 0 }}>{preview.title}</h3><div className="track-artist">{preview.description}</div></div>
               </div>
-              <button className="icon-btn" onClick={() => setPreview(null)}><X size={18} /></button>
+              <button className="icon-btn" onClick={() => setPreview(null)} aria-label="Close preview"><X size={18} /></button>
             </div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
               <button className="btn" onClick={() => playSuggestion(preview)}><Play size={15} fill="currentColor" /> Play</button>

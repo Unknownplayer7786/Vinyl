@@ -175,7 +175,7 @@ export function sanitizeSettings(saved: Partial<Settings> | null | undefined): S
 
 export function loadSettings(): Settings {
   const saved = sanitizeSettings(loadJSON<Partial<Settings>>('settings', {}));
-  return {
+  const settings: Settings = {
     ...DEFAULT_SETTINGS,
     ...saved,
     losslessInstances: Array.isArray(saved.losslessInstances) && saved.losslessInstances.length > 0
@@ -207,6 +207,12 @@ export function loadSettings(): Settings {
       ...(saved.mediaServer && typeof saved.mediaServer === 'object' ? saved.mediaServer : {}),
     },
   };
+  // One-time region migration (Dec 2026): installs whose country was only ever
+  // the old auto-default and who never picked a region in Settings move to the
+  // India default. Deliberate choices (countryExplicit) are untouched, and the
+  // migration is idempotent — once country is 'IN' the condition never fires.
+  if (!saved.countryExplicit && settings.country === 'US') settings.country = 'IN';
+  return settings;
 }
 
 export function saveSettings(s: Settings): void {

@@ -15,7 +15,7 @@
   --faint: #9a9a9a;
   --accent: #1ed760;
   --accent-soft: rgba(30, 215, 96, 0.16);
-  --border: #4d4d4d;
+  --border: #6b6b6b;
   --danger: #f3727f;
   --success: #1ed760;
   --warning: #ffa42b;
@@ -42,9 +42,9 @@
 [data-theme="light"] {
   color-scheme: light;
   --bg: #f6f4fb; --bg2: #efeaf7; --surface: #ffffff; --surface2: #f1ecf9; --surface3: #e6dff2;
-  --text: #1b1626; --muted: #5d5470; --faint: #8b82a0; --border: #e0d8ee; --accent: #1db954; --accent-soft: rgba(29, 185, 84, 0.16); --shadow: 0 8px 24px rgba(0, 0, 0, 0.28); --warning: #946300; --announcement: #1763c4; --shadow-md: 0 8px 8px rgba(0, 0, 0, 0.16);
+  --text: #1b1626; --muted: #5d5470; --faint: #756b84; --border: #e0d8ee; --accent: #1db954; --accent-soft: rgba(29, 185, 84, 0.16); --shadow: 0 8px 24px rgba(0, 0, 0, 0.28); --warning: #946300; --announcement: #1763c4; --shadow-md: 0 8px 8px rgba(0, 0, 0, 0.16);
 }
-[data-pure-black="true"] { --bg: #000; --bg2: #070709; --surface: #0d0d11; --surface2: #15151b; --surface3: #1e1e26; --border: #1f1f28; }
+[data-pure-black="true"] { --bg: #000; --bg2: #070709; --surface: #0d0d11; --surface2: #15151b; --surface3: #1e1e26; --border: #5c5c63; }
 [data-animations="false"] *, [data-animations="false"] *::before, [data-animations="false"] *::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; } }
 
@@ -3552,3 +3552,86 @@ html[data-full-player="true"] .hero-spinner { animation-play-state: paused; }
   .player-bar, .topbar, .mobile-nav, .sidebar, .modal { background: Canvas; color: CanvasText; }
   .nav-link.active, .chip.active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }
+
+/* ------------------------------------------------------------------------ */
+/* Spotify desktop layout (Dec 2026)                                        */
+/* True-black canvas with #121212 panels: the app background goes black and */
+/* the old --bg charcoal becomes the panel token. The sidebar is two        */
+/* stacked panels (nav / Your Library) floating on the canvas. Appended     */
+/* last so it wins over the glass/Safari sidebar background rules above —   */
+/* the container stays transparent (its backdrop blur still applies to the  */
+/* gaps between panels). Scoped with :not(light) so the light theme keeps   */
+/* its own --bg.                                                            */
+/* ------------------------------------------------------------------------ */
+:root:not([data-theme="light"]) { --bg: #000; --panel: #121212; }
+[data-theme="light"] { --panel: #ffffff; }
+[data-pure-black="true"] { --panel: #121212; }
+
+.sidebar {
+  background: transparent;
+  border-right: none;
+  box-shadow: none;
+  padding: 8px;
+  gap: 8px;
+}
+html[data-safari="true"] .sidebar { background: transparent !important; box-shadow: none; }
+html[data-cap="touch"][data-blur="true"] .sidebar { background: transparent !important; box-shadow: none; }
+.sb-panel {
+  background: var(--panel);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.sb-top { flex-shrink: 0; }
+.sb-lib { flex: 1; }
+.sidebar-section > span:first-child { display: flex; align-items: center; gap: 10px; }
+
+/* Spotify nav treatment: the active item is white and bold, no pill fill.
+   The old accent edge-bar was positioned for a full-bleed sidebar; inside a
+   floating panel it reads as a stray tick, so it goes. */
+.nav-item.active { background: transparent; color: var(--text); font-weight: 700; }
+.nav-item.active::before { display: none; }
+
+/* Circular back/forward arrows in the topbar, Spotify-style. */
+.nav-arrows .icon-btn { width: 32px; height: 32px; border-radius: 50%; background: rgba(0, 0, 0, 0.72); color: #fff; }
+[data-theme="light"] .nav-arrows .icon-btn { background: var(--surface2); color: var(--text); }
+
+/* The player bar sits on the black canvas like Spotify's. */
+.player-bar { background: var(--bg); }
+
+/* Section titles at Spotify proportions. */
+.section-title { font-size: 24px; letter-spacing: -0.02em; }
+
+/* The hover play button grows a touch (Spotify's 104%) instead of only fading. */
+@media (hover: hover) {
+  .card:hover .card-play, .suggestion-card:hover .card-play, .card:focus-within .card-play { transform: translate3d(0, 0, 0) scale(1.05); }
+}
+
+/* Greeting quick-pick tiles: the "jump back in" row under the hero. */
+.quick-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr)); gap: 8px; margin-bottom: 26px; }
+@media (max-width: 640px) { .quick-tiles { grid-template-columns: 1fr 1fr; } }
+.quick-tile { display: flex; align-items: center; gap: 12px; height: 56px; background: var(--surface); border-radius: 6px; overflow: hidden; position: relative; cursor: pointer; min-width: 0; text-align: left; transition: background var(--dur-fast); }
+@media (hover: hover) { .quick-tile:hover { background: var(--surface2); } }
+.quick-thumb { width: 56px; height: 56px; flex-shrink: 0; object-fit: cover; border-radius: 4px 0 0 4px; background: var(--surface2); display: block; }
+.quick-tile-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px; }
+/* Reserve room for the hover play button only where hover exists (touch
+   keeps full titles; a playing tile always makes room for its pause). */
+@media (hover: hover) { .quick-tile-title { padding-right: 52px; } }
+.quick-tile.playing .quick-tile-title { padding-right: 52px; }
+.quick-tile.playing .quick-tile-title { color: var(--accent); }
+.quick-play { position: absolute; right: 10px; top: 50%; transform: translateY(-50%) scale(0.9); width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #000; display: flex; align-items: center; justify-content: center; opacity: 0; box-shadow: var(--shadow); transition: opacity var(--dur-fast) linear, transform var(--dur-med) var(--spring); }
+.quick-tile:hover .quick-play, .quick-tile:focus-within .quick-play, .quick-tile.playing .quick-play { opacity: 1; transform: translateY(-50%) scale(1); }
+@media (hover: hover) { .quick-play:hover { transform: translateY(-50%) scale(1.06); } }
+
+/* Buzz rail (Agent Reach): horizontal cards of viral posts. */
+.buzz-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
+.buzz-card { width: 268px; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.buzz-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.buzz-platform { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #000; background: var(--accent); border-radius: 999px; padding: 3px 9px; flex-shrink: 0; }
+.buzz-author { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.buzz-text { font-size: 13.5px; line-height: 1.45; color: var(--text); margin: 0; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; flex: 1; }
+.buzz-actions { display: flex; align-items: center; gap: 8px; }
+.buzz-actions .chip { display: inline-flex; align-items: center; gap: 6px; }
+.buzz-skel { width: 268px; height: 150px; flex-shrink: 0; border-radius: var(--radius); }

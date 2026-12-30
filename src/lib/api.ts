@@ -1,6 +1,6 @@
 import type { SearchFilter, SearchResult, Track } from './types';
 import { cleanTitle, guessArtist } from './format';
-import { chartQueriesFor, isChartSong, interleaveTracks } from './charts';
+import { chartQueriesFor, isChartSong, isCatalogSong, interleaveTracks } from './charts';
 import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, decodeHtml, matchSaavnSong } from './saavn';
 import {
   DEFAULT_LOSSLESS_INSTANCES,
@@ -45,7 +45,7 @@ let ctx: ApiContext = {
   pipedInstances: ['https://api.piped.private.coffee', 'https://pipedapi.ducks.party'],
   invidiousInstances: ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://invidious.darkness.services'],
   customProxy: '',
-  country: 'US',
+  country: 'IN',
   safeSearch: false,
 };
 
@@ -533,22 +533,38 @@ export async function trending(): Promise<SearchResult[]> {
 /* ------------------------------------------------------------------ */
 
 export async function musicCharts(country: string, force = false): Promise<Track[]> {
-  const region = (country || 'US').toUpperCase();
+  const region = (country || 'IN').toUpperCase();
   return cached(`charts:${region}`, async () => {
     const queries = chartQueriesFor(region);
-    const settled = await Promise.allSettled(queries.map((q) => search(q, 'songs')));
-    const lists: Track[][] = [];
-    for (const r of settled) {
+    // Songs only, by construction: the JioSaavn catalog tier can only return
+    // real songs (it has no vlogs/news/shorts to leak), and the YouTube Music
+    // tier is gated by isChartSong's junk filters. For India the catalog tier
+    // leads — it is also the tier that never depends on Piped's health.
+    const [ytSettled, saavnSettled] = await Promise.all([
+      Promise.allSettled(queries.map((q) => search(q, 'songs'))),
+      Promise.allSettled(queries.map((q) => saavnSongSearchFallback(q))),
+    ]);
+    const ytLists: Track[][] = [];
+    for (const r of ytSettled) {
       if (r.status !== 'fulfilled') continue;
       const tracks = r.value.map((x) => x.track).filter((t): t is Track => !!t && isChartSong(t));
-      if (tracks.length) lists.push(tracks);
+      if (tracks.length) ytLists.push(tracks);
     }
-    const merged = interleaveTracks(lists).slice(0, 30);
+    const saavnLists: Track[][] = [];
+    for (const r of saavnSettled) {
+      if (r.status !== 'fulfilled') continue;
+      const tracks = r.value.map((x) => x.track).filter((t): t is Track => !!t && isCatalogSong(t));
+      if (tracks.length) saavnLists.push(tracks);
+    }
+    const ordered = region === 'IN' ? [...saavnLists, ...ytLists] : [...ytLists, ...saavnLists];
+    const merged = interleaveTracks(ordered).slice(0, 30);
     if (merged.length >= 6) return merged;
-    // Last resort: the region's general trending feed, filtered down to music.
+    // Last resort: the region's general trending feed — but only rows with a
+    // known song-like duration AND a clean title/artist pass (duration-unknown
+    // rows are exactly where live streams and clips hide).
     try {
       const general = await trending();
-      const fallback = general.map((x) => x.track).filter((t): t is Track => !!t && isChartSong(t));
+      const fallback = general.map((x) => x.track).filter((t): t is Track => !!t && t.duration > 0 && isChartSong(t));
       return interleaveTracks([merged, fallback]).slice(0, 30);
     } catch {
       return merged;
@@ -1271,7 +1287,7 @@ export async function calibrateStartupNetwork(maxWaitMs = 950): Promise<StartupC
     const [saavnRtts, flacRtts, gdRtts] = await Promise.all([
       Promise.all(saavnBases.map((b) => probeEndpoint(`${b}/api/search/songs?query=daft&limit=1`, `saavn:${b}`, maxWaitMs))),
       Promise.all(flacBases.map((b) => probeEndpoint(`${b}/search?q=daft&limit=1`, `lossless:${b}`, maxWaitMs))),
-      Promise.all(pipedBases.map((b) => probeEndpoint(`${b}/trending?region=${ctx.country || 'US'}`, b, maxWaitMs))),
+      Promise.all(pipedBases.map((b) => probeEndpoint(`${b}/trending?region=${ctx.country || 'IN'}`, b, maxWaitMs))),
       probeEndpoint(gdProbeUrl, `lossless:${GDSTUDIO_BASE}`, maxWaitMs).then((r) => [r]),
     ]);
     const bestSaavn = Math.min(...(saavnRtts.length ? saavnRtts : [Infinity]));
@@ -1347,7 +1363,7 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
   }
   for (const raw of ctx.pipedInstances.slice(0, 3)) {
     const base = raw.replace(/\/$/, '');
-    jobs.push(probe('Piped', `stream:${base}`, `${base}/trending?region=${ctx.country || 'US'}`));
+    jobs.push(probe('Piped', `stream:${base}`, `${base}/trending?region=${ctx.country || 'IN'}`));
   }
   for (const raw of ctx.invidiousInstances.slice(0, 2)) {
     const base = raw.replace(/\/$/, '');

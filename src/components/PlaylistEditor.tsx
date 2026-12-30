@@ -41,7 +41,7 @@ export default function PlaylistEditor() {
       <div className="modal" role="dialog" aria-modal="true" aria-label="Playlist details" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0 }}>{existing ? 'Edit playlist' : 'New playlist'}</h3>
-          <button className="icon-btn" onClick={close}><X size={18} /></button>
+          <button className="icon-btn" onClick={close} aria-label="Close"><X size={18} /></button>
         </div>
         <div className="form-field"><label>Name</label><input aria-label="Name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
         <div className="form-field"><label>Description</label><textarea aria-label="Description" className="textarea" value={desc} onChange={(e) => setDesc(e.target.value)} /></div>

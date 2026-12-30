@@ -15,6 +15,8 @@ import { useHomeFeed, refreshHomeFeed, type ArtistSpotlight } from '../lib/feed'
 import { hasTasteSignal, buildTasteProfile, frequentArtists } from '../lib/taste';
 import { toast } from '../state/toast';
 import MoodSuggestSection from '../components/MoodSuggestSection';
+import QuickTiles from '../components/QuickTiles';
+import BuzzRail from '../components/BuzzRail';
 import ArtImg from '../components/ArtImg';
 
 function CardSkeletons({ n = 6 }: { n?: number }) {
@@ -311,13 +313,17 @@ export default function Home() {
         </div>
       </div>
 
+      {recent.length > 0 && (
+        <QuickTiles tracks={recent} onPlay={(i) => player.playTracks(recent, i)} />
+      )}
+
       {/* The mood block under the vinyl: time-aware tiles + playlist picks
           (replaces the lone time-of-day bar that used to sit up top). */}
       <MoodSuggestSection />
 
       {/* Made for you — only once real taste exists (item #8). */}
       {showMixes && sug.suggestions.length > 0 && (
-        <Section title="Made for you" action={<button className="section-link" onClick={() => navigate('/foryou')}>See all</button>}>
+        <Section title="Made for you" action={<button className="section-link" onClick={() => navigate('/foryou')}>Show all</button>}>
           <div className="suggestion-grid">
             {sug.suggestions.slice(0, 4).map((s) => (
               <SuggestionCard key={s.id} s={s} busy={sug.enriching && !s.remote} neutral={feed.confidence < 0.15}
@@ -352,7 +358,7 @@ export default function Home() {
             <button className="icon-btn" onClick={() => { refreshHomeFeed(true); toast('Refreshing charts and your mixes', 'info'); }} aria-label="Refresh charts" title="Refresh charts">
               <RefreshCw size={16} className={feed.trendingLoading ? 'spin' : ''} />
             </button>
-            <button className="section-link" onClick={() => navigate('/search?type=songs')}>See all</button>
+            <button className="section-link" onClick={() => navigate('/search?type=songs')}>Show all</button>
           </div>
         }
       >
@@ -370,6 +376,8 @@ export default function Home() {
           </div>
         )}
       </Section>
+
+      <BuzzRail />
 
       {quickPicks.length > 0 && (
         <Section title="Quick picks" action={<span className="section-link"><Sparkles size={13} style={{ verticalAlign: -2 }} /> from your listening</span>}>

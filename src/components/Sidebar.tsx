@@ -28,6 +28,7 @@ export default function Sidebar() {
   const go = (p: string) => { navigate(p); ui.setSidebarOpen(false); };
   return (
     <aside className={`sidebar ${ui.sidebarOpen ? 'open' : ''}`}>
+      <div className="sb-panel sb-top">
       <div className="sidebar-logo">
         <img src="./vinyl.svg" alt="Vinyl" />
         <span className="name">Vinyl</span>
@@ -48,8 +49,10 @@ export default function Sidebar() {
           {room.active && <span className="nav-badge">{room.code}</span>}
         </button>
       </nav>
+      </div>
+      <div className="sb-panel sb-lib">
       <div className="sidebar-section">
-        <span>Playlists</span>
+        <span><Library size={20} /> Your Library</span>
         <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => ui.setPlaylistEditorId('new')} aria-label="New playlist"><Plus size={16} /></button>
       </div>
       <div className="sidebar-playlists">
@@ -76,6 +79,7 @@ export default function Sidebar() {
         <button className="sidebar-pl" onClick={() => go('/about')}><Info size={16} /> About</button>
       </div>
       <div className="sidebar-footer">Vinyl · open source · GPLv3</div>
+      </div>
     </aside>
   );
 }

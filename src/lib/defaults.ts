@@ -1,20 +1,12 @@
 import type { Settings } from './types';
 
-/** First-boot chart region (audit V-27): use the browser's locale region so
- * trending/creator charts start in the user's own country instead of a hardcoded
- * one. Existing users keep whatever region they already saved — this only fills
- * settings that do not exist yet. Unresolvable locale falls back to 'US'. */
+/** First-boot chart region: India by default (maintainer directive, Dec 2026)
+ * so trending/creator charts start in the market this build serves first.
+ * Anyone can change it in Settings → Country / region; that choice is marked
+ * `countryExplicit` and is never migrated. Installs whose country was only the
+ * old auto-default ('US') are moved to 'IN' once by loadSettings(). */
 function detectCountry(): string {
-  try {
-    const lang = typeof navigator !== 'undefined' ? navigator.language : '';
-    if (lang) {
-      const region = new Intl.Locale(lang).region;
-      if (region && /^[A-Z]{2}$/.test(region)) return region;
-    }
-  } catch {
-    /* unsupported locale tag — fall through */
-  }
-  return 'US';
+  return 'IN';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -43,6 +35,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sponsorblockCategories: ['music_offtopic', 'sponsor', 'intro', 'outro', 'selfpromo', 'interaction'],
   sponsorblockApiUrl: 'https://sponsor.ajay.app',
   country: detectCountry(),
+  countryExplicit: false,
+  buzzEnabled: false,
+  agentReachKey: '',
   language: 'en',
   hideExplicit: false,
   safeSearch: false,
@@ -135,4 +130,4 @@ export const SB_CATEGORIES = [
   { id: 'hook', label: 'Hook / greeting' },
 ];
 
-export const COUNTRIES = ['US', 'GB', 'IN', 'DE', 'FR', 'JP', 'KR', 'BR', 'CA', 'AU', 'MX', 'ES', 'IT', 'NL', 'SE', 'PL', 'TR', 'ID', 'PH', 'NG', 'ZA', 'AR', 'CO', 'CL', 'PE', 'EG', 'SA', 'AE', 'SG', 'MY', 'TH', 'VN', 'PK', 'BD', 'LK', 'NP'];
+export const COUNTRIES = ['IN', 'US', 'GB', 'DE', 'FR', 'JP', 'KR', 'BR', 'CA', 'AU', 'MX', 'ES', 'IT', 'NL', 'SE', 'PL', 'TR', 'ID', 'PH', 'NG', 'ZA', 'AR', 'CO', 'CL', 'PE', 'EG', 'SA', 'AE', 'SG', 'MY', 'TH', 'VN', 'PK', 'BD', 'LK', 'NP'];

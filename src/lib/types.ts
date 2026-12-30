@@ -154,6 +154,16 @@ export interface Settings {
   sponsorblockCategories: string[];
   sponsorblockApiUrl: string;
   country: string;
+  /** True once the user picked a region themselves in Settings. Region
+   * migrations (e.g. the old 'US' auto-default → 'IN') must never override a
+   * deliberate choice. Absent on settings written before this existed. */
+  countryExplicit?: boolean;
+  /** Home "Buzzing now" rail (viral posts via Agent Reach). Off by default:
+   * it spends the user's Agent Reach balance per refresh (cached 1h). */
+  buzzEnabled: boolean;
+  /** User's own Agent Reach API key for the buzz rail. Stored only in this
+   * browser's settings (like instance URLs) and sent only to agent-reach.ai. */
+  agentReachKey: string;
   language: string;
   hideExplicit: boolean;
   safeSearch: boolean;
