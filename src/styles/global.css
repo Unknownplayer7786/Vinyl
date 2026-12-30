@@ -22,6 +22,33 @@
   --announcement: #539df5;
   --radius: 8px;
   --radius-sm: 6px;
+  /* unified UI scale (consistency pass): radii, type, shadows */
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+  --r-2xl: 24px;
+  --r-pill: 999px;
+  --r-sheet: 30px;
+  --fs-micro: 10px;
+  --fs-meta: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --fs-2xl: 20px;
+  --fs-title: 24px;
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  /* legacy token names still referenced by older blocks (previously undefined) */
+  --surface-2: var(--surface2);
+  --surface-3: var(--surface3);
+  --text-dim: var(--muted);
+  --border-strong: #8a8a94;
+  --bg-elev: #171421;
+  --accent-2: color-mix(in srgb, var(--accent) 58%, #7a5af8);
   --sidebar: 264px;
   --player-h: 86px;
   --nav-h: 62px;
@@ -42,7 +69,7 @@
 [data-theme="light"] {
   color-scheme: light;
   --bg: #f6f4fb; --bg2: #efeaf7; --surface: #ffffff; --surface2: #f1ecf9; --surface3: #e6dff2;
-  --text: #1b1626; --muted: #5d5470; --faint: #756b84; --border: #8d82b4; --accent: #0d8036; --accent-soft: rgba(13, 128, 54, 0.16); --shadow: 0 8px 24px rgba(0, 0, 0, 0.28); --warning: #946300; --announcement: #1763c4; --danger: #d21f4b; --shadow-md: 0 8px 8px rgba(0, 0, 0, 0.16);
+  --text: #1b1626; --muted: #5d5470; --faint: #756b84; --border: #8d82b4; --accent: #0d8036; --accent-soft: rgba(13, 128, 54, 0.16); --shadow: 0 8px 24px rgba(0, 0, 0, 0.28); --warning: #946300; --announcement: #1763c4; --danger: #d21f4b; --shadow-md: 0 8px 8px rgba(0, 0, 0, 0.16); --shadow-sm: 0 2px 6px rgba(27, 22, 38, 0.14); --shadow-lg: 0 20px 48px rgba(27, 22, 38, 0.24); --border-strong: #6f639e; --bg-elev: #ffffff;
 }
 [data-pure-black="true"] { --bg: #000; --bg2: #070709; --surface: #0d0d11; --surface2: #15151b; --surface3: #1e1e26; --border: #666670; }
 [data-animations="false"] *, [data-animations="false"] *::before, [data-animations="false"] *::after { animation: none !important; transition: none !important; }
@@ -169,7 +196,7 @@ a { color: var(--accent); text-decoration: none; }
 .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
 .btn.danger { background: var(--danger); color: #fff; }
 .btn.small { padding: 7px 14px; font-size: 13px; }
-.chip { padding: 7px 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--muted); transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast); }
+.chip { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; padding: 7px 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--muted); transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast); }
 .chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 @media (hover:hover) {
 .chip:hover { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
@@ -1018,7 +1045,7 @@ html[data-animations="false"] { transition: none !important; }
   transition-duration: 60ms;
   transition-timing-function: cubic-bezier(.25, .1, .25, 1);
 }
-.btn:disabled, .chip:disabled { opacity: .45; pointer-events: none; }
+.btn:disabled, .chip:disabled, .icon-btn:disabled { opacity: .45; pointer-events: none; }
 
 /* ---------------- Glass tiles ---------------- */
 .card, .suggestion-card, .stat-card, .taste-card, .drops-feed, .cloud-hero, .warmup, .radio-hint, .hint-card, .mood-card {
@@ -3843,3 +3870,9 @@ html[data-cap="touch"][data-blur="true"] .sidebar { background: transparent !imp
 [data-theme="light"] .btn, [data-theme="light"] .play-btn, [data-theme="light"] .card-play,
 [data-theme="light"] .fp-play, [data-theme="light"] .nav-badge { color: #fff; }
 @media (hover:hover) { [data-theme="light"] .rail-arrow:hover { color: #fff; } }
+
+/* unified keyboard focus ring (consistency pass) */
+:where(button, a, [tabindex], select, textarea, input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], input[type="tel"], input[type="url"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
