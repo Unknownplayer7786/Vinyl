@@ -485,7 +485,7 @@ export async function search(query: string, filter: SearchFilter = 'songs'): Pro
 
     try {
       const inv = await tryInstances(
-        ctx.invidiousInstances,
+        invidiousDirectPool(),
         (b) => `${b}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
         (data) => (Array.isArray(data) ? data : []).map(invidiousItemToResult).filter(Boolean) as SearchResult[],
         { timeout: 3600, hedgeMs: 450 },
@@ -516,7 +516,7 @@ export async function trending(): Promise<SearchResult[]> {
         (b) => `${b}/trending?region=${encodeURIComponent(ctx.country)}`,
         (data) => (Array.isArray(data) ? data : []).map((i: any) => pipedItemToResult(i, 'song')).filter(Boolean) as SearchResult[]);
     } catch {
-      return await tryInstances(ctx.invidiousInstances,
+      return await tryInstances(invidiousDirectPool(),
         (b) => `${b}/api/v1/trending?type=Music&region=${encodeURIComponent(ctx.country)}`,
         (data) => (Array.isArray(data) ? data : []).map(invidiousItemToResult).filter(Boolean) as SearchResult[]);
     }
@@ -606,7 +606,7 @@ export async function playlistTracks(playlistId: string, fresh = false): Promise
         return { ...r, ok: true };
       } catch {
         try {
-          const r = await tryInstances(ctx.invidiousInstances,
+          const r = await tryInstances(invidiousDirectPool(),
             (b) => `${b}/api/v1/playlists/${playlistId}`,
             (data) => {
               const tracks = (data.videos || []).map((i: any) => invidiousItemToResult(i)?.track).filter(Boolean) as Track[];
@@ -1108,13 +1108,25 @@ export function isLikelyPreviewStream(stream: { contentLength?: number | string;
   return estSec > 0 && estSec < expectedDurationSec * 0.9;
 }
 
+// Invidious bases that do not answer browser CORS directly (403/no ACAO):
+// usable only through a user-configured proxy (fetchJSON -> proxied()).
+// Direct attempts just fail noisily in the console and waste hedged
+// requests, so pools skip them unless a proxy is set (probed 2026-12).
+const INV_NO_CORS = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
+
+/** Invidious bases usable for a direct browser fetch right now. */
+function invidiousDirectPool(): string[] {
+  const list = ctx.invidiousInstances;
+  return ctx.customProxy ? list : list.filter((b) => !INV_NO_CORS.has(b.replace(/\/$/, '')));
+}
+
 export async function resolveStream(videoId: string, durationSec = 0): Promise<ResolvedStream | null> {
   if (!videoId) return null;
   const key = `stream:${videoId}:${ctx.lowDataMode ? 'low' : 'hi'}`;
   const hit = streamSession.recall<ResolvedStream>(key);
   if (hit) return hit;
   const timeout = ctx.customProxy ? 4000 : 1800;
-  const nonCorsInvidious = new Set(['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de', 'https://yt.chocolatemoo53.com']);
+  const nonCorsInvidious = INV_NO_CORS;
   const attempts: Promise<ResolvedStream>[] = [];
   const rankOf = (a: any) => codecRank(String(a.mimeType || a.type || ''));
   const sortByMode = (a: any, b: any) => {
@@ -1365,7 +1377,7 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
     const base = raw.replace(/\/$/, '');
     jobs.push(probe('Piped', `stream:${base}`, `${base}/trending?region=${ctx.country || 'IN'}`));
   }
-  for (const raw of ctx.invidiousInstances.slice(0, 2)) {
+  for (const raw of invidiousDirectPool().slice(0, 2)) {
     const base = raw.replace(/\/$/, '');
     // Probe the capability the resolver actually uses: `videos?local=true`
     // (instance-proxied audio). `trending` is DB-backed on some instances and
@@ -1585,7 +1597,7 @@ export async function fetchYoutubeMeta(videoId: string): Promise<Track | null> {
     }
   } catch { /* fall through to Invidious */ }
   try {
-    const data = await tryInstances(ctx.invidiousInstances, (b) => `${b}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`, (d) => d);
+    const data = await tryInstances(invidiousDirectPool(), (b) => `${b}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`, (d) => d);
     if (data && data.title) {
       const { title, artist } = guessArtist(String(data.title || ''), String(data.author || ''));
       return {
