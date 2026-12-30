@@ -1,6 +1,8 @@
+import { useRef } from 'react';
 import { Info, X } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useEscape } from '../lib/useEscape';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import { usePlayer, player } from '../player/controller';
 
 const TIER_LABEL: Record<string, string> = {
@@ -21,6 +23,8 @@ export default function StreamInfoSheet() {
   const snap = usePlayer();
   const close = () => ui.setStreamInfoOpen(false);
   useEscape(ui.streamInfoOpen, close);
+  const trapRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(trapRef, ui.streamInfoOpen);
 
   if (!ui.streamInfoOpen) return null;
 
@@ -51,7 +55,7 @@ export default function StreamInfoSheet() {
   return (
     <div className="modal-scrim" onClick={close}>
       <div
-        className="modal stream-info"
+        className="modal stream-info" ref={trapRef} tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Stream info"

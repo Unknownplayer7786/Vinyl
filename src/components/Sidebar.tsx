@@ -53,7 +53,7 @@ export default function Sidebar() {
       <div className="sb-panel sb-lib">
       <div className="sidebar-section">
         <span><Library size={20} /> Your Library</span>
-        <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => ui.setPlaylistEditorId('new')} aria-label="New playlist"><Plus size={16} /></button>
+        <button className="icon-btn" style={{ width: 32, height: 32 }} onClick={() => ui.setPlaylistEditorId('new')} aria-label="New playlist"><Plus size={16} /></button>
       </div>
       <div className="sidebar-playlists">
         <button className="sidebar-pl" onClick={() => go('/library?tab=liked')}>

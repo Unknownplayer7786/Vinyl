@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import {
   type SmartPlaylist, type SmartRule, type SmartField, type SmartOp,
@@ -6,6 +6,7 @@ import {
 } from '../lib/smart';
 import { evaluateSmart } from '../lib/smart';
 import { useLibrary } from '../state/library';
+import { useFocusTrap } from '../lib/useFocusTrap';
 
 const FIELDS = Object.keys(SMART_FIELD_LABEL) as SmartField[];
 
@@ -22,6 +23,8 @@ interface Props {
  * type (Octave/Echofy-style rule building, kept deliberately compact).
  */
 export default function SmartPlaylistEditor({ initial, onSave, onCancel, onDelete }: Props) {
+  const trapRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(trapRef, true); // only mounted while editing (Library)
   const lib = useLibrary();
   const [sp, setSp] = useState<SmartPlaylist>(initial);
 
@@ -38,7 +41,7 @@ export default function SmartPlaylistEditor({ initial, onSave, onCancel, onDelet
 
   return (
     <div className="modal-scrim" onClick={onCancel}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Edit smart playlist" onClick={(e) => e.stopPropagation()}>
+      <div ref={trapRef} tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-label="Edit smart playlist" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>Smart playlist</h3>
           <button className="icon-btn" onClick={onCancel} aria-label="Close"><X size={18} /></button>

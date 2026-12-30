@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Trash2, GripVertical, Users } from 'lucide-react';
+import { X, Trash2, GripVertical, Users, ChevronUp, ChevronDown } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
@@ -36,7 +36,9 @@ export default function QueuePanel({ embedded }: { embedded?: boolean }) {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <span className="track-dur">{t.duration ? formatTime(t.duration) : ''}</span>
-            <button className="icon-btn" style={{ width: 28, height: 28 }} onClick={(e) => { e.stopPropagation(); player.removeFromQueue(i); }} aria-label="Remove"><X size={14} /></button>
+            <button className="icon-btn" style={{ width: 32, height: 32 }} disabled={i === 0} onClick={(e) => { e.stopPropagation(); player.reorderQueue(i, i - 1); }} aria-label={`Move ${t.title} up`}><ChevronUp size={15} /></button>
+            <button className="icon-btn" style={{ width: 32, height: 32 }} disabled={i === snap.queue.length - 1} onClick={(e) => { e.stopPropagation(); player.reorderQueue(i, i + 1); }} aria-label={`Move ${t.title} down`}><ChevronDown size={15} /></button>
+            <button className="icon-btn" style={{ width: 32, height: 32 }} onClick={(e) => { e.stopPropagation(); player.removeFromQueue(i); }} aria-label="Remove"><X size={14} /></button>
           </div>
         </div>
       ))}

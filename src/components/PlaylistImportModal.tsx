@@ -5,6 +5,7 @@ import { library, useSettings } from '../state/library';
 import { navigate } from '../state/router';
 import { toast } from '../state/toast';
 import { useEscape } from '../lib/useEscape';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import { executePlaylistImport } from '../lib/importer';
 
 export default function PlaylistImportModal() {
@@ -28,6 +29,8 @@ export default function PlaylistImportModal() {
   };
 
   useEscape(ui.importModalOpen, close);
+  const trapRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(trapRef, ui.importModalOpen);
 
   if (!ui.importModalOpen) return null;
 
@@ -84,7 +87,7 @@ export default function PlaylistImportModal() {
 
   return (
     <div className="modal-scrim" onClick={close}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Import playlist">
+      <div ref={trapRef} tabIndex={-1} className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Import playlist">
         <h3>Import playlist</h3>
         <div className="setting-desc" style={{ marginBottom: 14 }}>
           Paste a <b>YouTube / YT Music</b>, <b>Spotify</b> or <b>Apple Music</b> playlist/album URL, or drop an <b>.m3u8 / .csv / .json</b> export or plain <code>Artist - Song</code> lines.

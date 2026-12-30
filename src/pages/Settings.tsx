@@ -251,7 +251,7 @@ export default function Settings() {
             }}
           />
         </Row>
-        <Row label="Buzz rail (Agent Reach)" info="Optional Home rail of viral song posts buzzing on TikTok, Reddit, X and YouTube, fetched from Agent Reach Cloud with your own API key below. The key is stored only in this browser (like instance URLs) and sent only to agent-reach.ai. Native searches cost $0.005 per platform per refresh (about 2¢; results are cached for an hour). Off by default, and the rail stays hidden until a key is set and the endpoint answers.">
+        <Row label="Show buzz rail (Agent Reach)" info="Optional Home rail of viral song posts buzzing on TikTok, Reddit, X and YouTube, fetched from Agent Reach Cloud with your own API key below. The key is stored only in this browser (like instance URLs) and sent only to agent-reach.ai. Native searches cost $0.005 per platform per refresh (about 2¢; results are cached for an hour). Off by default, and the rail stays hidden until a key is set and the endpoint answers.">
           <Toggle checked={s.buzzEnabled} onChange={(v) => set({ buzzEnabled: v })} />
         </Row>
         <div className="form-field"><label>Agent Reach API key (for the buzz rail)</label><input aria-label="Agent Reach API key" className="input" type="password" autoComplete="off" placeholder="Paste key from agent-reach.ai/settings/apikeys" value={s.agentReachKey} onChange={(e) => set({ agentReachKey: e.target.value })} /></div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRoute, navigate } from './state/router';
+import { setRouteBaseTitle, APP_TITLE } from './lib/title';
 import { useSettings, library } from './state/library';
 import { usePlayer, player } from './player/controller';
 import { useUI } from './state/ui';
@@ -123,9 +124,22 @@ import { toast } from './state/toast';
 import { extractAccent } from './lib/color';
 import { Menu, ChevronLeft, ChevronRight, Cloud, Users } from 'lucide-react';
 
+const ROUTE_TITLES: Record<string, string> = {
+  '/': APP_TITLE, '/home': APP_TITLE,
+  '/search': 'Search · Vinyl', '/library': 'Your Library · Vinyl', '/foryou': 'For You · Vinyl',
+  '/stats': 'Stats · Vinyl', '/settings': 'Settings · Vinyl', '/account': 'Account · Vinyl',
+  '/radio': 'Radio · Vinyl', '/history': 'History · Vinyl', '/downloads': 'Downloads · Vinyl',
+  '/local': 'Local files · Vinyl', '/about': 'About · Vinyl',
+};
+const ROUTE_SEG_TITLES: Record<string, string> = {
+  playlist: 'Playlist · Vinyl', album: 'Album · Vinyl', artist: 'Artist · Vinyl',
+};
+
+let themeSwitchTimer = 0;
 function applyTheme() {
   const s = library.getSnapshot().settings;
   const root = document.documentElement;
+  const prevThemeKey = root.dataset.theme ? `${root.dataset.theme}|${root.dataset.pureBlack}|${root.style.getPropertyValue('--accent')}` : '';
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   const dark = s.theme === 'dark' || (s.theme === 'system' && systemDark);
   root.dataset.theme = dark ? 'dark' : 'light';
@@ -137,12 +151,31 @@ function applyTheme() {
   // desktop effect stack, whatever the Performance setting says.
   root.dataset.cap = deviceClass() === 'desktop' ? 'full' : 'touch';
   root.style.setProperty('--accent', s.accent);
+  // Suppress transitions for the swap so colors don't smear (better-motion).
+  const themeKey = `${root.dataset.theme}|${root.dataset.pureBlack}|${s.accent}`;
+  if (prevThemeKey && prevThemeKey !== themeKey) {
+    root.classList.add('theme-switching');
+    window.clearTimeout(themeSwitchTimer);
+    themeSwitchTimer = window.setTimeout(() => root.classList.remove('theme-switching'), 350);
+  }
 }
 
 applyDisplayModeFlag();
 
 export default function App() {
   const route = useRoute();
+  const mainRef = useRef<HTMLElement | null>(null);
+  const firstRouteRef = useRef(true);
+  // Route change (better-accessibility): update the document title and move
+  // focus to the new view's landmark, so keyboard/screen-reader users land
+  // at the top of the new screen instead of wherever focus was left behind.
+  useEffect(() => {
+    const seg = route.path.split('/').filter(Boolean);
+    setRouteBaseTitle(ROUTE_TITLES[route.path] ?? ROUTE_SEG_TITLES[seg[0] ?? ''] ?? APP_TITLE);
+    if (firstRouteRef.current) { firstRouteRef.current = false; return; }
+    const m = mainRef.current;
+    if (m) { m.scrollTop = 0; m.focus({ preventScroll: true }); }
+  }, [route.path]);
   const settings = useSettings();
   const snap = usePlayer();
   const ui = useUI();
@@ -382,6 +415,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+        <a className="skip-link" href="#main-content" onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
       <div className="ambient-bg" aria-hidden="true"><span /><span /><span /></div>
       <div className={`nav-layer ${sheetLayer ? 'sheet-open' : ''}`}>
       <Sidebar />
@@ -421,7 +455,7 @@ export default function App() {
             </button>
           </div>
         </header>
-        <main className="content" id="main-content">
+        <main ref={mainRef} tabIndex={-1} className="content" id="main-content">
           <div key={route.path} className={pageMotion}>
             {/* A split page shows nothing for a few hundred ms at most on a cold
                 cache. Keeping the previous route's shell in place (rather than a

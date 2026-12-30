@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Users, Copy, LogOut, Radio } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useEscape } from '../lib/useEscape';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import {
   useListenRoom,
   startListenRoom,
@@ -21,6 +22,8 @@ export default function ListenTogetherModal() {
 
   const close = () => ui.setListenRoomOpen(false);
   useEscape(ui.listenRoomOpen, close);
+  const trapRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(trapRef, ui.listenRoomOpen);
 
   if (!ui.listenRoomOpen) return null;
 
@@ -33,7 +36,7 @@ export default function ListenTogetherModal() {
 
   return (
     <div className="modal-scrim" onClick={close}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Listen Together">
+      <div ref={trapRef} tabIndex={-1} className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Listen Together">
         <h3><Users size={19} style={{ verticalAlign: -3, marginRight: 8, color: 'var(--accent)' }} />Listen Together</h3>
 
         {room.active ? (

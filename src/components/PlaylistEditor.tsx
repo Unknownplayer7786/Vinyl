@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUI } from '../state/ui';
 import { useLibrary, library } from '../state/library';
 import { navigate } from '../state/router';
 import { toast } from '../state/toast';
 import { useEscape } from '../lib/useEscape';
+import { useFocusTrap } from '../lib/useFocusTrap';
 
 export default function PlaylistEditor() {
   const ui = useUI();
@@ -19,6 +20,8 @@ export default function PlaylistEditor() {
   }, [id]);
   const close = () => ui.setPlaylistEditorId(null);
   useEscape(!!id, close);
+  const trapRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(trapRef, !!id);
   if (!id) return null;
   const save = () => {
     if (!name.trim()) return;
@@ -38,7 +41,7 @@ export default function PlaylistEditor() {
   };
   return (
     <div className="modal-scrim" onClick={close}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Playlist details" onClick={(e) => e.stopPropagation()}>
+      <div ref={trapRef} tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-label="Playlist details" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ margin: 0 }}>{existing ? 'Edit playlist' : 'New playlist'}</h3>
           <button className="icon-btn" onClick={close} aria-label="Close"><X size={18} /></button>

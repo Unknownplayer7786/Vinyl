@@ -8,6 +8,7 @@ import { useLibrary, library, useSettings } from '../state/library';
 import { usePlayer, player } from '../player/controller';
 import { navigate } from '../state/router';
 import { useEscape } from '../lib/useEscape';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import { toggleMiniPlayer } from '../lib/pip';
 import { networkMonitor } from '../lib/network';
 
@@ -36,6 +37,8 @@ export default function CommandPalette() {
   };
 
   useEscape(ui.commandOpen, close);
+  const trapRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(trapRef, ui.commandOpen);
 
   useEffect(() => {
     if (ui.commandOpen) {
@@ -242,7 +245,7 @@ export default function CommandPalette() {
   return (
     <div className="modal-scrim" onClick={close}>
       <div
-        className="modal cmd-modal"
+        className="modal cmd-modal" ref={trapRef} tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Command palette"

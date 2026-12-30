@@ -19,14 +19,27 @@ export interface TitleTrack {
 }
 
 /**
- * Set the document title to the current track, or back to the app title when
- * nothing is playing. Idempotent — writes only on change so a 4 Hz position
- * tick cannot thrash the title (every write is observable to the OS).
+ * Set the document title to the current track, or back to the current
+ * route's base title when nothing is playing. Idempotent — writes only on
+ * change so a 4 Hz position tick cannot thrash the title (every write is
+ * observable to the OS).
  */
+
+/** Base title for the current route (shown when nothing is playing). */
+let baseTitle = APP_TITLE;
+let lastTrack: TitleTrack | null = null;
+
+/** Set the route's base title; re-syncs immediately (route changes). */
+export function setRouteBaseTitle(title: string): void {
+  baseTitle = title || APP_TITLE;
+  syncDocumentTitle(lastTrack);
+}
+
 export function syncDocumentTitle(track: TitleTrack | null | undefined): void {
   if (typeof document === 'undefined') return;
+  lastTrack = track ?? null;
   const next = track?.title
     ? `${track.title}${track.artist ? ` — ${track.artist}` : ''} | Vinyl`
-    : APP_TITLE;
+    : baseTitle;
   if (document.title !== next) document.title = next;
 }
