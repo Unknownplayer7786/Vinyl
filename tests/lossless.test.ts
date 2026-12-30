@@ -320,3 +320,67 @@ describe('isLosslessCorsSafe built-ins (Dec 2026)', () => {
     expect(isLosslessCorsSafe('https://unknown-cdn.example.com/f.flac', 'https://instable.arcod.xyz', '')).toBe(false);
   });
 });
+
+describe('GDStudio transport fallback (CORS-blocked direct)', () => {
+  it('falls back to a public CORS relay when direct fetches are blocked', async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (input: any) => {
+      const url = String(typeof input === 'string' ? input : input?.url ?? '');
+      seen.push(url);
+      if (!url.includes('allorigins') && !url.includes('codetabs')) {
+        // Simulate the browser CORS block: TypeError, no response at all.
+        throw new TypeError('Failed to fetch');
+      }
+      const decoded = decodeURIComponent(url);
+      const body = decoded.includes('types=url')
+        ? { url: 'https://m801.music.126.net/x/stream.flac', br: 999 }
+        : [{ id: '26349642', name: 'Get Lucky', artist: ['Daft Punk'], album: 'Random Access Memories' }];
+      return { ok: true, status: 200, json: async () => body } as Response;
+    }) as typeof fetch;
+    const rows = await searchGdStudioFlac(
+      mkTrack({ title: 'Get Lucky', artist: 'Daft Punk', duration: 367 }),
+      fetchImpl,
+      3000,
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].id).toBe('netease:26349642');
+    expect(rows[0].url).toContain('music.126.net');
+    expect(seen.some((u) => u.includes('allorigins'))).toBe(true);
+  });
+
+  it('gives up cleanly (empty list) when every transport fails', async () => {
+    const fetchImpl = (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch;
+    const rows = await searchGdStudioFlac(
+      mkTrack({ title: 'Get Lucky', artist: 'Daft Punk', duration: 367 }),
+      fetchImpl,
+      2500,
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe('Instable variant fallback', () => {
+  it('tries the second query wording when the first returns no tracks', async () => {
+    let searchCalls = 0;
+    const fetchImpl = (async (input: any) => {
+      const url = String(typeof input === 'string' ? input : input?.url ?? '');
+      const body = url.includes('/api/search')
+        ? (++searchCalls === 1
+            ? { success: true, data: { tracks: { items: [] } } }
+            : { success: true, data: { tracks: { items: [
+                { id: 12861286, title: 'Get Lucky', duration: 367, maximum_bit_depth: 24, maximum_sampling_rate: 44.1, performer: { name: 'Daft Punk' }, album: { title: 'Random Access Memories' } },
+              ] } } })
+        : { url: 'https://stream.example/full.flac', sample: false };
+      return { ok: true, status: 200, json: async () => body } as Response;
+    }) as typeof fetch;
+    const rows = await searchInstableFlac(
+      mkTrack({ title: 'Get Lucky', artist: 'Daft Punk', duration: 367 }),
+      fetchImpl,
+      3000,
+      'lossless',
+    );
+    expect(searchCalls).toBe(2);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].url).toBe('https://stream.example/full.flac');
+  });
+});

@@ -674,6 +674,47 @@ export function gdRowsFromSearch(items: any[]): any[] {
 }
 
 /**
+ * Metadata fetch with transport fallbacks. GDStudio's edge intermittently
+ * omits `Access-Control-Allow-Origin` (and 521s bursty IPs), so a direct
+ * browser fetch is often CORS-blocked even when the API itself is healthy —
+ * measured live: 10/10 direct fetches blocked while curl (no Origin) got
+ * clean 200s. The fallbacks ride public CORS relays for these small JSON
+ * bodies only; the audio always streams direct from the CDN and is
+ * byte-probed there, so a relay only ever carries a search query and a
+ * stream URL, never audio. Instable needs an Authorization header relays
+ * cannot forward, so it passes `useProxies=false` (direct / user proxy).
+ */
+const METADATA_PROXY_BUILDERS: ((u: string) => string)[] = [
+  (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+  (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+];
+
+async function fetchJsonViaTransports(
+  url: string,
+  fetchImpl: typeof fetch,
+  capMs: number,
+  leftMs: () => number,
+  headers?: Record<string, string>,
+  useProxies = true,
+): Promise<any> {
+  const attempts = useProxies ? [url, ...METADATA_PROXY_BUILDERS.map((b) => b(url))] : [url];
+  let lastErr: any = null;
+  for (const u of attempts) {
+    try {
+      const res = await fetchImpl(u, {
+        signal: AbortSignal.timeout(Math.min(capMs, Math.max(500, leftMs()))),
+        headers,
+      });
+      if (!res.ok) throw new Error(`http ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error('transports exhausted');
+}
+
+/**
  * Search NetEase (via GDStudio) for one track and resolve `br=999` stream
  * URLs for the top hits, returning matcher rows with `directUrl`s. Bounded
  * by `deadlineMs`; any failure is an empty list.
@@ -687,14 +728,8 @@ export async function searchGdStudioFlac(
   if (!variants.length) return [];
   const started = Date.now();
   const left = () => Math.max(400, deadlineMs - (Date.now() - started));
-  const getJson = async (url: string, cap: number) => {
-    const res = await fetchImpl(url, {
-      signal: AbortSignal.timeout(Math.min(left(), cap)),
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) throw new Error(`gdstudio http ${res.status}`);
-    return res.json();
-  };
+  const getJson = (url: string, cap: number) =>
+    fetchJsonViaTransports(url, fetchImpl, cap, left, { Accept: 'application/json' });
   const searchOnce = async (q: string): Promise<any[]> => {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -707,7 +742,7 @@ export async function searchGdStudioFlac(
     return [];
   };
   try {
-    const lists = await Promise.all(variants.slice(0, 2).map(searchOnce));
+    const lists = await Promise.all(variants.slice(0, 3).map(searchOnce));
     const merged: any[] = [];
     const seen = new Set<string>();
     for (const row of lists.flat()) {
@@ -845,10 +880,18 @@ export async function searchInstableFlac(
     return res.json();
   };
   try {
-    const d = await getJson(instableSearchUrl(variants[0]), 2600);
-    if (d?.success !== true) return [];
-    const items = d?.data?.tracks?.items;
-    const rows = instableRowsFromSearch(Array.isArray(items) ? items : []).slice(0, 5);
+    // Two query wordings: catalogue search is literal, and a feat-heavy
+    // first variant can miss recordings the bare title finds.
+    let rows: any[] = [];
+    for (const v of variants.slice(0, 2)) {
+      try {
+        const d = await getJson(instableSearchUrl(v), 2600);
+        if (d?.success !== true) continue;
+        const items = d?.data?.tracks?.items;
+        rows = instableRowsFromSearch(Array.isArray(items) ? items : []).slice(0, 5);
+        if (rows.length) break;
+      } catch { /* try the next wording */ }
+    }
     if (!rows.length) return [];
     const chain = qTier === 'hires' ? [27, 7, 6] : [6, 27];
     const resolved = await Promise.all(rows.map(async (row) => {
