@@ -81,6 +81,7 @@ async function newPage(deviceOpts, settings = {}) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(DECK);
+  await page.addInitScript(() => { try { const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}'); s.showHomeVinyl = true; localStorage.setItem('vinyl:settings', JSON.stringify(s)); } catch {} });
   // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
   await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
   await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -415,6 +416,7 @@ console.log('\n── 6. Low-end device smoothness (4x CPU throttle) ───�
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(DECK);
+  await page.addInitScript(() => { try { const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}'); s.showHomeVinyl = true; localStorage.setItem('vinyl:settings', JSON.stringify(s)); } catch {} });
   await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, body: '{}', contentType: 'application/json' }));
   await page.route(/piped|invidious|saavn|bitchord/i, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"items":[],"relatedStreams":[],"tracks":[]}' }));
   await page.route(/i\.ytimg\.com/, (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>' }));

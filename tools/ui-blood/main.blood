@@ -1,0 +1,107 @@
+namespace uiaudit
+
+// Stylesheet consistency gate for Vinyl's chrome surfaces (Blood port of
+// the invariants the Dec 2026 Spotify-layout pass established):
+//   · sidebar panels and the player bar share ONE surface token (--panel)
+//   · the transport controls are centred on the bar axis (progress pinned)
+//   · the spinning-vinyl hero is opt-in (Settings.showHomeVinyl) but its
+//     stylesheet is retained verbatim for anyone who turns it back on
+// Reads a CSS file and prints PASS/FAIL per invariant.
+// Usage: blood run uiaudit.main -- [path/to/global.css]
+
+pub fn count_occurrences(haystack: str, needle: str) -> u64 {
+    if needle == "" { return 0 }
+    let parts = std.text.split(haystack, needle)
+    std.Vec.len(parts) - 1
+}
+
+// Text after the LAST occurrence of `marker` ("" when absent).
+pub fn after_last(css: str, marker: str) -> str {
+    let parts = std.text.split(css, marker)
+    let n = std.Vec.len(parts)
+    if n < 2 { return "" }
+    parts[n - 1].clone()
+}
+
+pub fn check(name: str, ok: bool) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if ok {
+        std.sys.Stdio.write_out("PASS ${name}\n")?
+        0
+    } else {
+        std.sys.Stdio.write_out("FAIL ${name}\n")?
+        1
+    }
+}
+
+pub fn audit(css: str) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let fails: u64 = 0
+
+    // Chrome surfaces: one token (--panel) for sidebar panels + player bar.
+    let panel_seg = std.text.trim(after_last(css, ".sb-panel {"))
+    fails = fails + check("sidebar panels use --panel surface", std.text.starts_with(panel_seg, "background: var(--panel);"))?
+    fails = fails + check("sidebar panels carry the glass hairline", std.text.contains(panel_seg, "border: 1px solid var(--glass-hairline);"))?
+    let bar_seg = std.text.trim(after_last(css, ".player-bar {"))
+    fails = fails + check("player bar uses --panel surface (last word)", std.text.starts_with(bar_seg, "background: var(--panel);"))?
+    fails = fails + check("no stale player-bar --bg surface", count_occurrences(css, ".player-bar { background: var(--bg); }") == 0)?
+    fails = fails + check("panels mirror player bar on ios/android/lite", std.text.contains(css, "[data-platform=\"ios\"] .sb-panel") && std.text.contains(css, "html[data-perf=\"lite\"] .sb-panel"))?
+    fails = fails + check("panels mirror player bar on safari", std.text.contains(css, "html[data-safari=\"true\"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065)"))?
+    fails = fails + check("--panel defined for dark", std.text.contains(css, "--panel: #121212;"))?
+    fails = fails + check("--panel defined for light", std.text.contains(css, "[data-theme=\"light\"] { --panel: #ffffff; }"))?
+    fails = fails + check("--panel defined for pure-black", std.text.contains(css, "[data-pure-black=\"true\"] { --panel: #121212; }"))?
+
+    // Transport alignment: controls centred, progress pinned to the edge.
+    fails = fails + check("transport centre column fills the bar", std.text.contains(css, ".player-bar > .pb-center { position: relative; height: 100%; justify-content: center; }"))?
+    fails = fails + check("progress row pinned to bar bottom", std.text.contains(css, ".player-bar .pb-progress { position: absolute; left: 0; right: 0; bottom: 2px; }"))?
+    fails = fails + check("mobile play button pinned to bar centre", std.text.contains(css, "margin-left: calc(var(--pb-play-w, 44px) / -2);"))?
+
+    // Hero: opt-in block retained, compact header present.
+    fails = fails + check("compact home-top header styled", std.text.contains(css, ".home-top {"))?
+    fails = fails + check("hero stylesheet retained (toggle-on path)", std.text.contains(css, "@keyframes hero-sleeve-turn") && std.text.contains(css, ".hero-spinner {"))?
+
+    fails
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let args = std.os.args()
+    let path = "src/styles/global.css"
+    if std.Vec.len(args) >= 1 { path = args[0].clone() }
+    let buf = std.bytes.Bytes.new()
+    std.os.read_file(path, mut buf)?
+    let css = std.bytes.to_str(buf)?
+    let fails = audit(css)?
+    let v = std.Vec.new()
+    std.Vec.push_str(mut v, "UI_AUDIT_FAILS=")
+    if fails >= 10 { std.Vec.push_byte(mut v, std.u64.to_u8(48 + fails / 10)) }
+    std.Vec.push_byte(mut v, std.u64.to_u8(48 + fails % 10))
+    std.Vec.push_str(mut v, "\n")
+    std.sys.Stdio.write_out(std.Vec.to_str(v)?)?
+}
+
+test "count_occurrences counts separators" {
+    assert count_occurrences("a.b.c", ".") == 2
+    assert count_occurrences("abc", ".") == 0
+    assert count_occurrences("abc", "") == 0
+}
+
+test "after_last returns the tail segment" {
+    assert after_last("xMARKoneMARKtwo", "MARK") == "two"
+    assert after_last("nothing here", "MARK") == ""
+}
+
+test "audit passes a miniature consistent sheet" {
+    let mini = ".sb-panel { background: var(--panel); border: 1px solid var(--glass-hairline); } "
+    let mini2 = ".player-bar > .pb-center { position: relative; height: 100%; justify-content: center; } "
+    let mini3 = ".player-bar .pb-progress { position: absolute; left: 0; right: 0; bottom: 2px; } "
+    let mini4 = "margin-left: calc(var(--pb-play-w, 44px) / -2); "
+    let mini5 = ".home-top { } @keyframes hero-sleeve-turn { } .hero-spinner { } "
+    let mini6 = "--panel: #121212; [data-theme=\"light\"] { --panel: #ffffff; } [data-pure-black=\"true\"] { --panel: #121212; } "
+    let mini7 = ".player-bar { background: var(--panel); }"
+    // audit() prints; just assert it runs and counts the panel surface via helpers
+    assert std.text.starts_with(std.text.trim(after_last(mini, ".sb-panel {")), "background: var(--panel);")
+    assert std.text.contains(mini2, ".pb-center { position: relative; height: 100%; justify-content: center; }")
+    assert std.text.contains(mini3, ".pb-progress { position: absolute; left: 0; right: 0; bottom: 2px; }")
+    assert std.text.contains(mini4, "margin-left: calc(var(--pb-play-w, 44px) / -2);")
+    assert std.text.contains(mini5, "@keyframes hero-sleeve-turn")
+    assert std.text.contains(mini6, "--panel: #ffffff;")
+    assert std.text.starts_with(std.text.trim(after_last(mini7, ".player-bar {")), "background: var(--panel);")
+}

@@ -234,6 +234,12 @@ await check('Auto mini-player opens on minimize even after an OS-side close', as
   return `auto re-armed (pip=${surfaces.pip} floating=${surfaces.floating})`;
 });
 
+// Hero is opt-in since the Spotify-style Home header became the default.
+await page.addInitScript(() => { try { const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}'); s.showHomeVinyl = true; localStorage.setItem('vinyl:settings', JSON.stringify(s)); } catch {} });
+await page.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
+await page.waitForSelector('.hero-spinner', { timeout: 20000 });
+await page.waitForTimeout(800);
+
 /* ---------------- Hero ---------------- */
 console.log('\n── 4. Home hero ──');
 await check('The square sleeve itself spins as one compositor-only layer', async () => {

@@ -236,6 +236,7 @@ export default function Settings() {
         <Row label="Blur / glass effects" info="Frosted panels. Costs GPU time on weak devices — Lite tier turns it off automatically."><Toggle checked={s.blur} onChange={(v) => set({ blur: v })} /></Row>
         <Row label="Compact mode"><Toggle checked={s.compact} onChange={(v) => set({ compact: v })} /></Row>
         <Row label="Turntable in fullscreen" info="Shows the interactive spinning turntable and tonearm instead of the cover art."><Toggle checked={s.vinylMode} onChange={(v) => set({ vinylMode: v })} /></Row>
+        <Row label="Spinning vinyl hero on Home" info="Shows the rotating vinyl sleeve block at the top of Home. Off by default — Home opens with a compact greeting header instead."><Toggle checked={s.showHomeVinyl} onChange={(v) => set({ showHomeVinyl: v })} /></Row>
         <Row label="Codec badge" info="Shows the active source (FLAC · JioSaavn · Piped · YT Music) next to the title."><Toggle checked={s.showCodecInfo} onChange={(v) => set({ showCodecInfo: v })} /></Row>
         <Row label="Swipe to change song"><Toggle checked={s.swipeToSong} onChange={(v) => set({ swipeToSong: v })} /></Row>
       </div>

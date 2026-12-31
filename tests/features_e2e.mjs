@@ -85,6 +85,7 @@ async function ctxFor(engine, dev) {
   const errors = [];
   page.on('pageerror', (e) => { const m = String(e); if (!/CORS|access control|Failed to load|Load failed|NetworkError/i.test(m)) errors.push(m.slice(0, 120)); });
   await page.addInitScript(DECK).catch(() => {});
+  await page.addInitScript(() => { try { const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}'); s.showHomeVinyl = true; localStorage.setItem('vinyl:settings', JSON.stringify(s)); } catch {} });
   // Deterministic built-in Internet Archive source (real network otherwise flaky timing).
   await page.route(/archive\.org/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify({ response: { docs: [] } }) }));
   await page.route(/api\.github\.com/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));

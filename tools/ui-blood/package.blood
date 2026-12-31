@@ -1,0 +1,6 @@
+Package {
+    name: "uiaudit"
+    version: "0.1.0"
+    entry: "uiaudit.main"
+    ffi: Ffi {}
+}

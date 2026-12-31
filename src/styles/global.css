@@ -1201,6 +1201,18 @@ html[data-animations="false"] { transition: none !important; }
 .hero-body { position: relative; z-index: 1; min-width: 0; }
 .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .hero-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+/* Compact Spotify-style Home header (default; the spinning-vinyl hero
+   above remains available via Settings -> showHomeVinyl). */
+.home-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 26px; }
+.home-top-main { min-width: 0; }
+.home-top h1 { font-size: var(--fs-title); margin: 0 0 6px; letter-spacing: -0.02em; }
+.home-top-sub { color: var(--muted); margin: 0; max-width: 560px; }
+.home-top-main .hero-meta { margin-top: 12px; }
+.home-top-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; padding-top: 4px; }
+@media (max-width: 720px) {
+  .home-top { flex-direction: column; gap: 14px; }
+  .home-top-actions { justify-content: flex-start; padding-top: 0; }
+}
 .taste-pill {
   display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted);
   padding: 7px 13px; border-radius: var(--r-pill); background: var(--glass-fill), var(--glass-tint);
@@ -2715,6 +2727,11 @@ html[data-perf="lite"] .floating-pip {
    opaque with a top specular glass sheen — consistent across iOS, Android, and
    low-end devices, and zero compositor jank. */
 [data-platform="ios"] .player-bar, [data-platform="android"] .player-bar, html[data-perf="lite"] .player-bar { background: linear-gradient(180deg, rgba(255,255,255,.065), rgba(255,255,255,.016)), var(--bg2) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 -10px 28px -18px rgba(0,0,0,.55); }
+/* Sidebar panels mirror the player bar's no-blur surface exactly, so the
+   left panels and the bottom bar stay the same material on every tier
+   (the !important tier rules above would otherwise override --panel). */
+[data-platform="ios"] .sb-panel, [data-platform="android"] .sb-panel, html[data-perf="lite"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065), rgba(255,255,255,.016)), var(--bg2) !important; }
+html[data-safari="true"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065), rgba(255,255,255,.016)), var(--bg2) !important; }
 [data-platform="ios"] .mobile-nav, [data-platform="android"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.012)), var(--bg2) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
 [data-platform="ios"] .topbar, [data-platform="android"] .topbar, html[data-perf="lite"] .topbar { background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.01)), var(--bg) !important; box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); }
 [data-platform="ios"] .floating-pip, [data-platform="android"] .floating-pip, html[data-perf="lite"] .floating-pip { background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.014)), var(--bg2) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 14px 36px -14px rgba(0,0,0,.62); }
@@ -2854,6 +2871,13 @@ html[data-animations="false"] .fpip-disc.spinning .fpip-art { animation: none !i
 }
 .pb-mobile-controls { display: none; }
 .pb-center { width: clamp(240px, 34vw, 560px); }
+/* Transport alignment: the CONTROLS row — not the controls+progress
+   stack — is centred on the bar's axis. The progress row is pinned to
+   the bottom edge, so Shuffle/Prev/Play/Next/Repeat share the same
+   centre line as the left/right clusters (centring the column as one
+   unit left the transport sitting ~16px above the bar centre). */
+.player-bar > .pb-center { position: relative; height: 100%; justify-content: center; }
+.player-bar .pb-progress { position: absolute; left: 0; right: 0; bottom: 2px; }
 
 @media (max-width: 720px) {
   /* Mobile: the play/next pair is pinned to the true centre of the bar and the
@@ -2917,6 +2941,7 @@ html[data-animations="false"] .fpip-disc.spinning .fpip-art { animation: none !i
     -webkit-backdrop-filter: none !important;
     padding: 0 8px !important;
   }
+  .sb-panel { background: var(--bg2) !important; }
   /* Touch-target floor for the compact row: 40px controls, 42px play. The row
      has the width (892px here); the height grew 46 → 48px to fit them. */
   :root { --player-h: 48px; }
@@ -3763,6 +3788,7 @@ html[data-safari="true"] .sidebar { background: transparent !important; box-shad
 html[data-cap="touch"][data-blur="true"] .sidebar { background: transparent !important; box-shadow: none; }
 .sb-panel {
   background: var(--panel);
+  border: 1px solid var(--glass-hairline);
   border-radius: var(--r-sm);
   display: flex;
   flex-direction: column;
@@ -3783,8 +3809,11 @@ html[data-cap="touch"][data-blur="true"] .sidebar { background: transparent !imp
 .nav-arrows .icon-btn { width: 32px; height: 32px; border-radius: 50%; background: rgba(0, 0, 0, 0.72); color: #fff; }
 [data-theme="light"] .nav-arrows .icon-btn { background: var(--surface2); color: var(--text); }
 
-/* The player bar sits on the black canvas like Spotify's. */
-.player-bar { background: var(--bg); }
+/* The player bar shares the sidebar panels' surface token, so the bottom
+   chrome and the left panels read as one material in every theme (dark and
+   pure-black #121212, light white) instead of the bar sitting on the canvas
+   colour while the panels float a shade lighter. */
+.player-bar { background: var(--panel); }
 
 /* Section titles at Spotify proportions. */
 .section-title { font-size: var(--fs-title); letter-spacing: -0.02em; }

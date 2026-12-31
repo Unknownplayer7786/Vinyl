@@ -190,6 +190,8 @@ export default function Home() {
     [lib.history.length, lib.liked.length, lib.following.length, lib.playlists.length, lib.searchHistory.length, lib.stats],
   );
 
+  const showVinylHero = lib.settings.showHomeVinyl === true;
+
   // Off-screen hero platter pause: a rect check tied to the real scroller keeps
   // the disc off the compositor's active list the moment it leaves the viewport
   // (IntersectionObserver alone reports a false hit when the page cannot scroll).
@@ -215,7 +217,7 @@ export default function Home() {
       scroller?.removeEventListener('scroll', queue);
       window.removeEventListener('resize', queue);
     };
-  }, []);
+  }, [showVinylHero]);
 
   // Frequented artists straight from the local taste profile — used when a
   // spotlight row could not be enriched from the catalog.
@@ -272,8 +274,29 @@ export default function Home() {
   };
   const openArtist = (name: string) => navigate(`/search?q=${encodeURIComponent(name)}&type=artists`);
 
+  const heroActions = (
+    <>
+      <button className="btn" onClick={playHero} disabled={!heroTracks.length}>
+        <Play size={17} fill="currentColor" /> {tasteReady ? (dailyMix ? 'Play your mix' : 'Play your picks') : 'Play trending'}
+      </button>
+      <button className="btn secondary" onClick={shuffleHero} disabled={!heroTracks.length}><Shuffle size={16} /> Shuffle</button>
+      <button className="btn ghost" onClick={() => navigate('/search')}><SearchIcon size={16} /> Search music</button>
+    </>
+  );
+  const heroMeta = (
+    <div className="hero-meta">
+      {signedIn ? (
+        <span className="taste-pill synced"><Cloud size={13} /> {feed.personalized ? `Personalized from ${acc.login}’s cloud library` : `Synced as ${acc.login}`}</span>
+      ) : (
+        <button className="taste-pill" onClick={() => navigate('/account')}><CloudOff size={13} /> Connect cloud to carry your taste across devices</button>
+      )}
+      {tasteReady && feed.confidence > 0 && <span className="taste-pill quiet">{Math.round(feed.confidence * 100)}% taste confidence</span>}
+    </div>
+  );
+
   return (
     <div className="home">
+      {showVinylHero ? (
       <div className="hero">
         {/* Square sleeve (the look the vinyl had before) with the record itself
             spinning inside it: the platter is a circle with no shadow of its
@@ -295,23 +318,20 @@ export default function Home() {
         <div className="hero-body">
           <h1>{greeting}</h1>
           <p className="hero-p">{tasteLine}</p>
-          <div className="hero-actions">
-            <button className="btn" onClick={playHero} disabled={!heroTracks.length}>
-              <Play size={17} fill="currentColor" /> {tasteReady ? (dailyMix ? 'Play your mix' : 'Play your picks') : 'Play trending'}
-            </button>
-            <button className="btn secondary" onClick={shuffleHero} disabled={!heroTracks.length}><Shuffle size={16} /> Shuffle</button>
-            <button className="btn ghost" onClick={() => navigate('/search')}><SearchIcon size={16} /> Search music</button>
-          </div>
-          <div className="hero-meta">
-            {signedIn ? (
-              <span className="taste-pill synced"><Cloud size={13} /> {feed.personalized ? `Personalized from ${acc.login}’s cloud library` : `Synced as ${acc.login}`}</span>
-            ) : (
-              <button className="taste-pill" onClick={() => navigate('/account')}><CloudOff size={13} /> Connect cloud to carry your taste across devices</button>
-            )}
-            {tasteReady && feed.confidence > 0 && <span className="taste-pill quiet">{Math.round(feed.confidence * 100)}% taste confidence</span>}
-          </div>
+          <div className="hero-actions">{heroActions}</div>
+          {heroMeta}
         </div>
       </div>
+      ) : (
+      <div className="home-top">
+        <div className="home-top-main">
+          <h1>{greeting}</h1>
+          <p className="home-top-sub">{tasteLine}</p>
+          {heroMeta}
+        </div>
+        <div className="home-top-actions">{heroActions}</div>
+      </div>
+      )}
 
       {recent.length > 0 && (
         <QuickTiles tracks={recent} onPlay={(i) => player.playTracks(recent, i)} />

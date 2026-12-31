@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   country: detectCountry(),
   countryExplicit: false,
   buzzEnabled: false,
+  showHomeVinyl: false,
   agentReachKey: '',
   language: 'en',
   hideExplicit: false,

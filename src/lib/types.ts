@@ -161,6 +161,10 @@ export interface Settings {
   /** Home "Buzzing now" rail (viral posts via Agent Reach). Off by default:
    * it spends the user's Agent Reach balance per refresh (cached 1h). */
   buzzEnabled: boolean;
+  /** Home spinning-vinyl hero block. Off by default: Home opens with a
+   * compact Spotify-style greeting header; turning this on restores the
+   * rotating sleeve block above the rails. */
+  showHomeVinyl: boolean;
   /** User's own Agent Reach API key for the buzz rail. Stored only in this
    * browser's settings (like instance URLs) and sent only to agent-reach.ai. */
   agentReachKey: string;

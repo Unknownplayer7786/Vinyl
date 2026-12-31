@@ -80,6 +80,7 @@ const browser = await chromium.launch({
 async function wire(ctx) {
   await ctx.addInitScript(() => {
     HTMLMediaElement.prototype.canPlayType = () => 'probably';
+    try { const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}'); s.showHomeVinyl = true; localStorage.setItem('vinyl:settings', JSON.stringify(s)); } catch {}
   });
   await ctx.route('https://img.mock/**', (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/png', body: COLOR_PNG }));
   await ctx.route(/gdstudio|commons\.wikimedia\.org|instable\.arcod\.xyz/, (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{}' }));

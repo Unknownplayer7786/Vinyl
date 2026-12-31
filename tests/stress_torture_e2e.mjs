@@ -191,6 +191,35 @@ const browser = await chromium.launch();
   await ctx.close();
 }
 
+// ---------- 5. Home hero toggle: compact header default, vinyl opt-in ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  wirePage(page, 'hero-toggle');
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForSelector('#root > *', { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  const topCount = await page.locator('.home-top').count();
+  const heroCount = await page.locator('.hero').count();
+  check('hero toggle: compact header by default, no vinyl block', topCount === 1 && heroCount === 0, `home-top=${topCount} hero=${heroCount}`);
+  const greet = await page.locator('.home-top h1').textContent().catch(() => '');
+  check('hero toggle: greeting header rendered', /Good (morning|afternoon|evening)/.test(greet || ''), (greet || '').trim());
+  await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(1200);
+  const row = page.locator('.setting-row', { hasText: 'Spinning vinyl hero on Home' });
+  check('hero toggle: settings row present', (await row.count()) === 1);
+  await row.locator('input[type="checkbox"]').check();
+  await page.waitForTimeout(700);
+  const saved = await page.evaluate(() => { try { return JSON.parse(localStorage.getItem('vinyl:settings') || '{}').showHomeVinyl; } catch { return null; } });
+  check('hero toggle: enabling persists to settings', saved === true, `showHomeVinyl=${saved}`);
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForSelector('.hero-spinner', { timeout: 15000 }).catch(() => {});
+  const heroOn = await page.locator('.hero .hero-spinner').count();
+  const topOff = await page.locator('.home-top').count();
+  check('hero toggle: vinyl block returns when enabled', heroOn === 1 && topOff === 0, `spinner=${heroOn} home-top=${topOff}`);
+  await ctx.close();
+}
+
 await browser.close();
 console.log(`\nTORTURE: ${results.filter((r) => r.ok).length}/${results.length} passed`);
 if (pageErrors.length) {
