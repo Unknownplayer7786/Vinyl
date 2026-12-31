@@ -395,8 +395,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
 .queue-item.playing { background: var(--accent-soft); }
 .queue-item img { width: 40px; height: 40px; border-radius: var(--r-sm); object-fit: cover; }
 .queue-item.dragging { opacity: .4; }
-.queue-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 92vw; background: var(--bg2); border-left: 1px solid var(--border); z-index: 90; transform: translateX(100%); transition: transform var(--dur); display: flex; flex-direction: column; box-shadow: var(--shadow); }
-.queue-panel.open { transform: translateX(0); }
+.queue-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 92vw; background: var(--bg2); border-left: 1px solid var(--border); z-index: 90; transform: translateX(100%); visibility: hidden; pointer-events: none; transition: transform var(--dur), visibility 0s linear var(--dur); display: flex; flex-direction: column; box-shadow: var(--shadow); }
+.queue-panel.open { transform: translateX(0); visibility: visible; pointer-events: auto; transition: transform var(--dur), visibility 0s linear 0s; }
 .queue-head { padding: 18px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
 .queue-body { flex: 1; overflow-y: auto; padding: 12px; overscroll-behavior: contain; }
 
@@ -578,8 +578,8 @@ html[data-theme="light"] .badge.lossless { background: rgba(212, 150, 12, 0.14);
 }
 @media (max-width: 900px) {
   :root { --player-h: 66px; }
-  .sidebar { transform: translateX(-100%); transition: transform var(--dur); box-shadow: var(--shadow); }
-  .sidebar.open { transform: translateX(0); }
+  .sidebar { transform: translateX(-100%); visibility: hidden; pointer-events: none; transition: transform var(--dur), visibility 0s linear var(--dur); box-shadow: var(--shadow); }
+  .sidebar.open { transform: translateX(0); visibility: visible; pointer-events: auto; transition: transform var(--dur), visibility 0s linear 0s; }
   .main-col { margin-left: 0; }
   .desktop-only { display: none !important; }
   .mobile-only { display: initial; }
