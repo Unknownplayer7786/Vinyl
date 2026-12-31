@@ -239,6 +239,20 @@ const runCell = async (engineName, launcher, deviceName, device) => {
         await page.waitForTimeout(250);
       }
     };
+    // Node-count stability settle: skeleton-settle covers spinners, but
+    // shelf/rail content arriving over a slow network also reads as growth.
+    // Poll until the DOM node count stops changing (capped, so a genuine
+    // unbounded leak still fails the delta check below).
+    const settleNodes = async () => {
+      let prev = -1;
+      for (let i = 0; i < 10; i++) {
+        const n = await page.evaluate(() => document.getElementsByTagName('*').length);
+        if (n === prev) return n;
+        prev = n;
+        await page.waitForTimeout(3000);
+      }
+      return prev;
+    };
     const sample = async () => {
       await settle();
       let heapMB = null;
@@ -272,6 +286,7 @@ const runCell = async (engineName, launcher, deviceName, device) => {
       }
       await settle();
     }
+    await settleNodes();
     const before = await sample();
     let sameSurfaceBefore = null;
     const soakEnd = Date.now() + SOAK_MIN * 60_000;
@@ -292,6 +307,7 @@ const runCell = async (engineName, launcher, deviceName, device) => {
       const mid = await sample();
       if (!sameSurfaceBefore && mid.surface === before.surface) sameSurfaceBefore = mid;
     }
+    await settleNodes();
     const after = await sample();
     // Measure from the first sample taken on the *same* surface as the last one.
     const baseline = sameSurfaceBefore && sameSurfaceBefore.surface === after.surface ? sameSurfaceBefore : (before.surface === after.surface ? before : null);
