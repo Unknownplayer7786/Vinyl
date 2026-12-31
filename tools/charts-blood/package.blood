@@ -1,0 +1,6 @@
+Package {
+    name: "charts"
+    version: "0.1.0"
+    entry: "charts.main"
+    ffi: Ffi {}
+}

@@ -1,0 +1,755 @@
+namespace charts
+
+// Blood port of src/lib/charts.ts (+ cleanTitle from src/lib/format.ts).
+// Reference/verifier implementation: NOT shipped in the Vinyl bundle.
+// The TS originals use regexes; here each regex is mirrored by an
+// explicit byte scanner over a lower-cased ASCII copy, so word-boundary
+// and alternation semantics match the JS originals byte for byte on
+// ASCII input (JS \b and [^a-z0-9] are ASCII-scoped too; \s here is the
+// ASCII whitespace set). The phrase and region tables below are
+// generated from the TS source, not transcribed.
+//
+// TS Track has optional videoId; the port uses "" as "no video id".
+
+pub struct Track {
+    pub id: str
+    pub title: str
+    pub artist: str
+    pub duration: u64
+    pub video_id: str
+}
+
+priv fn clone_track(t: Track) -> Track {
+    Track { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), duration: t.duration, video_id: t.video_id.clone() }
+}
+
+priv fn mk(id: str, title: str, artist: str, duration: u64, video_id: str) -> Track {
+    Track { id: id.clone(), title: title.clone(), artist: artist.clone(), duration: duration, video_id: video_id.clone() }
+}
+
+// ---- byte helpers ----
+
+priv fn is_space_byte(c: u8) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11
+}
+
+priv fn is_word_byte(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+}
+
+priv fn is_alnum_byte(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+}
+
+priv fn lower_bytes(b: std.Vec<u8>) -> std.Vec<u8> {
+    let out = std.Vec.new()
+    for c in b {
+        if c >= 65 && c <= 90 {
+            std.Vec.push_byte(mut out, c + 32)
+        } else {
+            std.Vec.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn upper_bytes(b: std.Vec<u8>) -> std.Vec<u8> {
+    let out = std.Vec.new()
+    for c in b {
+        if c >= 97 && c <= 122 {
+            std.Vec.push_byte(mut out, c - 32)
+        } else {
+            std.Vec.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn skip_spaces(b: std.Vec<u8>, at_in: u64) -> u64 {
+    let at: u64 = at_in
+    while at < std.Vec.len(b) && is_space_byte(b[at]) {
+        at = at + 1
+    }
+    at
+}
+
+// If `word` (lower-case ASCII) matches b at `at`, return the end index.
+priv fn match_word(b: std.Vec<u8>, at: u64, word: str) -> Option<u64> {
+    let n = std.Vec.len(b)
+    let m = word.len()
+    if at + m > n { return .None }
+    let k: u64 = 0
+    while k < m {
+        if b[at + k] != word.byte(k) { return .None }
+        k = k + 1
+    }
+    .Some(at + m)
+}
+
+priv fn starts_with_at(b: std.Vec<u8>, at: u64, pat: std.Vec<u8>) -> bool {
+    let n = std.Vec.len(b)
+    let m = std.Vec.len(pat)
+    if at + m > n { return false }
+    let k: u64 = 0
+    while k < m {
+        if b[at + k] != pat[k] { return false }
+        k = k + 1
+    }
+    true
+}
+
+// ---- junk-phrase tables (generated from charts.ts) ----
+
+priv fn not_a_song_phrases() -> std.Vec<str> {
+    let v = std.Vec.new()
+        std.Vec.push(mut v, "reaction")
+    std.Vec.push(mut v, "reacts")
+    std.Vec.push(mut v, "review")
+    std.Vec.push(mut v, "tutorial")
+    std.Vec.push(mut v, "lesson")
+    std.Vec.push(mut v, "how to play")
+    std.Vec.push(mut v, "explained")
+    std.Vec.push(mut v, "interview")
+    std.Vec.push(mut v, "podcast")
+    std.Vec.push(mut v, "vlog")
+    std.Vec.push(mut v, "news")
+    std.Vec.push(mut v, "trailer")
+    std.Vec.push(mut v, "full movie")
+    std.Vec.push(mut v, "full episode")
+    std.Vec.push(mut v, "gameplay")
+    std.Vec.push(mut v, "walkthrough")
+    std.Vec.push(mut v, "karaoke")
+    std.Vec.push(mut v, "backing track")
+    std.Vec.push(mut v, "teaser")
+    std.Vec.push(mut v, "behind the scenes")
+    std.Vec.push(mut v, "making of")
+    std.Vec.push(mut v, "audition")
+    std.Vec.push(mut v, "speech")
+    std.Vec.push(mut v, "sermon")
+    std.Vec.push(mut v, "bhajan loop")
+    std.Vec.push(mut v, "1 hour")
+    std.Vec.push(mut v, "10 hours")
+    std.Vec.push(mut v, "extended version")
+    std.Vec.push(mut v, "shorts")
+    std.Vec.push(mut v, "live stream")
+    std.Vec.push(mut v, "livestream")
+    std.Vec.push(mut v, "live now")
+    std.Vec.push(mut v, "jukebox")
+    std.Vec.push(mut v, "non-stop")
+    std.Vec.push(mut v, "nonstop")
+    std.Vec.push(mut v, "compilation")
+    std.Vec.push(mut v, "continuous mix")
+    std.Vec.push(mut v, "ringtone")
+    std.Vec.push(mut v, "whatsapp status")
+    std.Vec.push(mut v, "status video")
+    std.Vec.push(mut v, "dialogue")
+    std.Vec.push(mut v, "movie scene")
+    std.Vec.push(mut v, "movie clip")
+    std.Vec.push(mut v, "serial")
+    std.Vec.push(mut v, "episode")
+    std.Vec.push(mut v, "headlines")
+    std.Vec.push(mut v, "prank")
+    std.Vec.push(mut v, "challenge")
+    std.Vec.push(mut v, "funny moments")
+    std.Vec.push(mut v, "comedy")
+    std.Vec.push(mut v, "asmr")
+    std.Vec.push(mut v, "study music")
+    std.Vec.push(mut v, "workout mix")
+    v
+}
+
+priv fn not_an_artist_phrases() -> std.Vec<str> {
+    let v = std.Vec.new()
+        std.Vec.push(mut v, "news")
+    std.Vec.push(mut v, "podcast")
+    std.Vec.push(mut v, "serial")
+    std.Vec.push(mut v, "shorts")
+    std.Vec.push(mut v, "clips")
+    std.Vec.push(mut v, "movies")
+    v
+}
+
+// Mirror of /\b(phrase|phrase|...)\b/i over a phrase list.
+priv fn contains_phrase(title: str, phrases: std.Vec<str>) -> bool {
+    let b = lower_bytes(std.bytes.of_str(title))
+    let n = std.Vec.len(b)
+    for phrase in phrases {
+        let p = std.bytes.of_str(phrase)
+        let m = std.Vec.len(p)
+        if m > 0 && m <= n {
+            let i: u64 = 0
+            while i + m <= n {
+                if starts_with_at(b, i, p) && (i == 0 || !is_word_byte(b[i - 1])) && (i + m == n || !is_word_byte(b[i + m])) {
+                    return true
+                }
+                i = i + 1
+            }
+        }
+    }
+    false
+}
+
+pub fn is_chart_song(t: Track) -> bool {
+    if t.video_id == "" { return false }
+    if t.duration > 0 && (t.duration < 55 || t.duration > 720) { return false }
+    if contains_phrase(t.title, not_a_song_phrases()) { return false }
+    if contains_phrase(t.artist, not_an_artist_phrases()) { return false }
+    true
+}
+
+pub fn is_catalog_song(t: Track) -> bool {
+    if t.title == "" { return false }
+    if !(t.duration >= 45 && t.duration <= 900) { return false }
+    if contains_phrase(t.title, not_a_song_phrases()) { return false }
+    if contains_phrase(t.artist, not_an_artist_phrases()) { return false }
+    true
+}
+
+// ---- cleanTitle mirror (src/lib/format.ts) ----
+
+// official\s*(music\s*)?video at `at` -> end index
+priv fn official_video_end(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    let .Some(j) = match_word(b, at, "official") else { return .None }
+    let j2 = skip_spaces(b, j)
+    if match_word(b, j2, "music") is .Some(k) {
+        return match_word(b, skip_spaces(b, k), "video")
+    }
+    match_word(b, j2, "video")
+}
+
+// official\s*audio at `at` -> end index
+priv fn official_audio_end(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    let .Some(j) = match_word(b, at, "official") else { return .None }
+    match_word(b, skip_spaces(b, j), "audio")
+}
+
+// lyric\s*video at `at` -> end index
+priv fn lyric_video_end(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    let .Some(j) = match_word(b, at, "lyric") else { return .None }
+    match_word(b, skip_spaces(b, j), "video")
+}
+
+// lyrics? at `at` -> end index (greedy s first, mirroring the regex)
+priv fn lyrics_end(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    if match_word(b, at, "lyrics") is .Some(e) { return .Some(e) }
+    match_word(b, at, "lyric")
+}
+
+// remaster(ed)? at `at` -> end index (greedy ed first)
+priv fn remaster_end(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    if match_word(b, at, "remastered") is .Some(e) { return .Some(e) }
+    match_word(b, at, "remaster")
+}
+
+// cleanTitle step 1: try the bracket alternation at `at` (just past an
+// opening bracket), in TS regex order, requiring a closing bracket right
+// after the alternative. Returns the closer index.
+priv fn bracket_alt_close(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    let n = std.Vec.len(b)
+    if official_video_end(b, at) is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if official_audio_end(b, at) is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if lyrics_end(b, at) is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if lyric_video_end(b, at) is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "audio") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "hd") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "hq") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "4k") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "mv") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "m/v") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "visualizer") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "explicit") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if match_word(b, at, "clean") is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    if remaster_end(b, at) is .Some(e) { if e < n && (b[e] == 41 || b[e] == 93) { return .Some(e) } }
+    .None
+}
+
+// cleanTitle step 2 alternation followed by \s*$ at `at`.
+priv fn suffix_alt_ok(b: std.Vec<u8>, at: u64) -> bool {
+    let n = std.Vec.len(b)
+    if official_video_end(b, at) is .Some(e) { if skip_spaces(b, e) == n { return true } }
+    if official_audio_end(b, at) is .Some(e) { if skip_spaces(b, e) == n { return true } }
+    if lyrics_end(b, at) is .Some(e) { if skip_spaces(b, e) == n { return true } }
+    if match_word(b, at, "audio") is .Some(e) { if skip_spaces(b, e) == n { return true } }
+    false
+}
+
+pub fn clean_title(title: str) -> str fails { std.Malformed } {
+    let orig = std.bytes.of_str(title)
+    let lower = lower_bytes(orig)
+    let n = std.Vec.len(orig)
+    let out = std.Vec.new()
+    let pending: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = orig[i]
+        let matched = false
+        let next_i = i + 1
+        if c == 40 || c == 91 {
+            if bracket_alt_close(lower, i + 1) is .Some(close_at) {
+                matched = true
+                next_i = close_at + 1
+            }
+        }
+        if matched {
+            pending = 0
+        } else if is_space_byte(c) {
+            pending = pending + 1
+        } else {
+            let s: u64 = 0
+            while s < pending {
+                std.Vec.push_byte(mut out, 32)
+                s = s + 1
+            }
+            pending = 0
+            std.Vec.push_byte(mut out, c)
+        }
+        i = next_i
+    }
+    // Step 2: \s*-\s*(...)\s*$ suffix cut (last satisfying '-' wins,
+    // mirroring the anchored regex).
+    let lower2 = lower_bytes(out)
+    let m = std.Vec.len(out)
+    let cut: u64 = m
+    let j: u64 = 0
+    while j < m {
+        if out[j] == 45 {
+            if suffix_alt_ok(lower2, skip_spaces(lower2, j + 1)) {
+                let start: u64 = j
+                while start > 0 && is_space_byte(out[start - 1]) {
+                    start = start - 1
+                }
+                cut = start
+            }
+        }
+        j = j + 1
+    }
+    let a: u64 = 0
+    while a < cut && is_space_byte(out[a]) {
+        a = a + 1
+    }
+    let end: u64 = cut
+    while end > a && is_space_byte(out[end - 1]) {
+        end = end - 1
+    }
+    let v = std.Vec.new()
+    let t: u64 = a
+    while t < end {
+        std.Vec.push_byte(mut v, out[t])
+        t = t + 1
+    }
+    std.Vec.to_str(v)?
+}
+
+// ---- songKey mirror (src/lib/charts.ts) ----
+
+// songKey bracket alternation prefix at `at`?
+priv fn songkey_bracket_prefix(b: std.Vec<u8>, at: u64) -> bool {
+    if match_word(b, at, "official").is_some() { return true }
+    if match_word(b, at, "audio").is_some() { return true }
+    if match_word(b, at, "video").is_some() { return true }
+    if lyrics_end(b, at).is_some() { return true }
+    if match_word(b, at, "music").is_some() { return true }
+    if match_word(b, at, "hd").is_some() { return true }
+    if match_word(b, at, "hq").is_some() { return true }
+    if match_word(b, at, "4k").is_some() { return true }
+    if match_word(b, at, "visualizer").is_some() { return true }
+    if match_word(b, at, "explicit").is_some() { return true }
+    if match_word(b, at, "clean").is_some() { return true }
+    if remaster_end(b, at).is_some() { return true }
+    false
+}
+
+// [\((alt)[^)\]]*[)\]] removal, scanned left to right.
+priv fn strip_bracket_groups(b: std.Vec<u8>) -> std.Vec<u8> {
+    let n = std.Vec.len(b)
+    let out = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        let next_i: u64 = i + 1
+        let drop = false
+        if c == 40 || c == 91 {
+            if songkey_bracket_prefix(b, i + 1) {
+                let q: u64 = i + 1
+                while q < n && b[q] != 41 && b[q] != 93 {
+                    q = q + 1
+                }
+                if q < n {
+                    drop = true
+                    next_i = q + 1
+                }
+            }
+        }
+        if !drop {
+            std.Vec.push_byte(mut out, c)
+        }
+        i = next_i
+    }
+    out
+}
+
+// \s+ (one or more) starting at `at`; returns end or .None via flag pair.
+priv fn word_then_video(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    let n = std.Vec.len(b)
+    let k = skip_spaces(b, at)
+    if k == at || k >= n { return .None }
+    match_word(b, k, "video")
+}
+
+priv fn at_boundary(b: std.Vec<u8>, e: u64) -> bool {
+    e >= std.Vec.len(b) || !is_word_byte(b[e])
+}
+
+// \b(official\s+(audio|video|music\s+video|lyric\s+video)|lyric\s+video)\b
+// starting at `at` (boundary-before already checked by caller).
+priv fn official_phrase_end(b: std.Vec<u8>, at: u64) -> Option<u64> {
+    let n = std.Vec.len(b)
+    if match_word(b, at, "official") is .Some(j) {
+        let k = skip_spaces(b, j)
+        if k > j && k < n {
+            if match_word(b, k, "audio") is .Some(e) { if at_boundary(b, e) { return .Some(e) } }
+            if match_word(b, k, "video") is .Some(e) { if at_boundary(b, e) { return .Some(e) } }
+            if match_word(b, k, "music") is .Some(me) {
+                if word_then_video(b, me) is .Some(e) { if at_boundary(b, e) { return .Some(e) } }
+            }
+            if match_word(b, k, "lyric") is .Some(le) {
+                if word_then_video(b, le) is .Some(e) { if at_boundary(b, e) { return .Some(e) } }
+            }
+        }
+        return .None
+    }
+    if match_word(b, at, "lyric") is .Some(j) {
+        if word_then_video(b, j) is .Some(e) { if at_boundary(b, e) { return .Some(e) } }
+    }
+    .None
+}
+
+priv fn strip_official_phrases(b: std.Vec<u8>) -> std.Vec<u8> {
+    let n = std.Vec.len(b)
+    let out = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        let next_i: u64 = i + 1
+        let drop = false
+        if i == 0 || !is_word_byte(b[i - 1]) {
+            if official_phrase_end(b, i) is .Some(e) {
+                drop = true
+                next_i = e
+            }
+        }
+        if !drop {
+            std.Vec.push_byte(mut out, b[i])
+        }
+        i = next_i
+    }
+    out
+}
+
+priv fn alnum_slice(b: std.Vec<u8>, max: u64) -> std.Vec<u8> {
+    let out = std.Vec.new()
+    let taken: u64 = 0
+    for c in b {
+        if taken >= max { return out }
+        if is_alnum_byte(c) {
+            std.Vec.push_byte(mut out, c)
+            taken = taken + 1
+        }
+    }
+    out
+}
+
+pub fn key_of(t: Track) -> str fails { std.Malformed } {
+    let cleaned = clean_title(t.title)?
+    let lowered = lower_bytes(std.bytes.of_str(cleaned))
+    let stage1 = strip_bracket_groups(lowered)
+    let stage2 = strip_official_phrases(stage1)
+    let title_part = alnum_slice(stage2, 32)
+    let artist_part = alnum_slice(lower_bytes(std.bytes.of_str(t.artist)), 18)
+    let v = std.Vec.new()
+    for c in title_part {
+        std.Vec.push_byte(mut v, c)
+    }
+    std.Vec.push_byte(mut v, 124)
+    for c in artist_part {
+        std.Vec.push_byte(mut v, c)
+    }
+    std.Vec.to_str(v)?
+}
+
+// ---- interleaveTracks mirror ----
+
+pub fn interleave_tracks(lists: std.Vec<std.Vec<Track>>) -> std.Vec<Track> fails { std.Malformed } {
+    let out = std.Vec.new()
+    let seen_id = std.Set.new<str>()
+    let seen_song = std.Set.new<str>()
+    let max_len: u64 = 0
+    for list in lists {
+        if std.Vec.len(list) > max_len { max_len = std.Vec.len(list) }
+    }
+    let i: u64 = 0
+    while i < max_len {
+        for list in lists {
+            if i < std.Vec.len(list) {
+                let t = list[i]
+                if !std.Set.contains(seen_id, t.id) {
+                    let key = key_of(t)?
+                    if !std.Set.contains(seen_song, key) {
+                        std.Set.insert(mut seen_id, t.id.clone())
+                        std.Set.insert(mut seen_song, key)
+                        std.Vec.push(mut out, clone_track(t))
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+// ---- chartQueriesFor mirror (region table generated from charts.ts) ----
+
+priv fn vec3(a: str, b: str, c: str) -> std.Vec<str> {
+    let v = std.Vec.new()
+    std.Vec.push(mut v, a.clone())
+    std.Vec.push(mut v, b.clone())
+    std.Vec.push(mut v, c.clone())
+    v
+}
+
+priv fn queries_for_upper(c: str) -> std.Vec<str> {
+        if c == "AE" { return vec3("arabic hits new", "khaleeji songs", "top bollywood songs") }
+    if c == "AR" { return vec3("top hits argentina", "trap argentino nuevo", "música nueva latina") }
+    if c == "AU" { return vec3("australia top hits", "trending songs", "pop hits new") }
+    if c == "BD" { return vec3("trending bangla songs", "bangla new songs", "top bollywood songs") }
+    if c == "BR" { return vec3("top hits brasil", "músicas novas brasileiras", "funk brasileiro hits") }
+    if c == "CA" { return vec3("canadian top hits", "trending songs", "pop hits new") }
+    if c == "CL" { return vec3("top hits chile", "reggaeton nuevo", "música nueva latina") }
+    if c == "CO" { return vec3("top hits colombia", "reggaeton nuevo", "música nueva latina") }
+    if c == "DE" { return vec3("top hits deutschland", "deutsche charts songs", "trending songs") }
+    if c == "EG" { return vec3("arabic hits new", "mahraganat songs", "trending songs") }
+    if c == "ES" { return vec3("top hits españa", "música nueva latina", "trending songs") }
+    if c == "FR" { return vec3("top hits france", "chansons françaises nouveautés", "trending songs") }
+    if c == "GB" { return vec3("uk top 40 songs", "trending songs uk", "indie hits new") }
+    if c == "ID" { return vec3("lagu indonesia hits", "lagu viral terbaru", "trending songs") }
+    if c == "IN" { return vec3("trending songs india", "top bollywood songs", "punjabi hits new") }
+    if c == "IT" { return vec3("canzoni italiane nuove", "top hits italia", "trending songs") }
+    if c == "JP" { return vec3("j-pop hits new", "日本の人気曲", "anime songs hits") }
+    if c == "KR" { return vec3("k-pop hits new", "korean charts songs", "kpop comeback") }
+    if c == "LK" { return vec3("trending sinhala songs", "tamil hits new", "top bollywood songs") }
+    if c == "MX" { return vec3("top hits méxico", "música mexicana nueva", "regional mexicano hits") }
+    if c == "MY" { return vec3("lagu malaysia hits", "trending songs", "mandopop hits new") }
+    if c == "NG" { return vec3("afrobeats hits new", "nigeria top songs", "amapiano hits") }
+    if c == "NL" { return vec3("top hits nederland", "trending songs", "dance hits new") }
+    if c == "NP" { return vec3("trending nepali songs", "nepali new songs", "top bollywood songs") }
+    if c == "PE" { return vec3("top hits perú", "música nueva latina", "reggaeton nuevo") }
+    if c == "PH" { return vec3("opm hits new", "philippines top songs", "trending songs") }
+    if c == "PK" { return vec3("trending songs pakistan", "coke studio pakistan", "punjabi hits new") }
+    if c == "PL" { return vec3("polskie hity nowe", "trending songs", "pop hits new") }
+    if c == "SA" { return vec3("arabic hits new", "khaleeji songs", "trending songs") }
+    if c == "SE" { return vec3("swedish hits new", "trending songs", "pop hits new") }
+    if c == "SG" { return vec3("mandopop hits new", "trending songs", "pop hits new") }
+    if c == "TH" { return vec3("เพลงฮิตใหม่", "thai pop hits", "trending songs") }
+    if c == "TR" { return vec3("türkçe hit şarkılar", "turkish pop new", "trending songs") }
+    if c == "US" { return vec3("top hits usa", "trending songs", "hip hop hits new") }
+    if c == "VN" { return vec3("nhạc việt hits mới", "v-pop hits new", "trending songs") }
+    if c == "ZA" { return vec3("amapiano hits new", "south africa top songs", "afrobeats hits") }
+    vec3("top hits", "trending songs", "new music this week")
+}
+
+pub fn chart_queries_for(country: str) -> std.Vec<str> fails { std.Malformed } {
+    let up_bytes = upper_bytes(std.bytes.of_str(country))
+    let up = std.Vec.to_str(up_bytes)?
+    if up == "" { return queries_for_upper("IN") }
+    queries_for_upper(up)
+}
+
+// ---- demo entry: wires every export ----
+
+pub fn main() needs { std.sys.Stdio } fails { std.Malformed } {
+    let good = mk("yt:a", "Song (Official Music Video)", "Artist a", 210, "a")
+    let junk = mk("yt:b", "Song (REACTION)", "Artist b", 210, "b")
+    let cat = mk("saavn:c", "Apna Bana Le", "Arijit Singh", 261, "")
+    let cleaned = clean_title(good.title)?
+    let key = key_of(good)?
+    std.sys.Stdio.eprintln("chart good=${is_chart_song(good)} junk=${is_chart_song(junk)} catalog=${is_catalog_song(cat)} cleaned=${cleaned}")
+    std.sys.Stdio.eprintln("song_key=${key}")
+    let la = std.Vec.new()
+    std.Vec.push(mut la, mk("yt:a1", "Alpha Song", "Artist a", 210, "a1"))
+    let lb = std.Vec.new()
+    std.Vec.push(mut lb, mk("yt:b1", "Bravo Song", "Artist b", 210, "b1"))
+    let lists = std.Vec.new()
+    std.Vec.push(mut lists, la)
+    std.Vec.push(mut lists, lb)
+    let merged = interleave_tracks(lists)?
+    let queries = chart_queries_for("IN")?
+    std.sys.Stdio.eprintln("interleaved=${std.Vec.len(merged)} queries(IN)=${std.Vec.len(queries)} first=${queries[0]}")
+}
+
+// ---- tests (mirror tests/feed.test.ts chart cases) ----
+
+test "chart song accepts a normal song" {
+    assert is_chart_song(mk("yt:a", "A Great Song", "Artist a", 210, "a"))
+    assert is_chart_song(mk("yt:a", "Song (Acoustic Cover)", "Artist a", 210, "a"))
+    assert is_chart_song(mk("yt:a", "Song - Live at Wembley", "Artist a", 210, "a"))
+}
+
+test "chart song rejects tracks without a video id" {
+    assert !is_chart_song(mk("yt:a", "A Great Song", "Artist a", 210, ""))
+}
+
+test "chart song duration gates" {
+    assert !is_chart_song(mk("yt:a", "A Great Song", "Artist a", 30, "a"))
+    assert !is_chart_song(mk("yt:a", "A Great Song", "Artist a", 54, "a"))
+    assert is_chart_song(mk("yt:a", "A Great Song", "Artist a", 55, "a"))
+    assert is_chart_song(mk("yt:a", "A Great Song", "Artist a", 720, "a"))
+    assert !is_chart_song(mk("yt:a", "A Great Song", "Artist a", 721, "a"))
+    assert !is_chart_song(mk("yt:a", "A Great Song", "Artist a", 3600, "a"))
+    assert is_chart_song(mk("yt:a", "A Great Song", "Artist a", 0, "a"))
+}
+
+test "chart song rejects non-song titles" {
+    assert !is_chart_song(mk("yt:a", "Song (REACTION)", "Artist a", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "How To Play This Song", "Artist a", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "Best Karaoke Hits", "Artist a", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "Some Movie (Full Movie)", "Artist a", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "Live Stream Radio", "Artist a", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "1 Hour Loop Mix", "Artist a", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "Top 50 Jukebox Nonstop", "Artist a", 210, "a"))
+}
+
+test "word boundaries are respected" {
+    assert is_chart_song(mk("yt:a", "Songs About Reactions", "Artist a", 210, "a"))
+    assert is_chart_song(mk("yt:a", "Antinews Hour Special", "Artist a", 210, "a"))
+}
+
+test "chart song rejects non-artist channels" {
+    assert !is_chart_song(mk("yt:a", "A Great Song", "NDTV News", 210, "a"))
+    assert !is_chart_song(mk("yt:a", "A Great Song", "Some Podcast", 210, "a"))
+}
+
+test "catalog song accepts a song with no video id" {
+    assert is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 261, ""))
+}
+
+test "catalog song duration gates" {
+    assert !is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 0, ""))
+    assert !is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 30, ""))
+    assert !is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 44, ""))
+    assert is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 45, ""))
+    assert is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 900, ""))
+    assert !is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 901, ""))
+    assert !is_catalog_song(mk("saavn:c", "Apna Bana Le", "Arijit Singh", 3600, ""))
+    assert !is_catalog_song(mk("saavn:c", "", "Arijit Singh", 261, ""))
+}
+
+test "catalog song rejects junk titles" {
+    assert !is_catalog_song(mk("saavn:c", "Top 50 Jukebox Nonstop", "Arijit Singh", 261, ""))
+}
+
+test "clean_title strips bracket and suffix noise" {
+    assert clean_title("Song (Official Music Video)")? == "Song"
+    assert clean_title("Song [Official Audio]")? == "Song"
+    assert clean_title("Song (Lyrics)")? == "Song"
+    assert clean_title("Song (HD)")? == "Song"
+    assert clean_title("Song - Official Audio")? == "Song"
+    assert clean_title("Song - Official Music Video")? == "Song"
+    assert clean_title("A Great Song")? == "A Great Song"
+    assert clean_title("Song (Acoustic Cover)")? == "Song (Acoustic Cover)"
+}
+
+test "song_key identifies the same song across uploads" {
+    let a = mk("yt:a1", "Song (Official Music Video)", "Artist a", 210, "a1")
+    let b = mk("yt:a2", "Song", "Artist a", 210, "a2")
+    let c = mk("yt:a3", "Song [Official Audio]", "Artist a", 210, "a3")
+    assert key_of(a)? == key_of(b)?
+    assert key_of(a)? == key_of(c)?
+    assert key_of(a)? == "song|artista"
+    let d = mk("yt:a4", "Song", "Other Artist", 210, "a4")
+    assert key_of(a)? != key_of(d)?
+}
+
+test "interleave round-robins in order" {
+    let la = std.Vec.new()
+    std.Vec.push(mut la, mk("yt:a1", "Alpha One", "Artist a", 210, "a1"))
+    std.Vec.push(mut la, mk("yt:a2", "Alpha Two", "Artist a", 210, "a2"))
+    std.Vec.push(mut la, mk("yt:a3", "Alpha Three", "Artist a", 210, "a3"))
+    let lb = std.Vec.new()
+    std.Vec.push(mut lb, mk("yt:b1", "Bravo One", "Artist b", 210, "b1"))
+    std.Vec.push(mut lb, mk("yt:b2", "Bravo Two", "Artist b", 210, "b2"))
+    let lists = std.Vec.new()
+    std.Vec.push(mut lists, la)
+    std.Vec.push(mut lists, lb)
+    let merged = interleave_tracks(lists)?
+    assert std.Vec.len(merged) == 5
+    assert merged[0].id == "yt:a1"
+    assert merged[1].id == "yt:b1"
+    assert merged[2].id == "yt:a2"
+    assert merged[3].id == "yt:b2"
+    assert merged[4].id == "yt:a3"
+}
+
+test "interleave dedupes by id and by song" {
+    let lx = std.Vec.new()
+    std.Vec.push(mut lx, mk("yt:x", "Song X", "Artist a", 210, "x"))
+    std.Vec.push(mut lx, mk("yt:y", "Song Y", "Artist a", 210, "y"))
+    let ly = std.Vec.new()
+    std.Vec.push(mut ly, mk("yt:x", "Song X", "Artist a", 210, "x"))
+    std.Vec.push(mut ly, mk("yt:z", "Song Z", "Artist a", 210, "z"))
+    let lists = std.Vec.new()
+    std.Vec.push(mut lists, lx)
+    std.Vec.push(mut lists, ly)
+    assert std.Vec.len(interleave_tracks(lists)?) == 3
+    let one = std.Vec.new()
+    std.Vec.push(mut one, mk("yt:one", "Same Song (Official Video)", "Artist a", 210, "one"))
+    let two = std.Vec.new()
+    std.Vec.push(mut two, mk("yt:two", "Same Song", "Artist a", 210, "two"))
+    let lists2 = std.Vec.new()
+    std.Vec.push(mut lists2, one)
+    std.Vec.push(mut lists2, two)
+    assert std.Vec.len(interleave_tracks(lists2)?) == 1
+}
+
+test "interleave handles empty input" {
+    let empty = std.Vec.new()
+    assert std.Vec.len(interleave_tracks(empty)?) == 0
+    let e1 = std.Vec.new()
+    let e2 = std.Vec.new()
+    let lists = std.Vec.new()
+    std.Vec.push(mut lists, e1)
+    std.Vec.push(mut lists, e2)
+    assert std.Vec.len(interleave_tracks(lists)?) == 0
+}
+
+test "regional chart queries" {
+    let india = chart_queries_for("IN")?
+    assert std.Vec.len(india) == 3
+    assert india[0] == "trending songs india"
+    let lower = chart_queries_for("in")?
+    assert lower[0] == "trending songs india"
+    let unknown = chart_queries_for("ZZ")?
+    assert std.Vec.len(unknown) == 3
+    assert unknown[0] == "top hits"
+    let empty = chart_queries_for("")?
+    assert empty[0] == "trending songs india"
+}
+
+test "fuzz: injected junk phrases always reject; clean titles pass" (seed: u64, mut random: std.Tape) {
+    let phrases = not_a_song_phrases()
+    let clean = std.Vec.new()
+    std.Vec.push(mut clean, "A Great Song")
+    std.Vec.push(mut clean, "Melody of Dawn")
+    std.Vec.push(mut clean, "Midnight Drive")
+    std.Vec.push(mut clean, "Golden Hour Jam")
+    let state: u64 = (seed + random.pick(1000000)) % 2147483647 + 1
+    let round: u64 = 0
+    while round < 200 {
+        state = (state * 48271) % 2147483647
+        let pidx = state % std.Vec.len(phrases)
+        let title = "My ${phrases[pidx]} Jam Tonight"
+        assert !is_chart_song(mk("yt:f", title, "Artist f", 210, "f"))
+        state = (state * 48271) % 2147483647
+        let cidx = state % std.Vec.len(clean)
+        assert is_chart_song(mk("yt:c", clean[cidx], "Artist c", 210, "c"))
+        round = round + 1
+    }
+}
