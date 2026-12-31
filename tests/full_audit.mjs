@@ -66,7 +66,28 @@ console.log('\n── 1. Home & charts ─────────────�
 await go('/', 2500);
 await page.waitForTimeout(7000);
 
-await check('Home renders hero', async () => { assert(await page.locator('.hero').isVisible(), 'hero missing'); return 'hero visible'; });
+await check('Home renders compact header by default; hero is opt-in', async () => {
+  assert(await page.locator('.home-top').isVisible(), 'compact header missing');
+  assert((await page.locator('.hero').count()) === 0, 'vinyl hero should be off by default');
+  await page.evaluate(() => {
+    const k = 'vinyl:settings';
+    const st = JSON.parse(localStorage.getItem(k) || '{}');
+    st.showHomeVinyl = true;
+    localStorage.setItem(k, JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(2500);
+  assert(await page.locator('.hero').isVisible(), 'hero missing after enabling showHomeVinyl');
+  await page.evaluate(() => {
+    const k = 'vinyl:settings';
+    const st = JSON.parse(localStorage.getItem(k) || '{}');
+    st.showHomeVinyl = false;
+    localStorage.setItem(k, JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(2500);
+  return 'compact default + hero opt-in';
+});
 await check('No demo content anywhere', async () => {
   const body = (await page.locator('body').innerText()).toLowerCase();
   assert(!body.includes('demo library') && !body.includes('play demo') && !body.includes('mdn web audio'), 'demo text found');
@@ -624,7 +645,9 @@ await check('Crossfade + volume ranges', async () => {
 await check('Direct audio sources configured by default', async () => {
   const flacField = page.locator('.form-field', { hasText: 'Lossless FLAC instances' }).locator('textarea');
   const flacVal = await flacField.inputValue();
-  assert(flacVal.includes('https://'), `Lossless FLAC instances empty: "${flacVal}"`);
+  // Empty is the intended default since the search fix: the old bundled
+  // FLAC addon 404'd, so the direct pool is used unless the user adds one.
+  assert(flacVal === '' || flacVal.includes('https://'), `Lossless FLAC instances malformed: "${flacVal}"`);
   const saavnField = page.locator('.form-field', { hasText: 'JioSaavn instances' }).locator('textarea');
   const val = await saavnField.inputValue();
   assert(val.includes('https://'), `JioSaavn instances empty: "${val}"`);
