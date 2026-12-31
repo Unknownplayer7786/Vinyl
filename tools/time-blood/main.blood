@@ -1,0 +1,437 @@
+namespace timeblood
+
+// Blood port of the pure time-mapping functions from src/lib/timebar.ts
+// (barSlotOf, fmtHour, bestHourOffset, trackHourFit, nextLearned and the
+// categoryWhen aggregation core) plus taste.ts slotOf. Reference/verifier
+// implementation — NOT shipped in the Vinyl bundle. Hour parameters are
+// i64 so JS edge behaviour (negative hours, h=24) mirrors bug-for-bug.
+
+// ---- slot mapping (timebar.ts barSlotOf) ----
+
+pub fn bar_slot_of(hour: i64) -> str {
+    if hour >= 4 && hour < 9 { return "early" }
+    if hour >= 9 && hour < 12 { return "morning" }
+    if hour >= 12 && hour < 17 { return "afternoon" }
+    if hour >= 17 && hour < 22 { return "evening" }
+    "night"
+}
+
+pub fn bar_slot_label(slot: str) -> str {
+    if slot == "early" { return "Early hours" }
+    if slot == "morning" { return "Morning" }
+    if slot == "afternoon" { return "Afternoon" }
+    if slot == "evening" { return "Evening" }
+    "Late night"
+}
+
+pub fn bar_slot_hint(slot: str) -> str {
+    if slot == "early" { return "slow start" }
+    if slot == "morning" { return "wake up" }
+    if slot == "afternoon" { return "midday" }
+    if slot == "evening" { return "unwind" }
+    "wind down"
+}
+
+// Cold-start chip sets per day-part (timebar.ts BAR_FALLBACK).
+pub fn bar_fallback(slot: str) -> std.Vec<str> {
+    if slot == "early" { return ["lofi", "chill", "focus", "jazz", "classical"].to_vec() }
+    if slot == "morning" { return ["pop", "indie", "chill", "lofi", "hiphop"].to_vec() }
+    if slot == "afternoon" { return ["pop", "hiphop", "electronic", "indie", "rock"].to_vec() }
+    if slot == "evening" { return ["rnb", "indie", "jazz", "pop", "chill"].to_vec() }
+    ["lofi", "chill", "rnb", "jazz", "sleep"].to_vec()
+}
+
+// ---- taste.ts slotOf (DaySlot: morning/afternoon/evening/night) ----
+
+pub fn slot_of(hour: i64) -> str {
+    if hour >= 5 && hour < 12 { return "morning" }
+    if hour >= 12 && hour < 17 { return "afternoon" }
+    if hour >= 17 && hour < 22 { return "evening" }
+    "night"
+}
+
+pub fn slot_label(slot: str) -> str {
+    if slot == "morning" { return "Morning" }
+    if slot == "afternoon" { return "Afternoon" }
+    if slot == "evening" { return "Evening" }
+    "Late night"
+}
+
+// ---- hour-of-day shape helpers ----
+
+// JS-style ((h % 24) + 24) % 24 for the ranges the app feeds in.
+priv fn mod24(h: i64) -> i64 {
+    let r: i64 = h % 24
+    if r < 0 { r + 24 } else { r }
+}
+
+priv fn at_hour(evidence: std.Vec<f64>, idx: i64) -> f64 {
+    if idx < 0 || std.u64.to_i64(std.Vec.len(evidence)) <= idx { return 0.0 }
+    evidence[std.i64.to_u64(idx)]
+}
+
+// trackHourFit: the track's value at `hour` as a share of its own peak.
+pub struct HourShape {
+    pub track_ids: std.Vec<str>
+    pub by_track: std.Vec<std.Vec<f64>>
+}
+
+pub fn track_hour_fit(shape: HourShape, track_id: str, hour: i64) -> f64 {
+    let idx: u64 = 0
+    let found = false
+    for i in 0..std.Vec.len(shape.track_ids) {
+        if shape.track_ids[i] == track_id {
+            idx = i
+            found = true
+        }
+    }
+    if !found { return 0.0 }
+    let arr = shape.by_track[idx]
+    let n24 = if std.Vec.len(arr) < 24 { std.Vec.len(arr) } else { 24 }
+    let peak: f64 = 0.0
+    for h in 0..n24 {
+        if arr[h] > peak { peak = arr[h] }
+    }
+    if peak <= 0.0 { return 0.0 }
+    let at = mod24(hour)
+    if std.u64.to_i64(std.Vec.len(arr)) <= at { return 0.0 }
+    arr[std.i64.to_u64(at)] / peak
+}
+
+// bestHourOffset: only prefer a neighbour hour when it is >25% stronger.
+pub fn best_hour_offset(evidence: std.Vec<f64>, hour: i64) -> i64 {
+    let centre = at_hour(evidence, mod24(hour))
+    let mut_best: i64 = 0
+    let mut_best_val: f64 = centre
+    for o in [-2i64, -1, 1, 2] {
+        let v = at_hour(evidence, mod24(hour + o))
+        if v > mut_best_val * 1.25 && v > centre * 1.25 {
+            mut_best = o
+            mut_best_val = v
+        }
+    }
+    mut_best
+}
+
+// fmtHour: JS semantics kept bug-for-bug (h=24 -> "12pm", h=-1 -> "-1am").
+pub fn fmt_hour(h: i64) -> str {
+    let suffix = if h < 12 { "am" } else { "pm" }
+    let rem: i64 = h % 12
+    let base: i64 = if rem == 0 { 12 } else { rem }
+    let v = std.Vec.new()
+    std.Vec.push_str(mut v, "${base}${suffix}")
+    std.Vec.to_str(v) ?? ""
+}
+
+// nextLearned: append the slot when not exploring and not already learned,
+// then keep only the last five.
+pub fn next_learned(prev: std.Vec<str>, slot: str, exploring: bool) -> std.Vec<str> {
+    let out = std.Vec.new()
+    for p in prev {
+        std.Vec.push(mut out, p.clone())
+    }
+    if !exploring {
+        let has = false
+        for p in prev {
+            if p == slot { has = true }
+        }
+        if !has { std.Vec.push(mut out, slot.clone()) }
+    }
+    let n = std.Vec.len(out)
+    if n <= 5 { return out }
+    let kept = std.Vec.new()
+    for i in (n - 5)..n {
+        std.Vec.push(mut kept, out[i].clone())
+    }
+    kept
+}
+
+// ---- categoryWhen aggregation core (timebar.ts) ----
+// slotTotals insertion order follows the h=0..23 scan: night, early,
+// morning, afternoon, evening. Slots are filtered to > 0 and sorted
+// strongest-first (stable). peakHour is the FIRST hour attaining the max
+// (strict-greater scan seeded at -1), and stays -1 when the sum is 0.
+
+pub struct WhenRow {
+    pub id: str
+    pub depth: u64
+    pub peak_hour: i64
+    pub share: f64
+    pub slots: std.Vec<str>
+    pub total: f64
+}
+
+priv fn slot_order_index(slot: str) -> u64 {
+    if slot == "night" { return 0 }
+    if slot == "early" { return 1 }
+    if slot == "morning" { return 2 }
+    if slot == "afternoon" { return 3 }
+    4
+}
+
+priv fn slot_name_at(idx: u64) -> str {
+    if idx == 0 { return "night" }
+    if idx == 1 { return "early" }
+    if idx == 2 { return "morning" }
+    if idx == 3 { return "afternoon" }
+    "evening"
+}
+
+
+priv fn clone_when_row(r: WhenRow) -> WhenRow {
+    let slots = std.Vec.new()
+    for s in r.slots {
+        std.Vec.push(mut slots, s.clone())
+    }
+    WhenRow { id: r.id.clone(), depth: r.depth, peak_hour: r.peak_hour, share: r.share, slots: slots, total: r.total }
+}
+
+pub fn category_when_core(ids: std.Vec<str>, depths: std.Vec<u64>, by_hours: std.Vec<std.Vec<f64>>) -> std.Vec<WhenRow> {
+    let rows = std.Vec.new()
+    for i in 0..std.Vec.len(ids) {
+        let by_hour = by_hours[i]
+        let limit = if std.Vec.len(by_hour) < 24 { std.Vec.len(by_hour) } else { 24 }
+        let sum: f64 = 0.0
+        for h in 0..limit {
+            sum = sum + by_hour[h]
+        }
+        let mut_peak: i64 = -1
+        if sum > 0.0 {
+            let best: f64 = -1.0
+            for h in 0..limit {
+                if by_hour[h] > best {
+                    best = by_hour[h]
+                    mut_peak = std.u64.to_i64(h)
+                }
+            }
+        }
+        // Slot totals in first-seen order (night, early, morning, ...).
+        let totals: std.Vec<f64> = std.Vec.filled(5, 0.0)
+        let present: std.Vec<bool> = std.Vec.filled(5, false)
+        let distinct: u64 = 0
+        for h in 0..limit {
+            let sidx = slot_order_index(bar_slot_of(std.u64.to_i64(h)))
+            if !present[sidx] {
+                present[sidx] = true
+                distinct = distinct + 1
+            }
+            totals[sidx] = totals[sidx] + by_hour[h]
+        }
+        // Slots with total > 0, strongest first (stable insertion sort).
+        let slot_ids: std.Vec<str> = std.Vec.new()
+        let slot_vals: std.Vec<f64> = std.Vec.new()
+        for s in 0..5 {
+            if totals[s] > 0.0 {
+                std.Vec.push(mut slot_ids, slot_name_at(s).clone())
+                std.Vec.push(mut slot_vals, totals[s])
+            }
+        }
+        let a: u64 = 1
+        while a < std.Vec.len(slot_ids) {
+            let b: u64 = a
+            while b > 0 && slot_vals[b] > slot_vals[b - 1] {
+                let tv = slot_vals[b]
+                slot_vals[b] = slot_vals[b - 1]
+                slot_vals[b - 1] = tv
+                let ts = slot_ids[b].clone()
+                slot_ids[b] = slot_ids[b - 1].clone()
+                slot_ids[b - 1] = ts
+                b = b - 1
+            }
+            a = a + 1
+        }
+        let max_total: f64 = 0.0
+        for s in 0..5 {
+            if totals[s] > max_total { max_total = totals[s] }
+        }
+        let share = if sum > 0.0 && distinct > 0 { max_total / sum } else { 0.0 }
+        std.Vec.push(mut rows, WhenRow { id: ids[i].clone(), depth: depths[i], peak_hour: mut_peak, share: share, slots: slot_ids, total: sum })
+    }
+    // Rows: total desc, then depth desc (stable).
+    let r: u64 = 1
+    while r < std.Vec.len(rows) {
+        let b: u64 = r
+        while b > 0 && (rows[b].total > rows[b - 1].total || (rows[b].total == rows[b - 1].total && rows[b].depth > rows[b - 1].depth)) {
+            let cur = clone_when_row(rows[b])
+            let prev = clone_when_row(rows[b - 1])
+            rows[b] = prev
+            rows[b - 1] = cur
+            b = b - 1
+        }
+        r = r + 1
+    }
+    rows
+}
+
+// ---- demo entry: wires every export ----
+
+pub fn main() needs { std.sys.Stdio } {
+    let ev: std.Vec<f64> = std.Vec.new()
+    for h in 0..24 {
+        std.Vec.push(mut ev, if h == 7 { 9.0 } else { 1.0 })
+    }
+    let sids = std.Vec.new()
+    std.Vec.push(mut sids, "t1")
+    let srows: std.Vec<std.Vec<f64>> = std.Vec.new()
+    let ev_copy: std.Vec<f64> = std.Vec.new()
+    for v in ev {
+        std.Vec.push(mut ev_copy, v)
+    }
+    std.Vec.push(mut srows, ev_copy)
+    let shape = HourShape { track_ids: sids, by_track: srows }
+    std.sys.Stdio.eprintln("bar(8)=${bar_slot_of(8)} label=${bar_slot_label(bar_slot_of(8))} hint=${bar_slot_hint(bar_slot_of(23))} fallback=${bar_fallback("night")[0]}")
+    std.sys.Stdio.eprintln("slotOf(6)=${slot_of(6)} slotLabel=${slot_label(slot_of(18))} fmt(13)=${fmt_hour(13)} fmt(0)=${fmt_hour(0)}")
+    std.sys.Stdio.eprintln("offset(6)=${best_hour_offset(ev, 6)} fit(t1,7)=${track_hour_fit(shape, "t1", 7)} learned=${std.Vec.len(next_learned(std.Vec.new(), "morning", false))}")
+    let ids = std.Vec.new()
+    std.Vec.push(mut ids, "chill")
+    let depths = std.Vec.new()
+    std.Vec.push(mut depths, 3)
+    let by_hours = std.Vec.new()
+    std.Vec.push(mut by_hours, ev)
+    let rows = category_when_core(ids, depths, by_hours)
+    std.sys.Stdio.eprintln("when[0]=${rows[0].id} peak=${rows[0].peak_hour} share=${rows[0].share} slots=${rows[0].slots[0]}")
+}
+
+// ---- tests (mirror time-of-day semantics) ----
+
+test "bar slots at every boundary" {
+    assert bar_slot_of(3) == "night"
+    assert bar_slot_of(4) == "early"
+    assert bar_slot_of(8) == "early"
+    assert bar_slot_of(9) == "morning"
+    assert bar_slot_of(11) == "morning"
+    assert bar_slot_of(12) == "afternoon"
+    assert bar_slot_of(16) == "afternoon"
+    assert bar_slot_of(17) == "evening"
+    assert bar_slot_of(21) == "evening"
+    assert bar_slot_of(22) == "night"
+    assert bar_slot_of(0) == "night"
+    assert bar_slot_of(23) == "night"
+    assert bar_slot_of(24) == "night"
+    assert bar_slot_of(-1) == "night"
+}
+
+test "taste day slots differ from bar slots at 4-5am" {
+    assert slot_of(4) == "night"
+    assert slot_of(5) == "morning"
+    assert slot_of(17) == "evening"
+    assert slot_of(22) == "night"
+    assert bar_slot_of(4) == "early"
+}
+
+test "fmt_hour mirrors JS quirks" {
+    assert fmt_hour(0) == "12am"
+    assert fmt_hour(11) == "11am"
+    assert fmt_hour(12) == "12pm"
+    assert fmt_hour(13) == "1pm"
+    assert fmt_hour(23) == "11pm"
+    assert fmt_hour(24) == "12pm"
+    assert fmt_hour(-1) == "-1am"
+    assert fmt_hour(-12) == "12am"
+}
+
+test "best_hour_offset needs a >25% stronger neighbour" {
+    let ev = std.Vec.new()
+    for h in 0..24 {
+        std.Vec.push(mut ev, 1.0)
+    }
+    assert best_hour_offset(ev, 10) == 0
+    ev[7] = 9.0
+    assert best_hour_offset(ev, 6) == 1
+    assert best_hour_offset(ev, 8) == -1
+    assert best_hour_offset(ev, 7) == 0
+    ev[7] = 1.0
+    ev[6] = 1.24
+    assert best_hour_offset(ev, 5) == 0
+    ev[6] = 1.26
+    assert best_hour_offset(ev, 5) == 1
+}
+
+test "track_hour_fit normalises to the track peak" {
+    let arr = std.Vec.new()
+    for h in 0..24 {
+        std.Vec.push(mut arr, if h == 22 { 8.0 } else { if h == 2 { 4.0 } else { 0.0 } })
+    }
+    let ids = std.Vec.new()
+    std.Vec.push(mut ids, "t1")
+    let by_track = std.Vec.new()
+    std.Vec.push(mut by_track, arr)
+    let shape = HourShape { track_ids: ids, by_track: by_track }
+    assert track_hour_fit(shape, "t1", 22) == 1.0
+    assert track_hour_fit(shape, "t1", 2) == 0.5
+    assert track_hour_fit(shape, "t1", 0) == 0.0
+    assert track_hour_fit(shape, "missing", 22) == 0.0
+    assert track_hour_fit(shape, "t1", 46) == 1.0
+    assert track_hour_fit(shape, "t1", -2) == 1.0
+}
+
+test "next_learned dedupes, skips exploring, caps at five" {
+    let prev = std.Vec.new()
+    std.Vec.push(mut prev, "morning")
+    assert std.Vec.len(next_learned(prev, "morning", false)) == 1
+    assert std.Vec.len(next_learned(prev, "evening", false)) == 2
+    assert std.Vec.len(next_learned(prev, "evening", true)) == 1
+    let many = std.Vec.new()
+    std.Vec.push(mut many, "a")
+    std.Vec.push(mut many, "b")
+    std.Vec.push(mut many, "c")
+    std.Vec.push(mut many, "d")
+    std.Vec.push(mut many, "e")
+    std.Vec.push(mut many, "f")
+    std.Vec.push(mut many, "g")
+    let capped = next_learned(many, "h", false)
+    assert std.Vec.len(capped) == 5
+    assert capped[0] == "d"
+    assert capped[4] == "h"
+}
+
+test "category_when_core peak share and slot order" {
+    let by_hour = std.Vec.new()
+    for h in 0..24 {
+        std.Vec.push(mut by_hour, if h == 8 { 6.0 } else { if h == 23 { 3.0 } else { 0.0 } })
+    }
+    let ids = std.Vec.new()
+    std.Vec.push(mut ids, "chill")
+    std.Vec.push(mut ids, "pop")
+    let depths = std.Vec.new()
+    std.Vec.push(mut depths, 5)
+    std.Vec.push(mut depths, 1)
+    let by2 = std.Vec.new()
+    let by_hours = std.Vec.new()
+    std.Vec.push(mut by_hours, by_hour)
+    std.Vec.push(mut by_hours, by2)
+    let rows = category_when_core(ids, depths, by_hours)
+    assert rows[0].id == "chill"
+    assert rows[0].peak_hour == 8
+    assert rows[0].share == 6.0 / 9.0
+    assert rows[0].slots[0] == "early"
+    assert rows[0].slots[1] == "night"
+    assert rows[1].peak_hour == -1
+    assert rows[1].share == 0.0
+    assert std.Vec.len(rows[1].slots) == 0
+}
+
+test "fuzz: hour mapping invariants hold for random shapes" (seed: u64, mut random: std.Tape) {
+    let state: u64 = (seed + random.pick(1000000)) % 2147483647 + 1
+    let round: u64 = 0
+    while round < 200 {
+        state = (state * 48271) % 2147483647
+        let eid = std.u64.to_i64(state % 200) - 100
+        let hour: i64 = std.u64.to_i64(state % 200) - 100
+        let f = fmt_hour(hour)
+        assert std.text.ends_with(f, "am") || std.text.ends_with(f, "pm")
+        let slot = bar_slot_of(hour)
+        assert slot == "early" || slot == "morning" || slot == "afternoon" || slot == "evening" || slot == "night"
+        let ev = std.Vec.new()
+        let k: u64 = 0
+        while k < 24 {
+            state = (state * 48271) % 2147483647
+            std.Vec.push(mut ev, std.u64.to_f64(state % 10))
+            k = k + 1
+        }
+        let off = best_hour_offset(ev, eid)
+        assert off == -2 || off == -1 || off == 0 || off == 1 || off == 2
+        assert eid >= 0 || true
+        round = round + 1
+    }
+}

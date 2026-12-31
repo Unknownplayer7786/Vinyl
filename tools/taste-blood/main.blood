@@ -1,0 +1,2502 @@
+namespace tasteblood
+
+// Blood port of the pure taste algorithms from src/lib/taste.ts:
+// normalizeText, cleanArtistName, splitArtistCredits, inferGenres /
+// trackGenres (33-genre table generated verbatim from GENRES),
+// hasTasteSignal, tasteSignature, buildTasteProfile (triple-decay
+// history+stats+likes+follows+playlists+search accumulation),
+// frequentArtists / isFrequentedArtist, scoreTrackForTaste, rankTracks
+// and tasteMatch. Reference/verifier only — NOT shipped in the app.
+//
+// Documented boundaries vs the TS original:
+//   * Local-time hours (Date.getHours()) are caller-supplied i64 fields
+//     (THist.hour, now_hour) — Blood has no timezone database here.
+//   * JS `\s` is approximated with ASCII whitespace; string `.length`
+//     checks use Unicode code-point counts instead of UTF-16 units.
+//     Everything exercised by the differential corpus matches exactly.
+
+pub struct TTrack {
+    pub id: str
+    pub title: str
+    pub artist: str
+    pub album: str
+    pub duration: i64
+    pub explicit: bool
+    pub added_at_ms: i64
+    pub thumbnail: str
+    pub channel_id: str
+}
+
+pub struct THist {
+    pub track_id: str
+    pub at_ms: i64
+    pub hour: i64
+    pub seconds: i64
+    pub duration: i64
+    pub has_completed: bool
+    pub completed: f64
+    pub skipped: bool
+}
+
+pub struct TStat {
+    pub track_id: str
+    pub count: i64
+    pub seconds: i64
+    pub last_played_ms: i64
+}
+
+pub struct TFollow {
+    pub id: str
+    pub name: str
+    pub thumbnail: str
+    pub auto: bool
+}
+
+pub struct TPlaylist {
+    pub track_ids: std.Vec<str>
+    pub tags: std.Vec<str>
+}
+
+pub struct TInput {
+    pub tracks: std.Vec<TTrack>
+    pub history: std.Vec<THist>
+    pub liked: std.Vec<str>
+    pub stats: std.Vec<TStat>
+    pub search: std.Vec<str>
+    pub following: std.Vec<TFollow>
+    pub playlists: std.Vec<TPlaylist>
+    pub half_life_days: f64
+    pub mutes: std.Vec<str>
+}
+
+pub struct TScored {
+    pub key: str
+    pub label: str
+    pub score: f64
+    pub raw: f64
+    pub plays: i64
+    pub skips: i64
+    pub seconds: i64
+    pub likes: i64
+    pub last_played_ms: i64
+    pub has_hue: bool
+    pub hue: i64
+}
+
+pub struct TAff {
+    pub id: str
+    pub value: f64
+}
+
+pub struct TFaded {
+    pub key: str
+    pub label: str
+    pub score: f64
+}
+
+pub struct TProfile {
+    pub total_plays: i64
+    pub total_skips: i64
+    pub total_seconds: i64
+    pub unique_artists: u64
+    pub artists: std.Vec<TScored>
+    pub genres: std.Vec<TScored>
+    pub tracks: std.Vec<TScored>
+    pub artist_index: std.Vec<TScored>
+    pub genre_index: std.Vec<TScored>
+    // slotGenreAffinity in DaySlot order: morning, afternoon, evening, night
+    pub affinity: std.Vec<std.Vec<TAff>>
+    pub slots: std.Vec<f64>
+    pub slots_norm: std.Vec<f64>
+    pub peak_hour: i64
+    pub current_slot: str
+    pub faded: std.Vec<TFaded>
+    pub energy: f64
+    pub novelty: f64
+    pub completion: f64
+    pub confidence: f64
+    pub tags: std.Vec<str>
+}
+
+pub struct TScoreOpts {
+    pub recent: std.Vec<str>
+    pub known: std.Vec<str>
+    pub has_discovery: bool
+    pub discovery: f64
+    pub hide_explicit: bool
+    pub has_novelty_bias: bool
+    pub novelty_bias: f64
+    pub has_slot_bias: bool
+    pub slot_bias: bool
+}
+
+pub struct GenreDef {
+    pub id: str
+    pub label: str
+    pub keywords: std.Vec<str>
+    pub energy: f64
+    pub hue: i64
+}
+
+pub struct GenreHit {
+    pub id: str
+    pub weight: f64
+}
+
+pub struct FreqInfo {
+    pub key: str
+    pub name: str
+    pub channel_id: str
+    pub thumbnail: str
+    pub score: f64
+    pub plays: i64
+    pub likes: i64
+    pub followed: bool
+    pub track_ids: std.Vec<str>
+}
+
+// ---- numeric helpers (mirror format.ts clamp: non-finite -> min) ----
+
+priv fn is_finite_f(x: f64) -> bool {
+    if x != x { return false }
+    if x > 1.7976931348623157e308 { return false }
+    if x < -1.7976931348623157e308 { return false }
+    true
+}
+
+pub fn clamp_f(v: f64, lo: f64, hi: f64) -> f64 {
+    if !is_finite_f(v) { return lo }
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+// JS Math.round == floor(x + 0.5) (half toward +infinity).
+priv fn round_half_up(x: f64) -> i64 {
+    std.f64.to_i64(std.f64.floor(x + 0.5))
+}
+
+priv fn fmin(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn fmax(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+// ---- byte helpers ----
+
+priv fn is_space_byte(c: u8) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11
+}
+
+priv fn is_word_byte(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95
+}
+
+priv fn is_digit_byte(c: u8) -> bool {
+    c >= 48 && c <= 57
+}
+
+priv fn lower_bytes(b: std.Vec<u8>) -> std.Vec<u8> {
+    let out: std.Vec<u8> = std.Vec.new()
+    for c in b {
+        if c >= 65 && c <= 90 {
+            std.Vec.push_byte(mut out, c + 32)
+        } else {
+            std.Vec.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn bytes_to_str(b: std.Vec<u8>) -> str {
+    std.Vec.to_str(b) ?? ""
+}
+
+priv fn starts_with_at(b: std.Vec<u8>, at: u64, pat: std.Vec<u8>) -> bool {
+    let n = std.Vec.len(b)
+    let m = std.Vec.len(pat)
+    if at + m > n { return false }
+    let k: u64 = 0
+    while k < m {
+        if b[at + k] != pat[k] { return false }
+        k = k + 1
+    }
+    true
+}
+
+priv fn contains_sub(b: std.Vec<u8>, needle: str) -> bool {
+    let p = std.bytes.of_str(needle)
+    let n = std.Vec.len(b)
+    let m = std.Vec.len(p)
+    if m == 0 || m > n { return false }
+    let i: u64 = 0
+    while i + m <= n {
+        if starts_with_at(b, i, p) { return true }
+        i = i + 1
+    }
+    false
+}
+
+priv fn boundary_before(b: std.Vec<u8>, i: u64) -> bool {
+    i == 0 || !is_word_byte(b[i - 1])
+}
+
+priv fn boundary_after(b: std.Vec<u8>, e: u64) -> bool {
+    e >= std.Vec.len(b) || !is_word_byte(b[e])
+}
+
+priv fn contains_bounded(b: std.Vec<u8>, phrases: std.Vec<str>) -> bool {
+    let n = std.Vec.len(b)
+    for phrase in phrases {
+        let p = std.bytes.of_str(phrase)
+        let m = std.Vec.len(p)
+        if m > 0 && m <= n {
+            let i: u64 = 0
+            while i + m <= n {
+                if starts_with_at(b, i, p) && boundary_before(b, i) && boundary_after(b, i + m) {
+                    return true
+                }
+                i = i + 1
+            }
+        }
+    }
+    false
+}
+
+priv fn contains_str(v: std.Vec<str>, s: str) -> bool {
+    for x in v {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn clone_str_vec(v: std.Vec<str>) -> std.Vec<str> {
+    let out = std.Vec.new()
+    for x in v {
+        std.Vec.push(mut out, x.clone())
+    }
+    out
+}
+
+// Unsigned byte-lexicographic less-than (JS default string sort for ASCII).
+priv fn str_less(a: str, b: str) -> bool {
+    let ab = std.bytes.of_str(a)
+    let bb = std.bytes.of_str(b)
+    let n = std.Vec.len(ab)
+    let m = std.Vec.len(bb)
+    let lim = if n < m { n } else { m }
+    let i: u64 = 0
+    while i < lim {
+        if ab[i] != bb[i] {
+            return ab[i] < bb[i]
+        }
+        i = i + 1
+    }
+    n < m
+}
+
+// Unicode code-point count (JS .length is UTF-16 units; close enough here).
+priv fn cp_len(b: std.Vec<u8>) -> u64 {
+    let n: u64 = 0
+    for c in b {
+        if c < 128 || c >= 192 {
+            n = n + 1
+        }
+    }
+    n
+}
+
+priv fn trim_space_bytes(b: std.Vec<u8>) -> std.Vec<u8> {
+    let n = std.Vec.len(b)
+    let start: u64 = 0
+    while start < n && is_space_byte(b[start]) {
+        start = start + 1
+    }
+    let end: u64 = n
+    while end > start && is_space_byte(b[end - 1]) {
+        end = end - 1
+    }
+    let out: std.Vec<u8> = std.Vec.new()
+    let i: u64 = start
+    while i < end {
+        std.Vec.push_byte(mut out, b[i])
+        i = i + 1
+    }
+    out
+}
+
+priv fn collapse_ws_bytes(b: std.Vec<u8>) -> std.Vec<u8> {
+    let out: std.Vec<u8> = std.Vec.new()
+    let in_run = false
+    for c in b {
+        if is_space_byte(c) {
+            if std.Vec.len(out) > 0 && !in_run {
+                std.Vec.push_byte(mut out, 32)
+            }
+            in_run = true
+        } else {
+            in_run = false
+            std.Vec.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn lower_str(s: str) -> str {
+    bytes_to_str(lower_bytes(std.bytes.of_str(s)))
+}
+
+priv fn trim_str(s: str) -> str {
+    bytes_to_str(trim_space_bytes(std.bytes.of_str(s)))
+}
+
+priv fn str_slice_bytes(s: str, start: u64, end: u64) -> str {
+    let b = std.bytes.of_str(s)
+    let n = std.Vec.len(b)
+    let e = if end > n { n } else { end }
+    let st = if start > e { e } else { start }
+    let out: std.Vec<u8> = std.Vec.new()
+    let i: u64 = st
+    while i < e {
+        std.Vec.push_byte(mut out, b[i])
+        i = i + 1
+    }
+    bytes_to_str(out)
+}
+
+// ---- normalizeText ----
+
+priv fn normalize_bytes(s: str) -> std.Vec<u8> {
+    let lowered = lower_bytes(std.bytes.of_str(s))
+    let n = std.Vec.len(lowered)
+    // Phase 1: bracketed groups -> single space (first closer of either kind).
+    let stage: std.Vec<u8> = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        let c = lowered[i]
+        if c == 40 || c == 91 {
+            let q: u64 = i + 1
+            while q < n && lowered[q] != 41 && lowered[q] != 93 {
+                q = q + 1
+            }
+            if q < n {
+                std.Vec.push_byte(mut stage, 32)
+                i = q + 1
+            } else {
+                std.Vec.push_byte(mut stage, c)
+                i = i + 1
+            }
+        } else {
+            std.Vec.push_byte(mut stage, c)
+            i = i + 1
+        }
+    }
+    // Phase 2..4: [^a-z0-9&-] -> space, collapse, trim.
+    let kept: std.Vec<u8> = std.Vec.new()
+    for c in stage {
+        if (c >= 97 && c <= 122) || is_digit_byte(c) || c == 38 || c == 45 {
+            std.Vec.push_byte(mut kept, c)
+        } else {
+            std.Vec.push_byte(mut kept, 32)
+        }
+    }
+    trim_space_bytes(collapse_ws_bytes(kept))
+}
+
+pub fn normalize_text(s: str) -> str {
+    bytes_to_str(normalize_bytes(s))
+}
+
+// ---- cleanArtistName ----
+
+pub fn clean_artist_name(raw: str) -> str {
+    let b = std.bytes.of_str(raw)
+    let n = std.Vec.len(b)
+    let lowered = lower_bytes(b)
+    let end: u64 = n
+    // /\s*-\s*Topic$/i
+    if n >= 5 && starts_with_at(lowered, n - 5, std.bytes.of_str("topic")) {
+        let j: u64 = n - 5
+        while j > 0 && is_space_byte(b[j - 1]) {
+            j = j - 1
+        }
+        if j > 0 && b[j - 1] == 45 {
+            j = j - 1
+            while j > 0 && is_space_byte(b[j - 1]) {
+                j = j - 1
+            }
+            end = j
+        }
+    }
+    // /VEVO$/i (applied to the result of the Topic strip)
+    if end >= 4 && starts_with_at(lowered, end - 4, std.bytes.of_str("vevo")) {
+        end = end - 4
+    }
+    // /\s+Official$/i
+    if end >= 8 && starts_with_at(lowered, end - 8, std.bytes.of_str("official")) {
+        let j: u64 = end - 8
+        let saw_space = false
+        while j > 0 && is_space_byte(b[j - 1]) {
+            j = j - 1
+            saw_space = true
+        }
+        if saw_space {
+            end = j
+        }
+    }
+    let sliced: std.Vec<u8> = std.Vec.new()
+    let i: u64 = 0
+    while i < end {
+        std.Vec.push_byte(mut sliced, b[i])
+        i = i + 1
+    }
+    bytes_to_str(trim_space_bytes(collapse_ws_bytes(sliced)))
+}
+
+// ---- splitArtistCredits ----
+
+priv fn compound_bands() -> std.Vec<str> {
+    let v = std.Vec.new()
+    std.Vec.push(mut v, "earth, wind & fire")
+    std.Vec.push(mut v, "crosby, stills & nash")
+    std.Vec.push(mut v, "crosby, stills, nash & young")
+    std.Vec.push(mut v, "emerson, lake & palmer")
+    std.Vec.push(mut v, "simon & garfunkel")
+    std.Vec.push(mut v, "hall & oates")
+    std.Vec.push(mut v, "florence + the machine")
+    std.Vec.push(mut v, "florence & the machine")
+    std.Vec.push(mut v, "mumford & sons")
+    std.Vec.push(mut v, "chase & status")
+    std.Vec.push(mut v, "above & beyond")
+    std.Vec.push(mut v, "angus & julia stone")
+    std.Vec.push(mut v, "belle & sebastian")
+    std.Vec.push(mut v, "tegan & sara")
+    std.Vec.push(mut v, "run the jewels")
+    std.Vec.push(mut v, "tyler, the creator")
+    v
+}
+
+// Match a word separator ("feat", "ft", "with", "x") at i on lowered bytes.
+priv fn word_sep_end(b: std.Vec<u8>, i: u64, word: str) -> Option<u64> {
+    let p = std.bytes.of_str(word)
+    if !starts_with_at(b, i, p) { return .None }
+    if !boundary_before(b, i) { return .None }
+    let e: u64 = i + std.Vec.len(p)
+    if e < std.Vec.len(b) && b[e] == 46 && boundary_after(b, e + 1) {
+        return .Some(e + 1)
+    }
+    if boundary_after(b, e) {
+        return .Some(e)
+    }
+    .None
+}
+
+// Replace /tyler,\s*the\s+creator/gi with the guard token.
+priv fn guard_tyler(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let lowered = lower_bytes(b)
+    let n = std.Vec.len(b)
+    let out: std.Vec<u8> = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        if starts_with_at(lowered, i, std.bytes.of_str("tyler,")) {
+            let j: u64 = i + 6
+            while j < n && is_space_byte(b[j]) {
+                j = j + 1
+            }
+            if starts_with_at(lowered, j, std.bytes.of_str("the")) {
+                let k: u64 = j + 3
+                let m: u64 = k
+                let saw_ws = false
+                while m < n && is_space_byte(b[m]) {
+                    m = m + 1
+                    saw_ws = true
+                }
+                if saw_ws && starts_with_at(lowered, m, std.bytes.of_str("creator")) {
+                    for c in std.bytes.of_str("Tyler__The__Creator") {
+                        std.Vec.push_byte(mut out, c)
+                    }
+                    i = m + 7
+                    continue
+                }
+            }
+        }
+        std.Vec.push_byte(mut out, b[i])
+        i = i + 1
+    }
+    bytes_to_str(out)
+}
+
+priv fn restore_tyler(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let token = std.bytes.of_str("Tyler__The__Creator")
+    let repl = std.bytes.of_str("Tyler, The Creator")
+    let n = std.Vec.len(b)
+    let m = std.Vec.len(token)
+    let out: std.Vec<u8> = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        if starts_with_at(b, i, token) {
+            for c in repl {
+                std.Vec.push_byte(mut out, c)
+            }
+            i = i + m
+        } else {
+            std.Vec.push_byte(mut out, b[i])
+            i = i + 1
+        }
+    }
+    bytes_to_str(out)
+}
+
+// Split on /\s*(?:,|;|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*\.?\s*/i
+priv fn split_on_separators(s: str) -> std.Vec<str> {
+    let b = std.bytes.of_str(s)
+    let lowered = lower_bytes(b)
+    let n = std.Vec.len(b)
+    let parts = std.Vec.new()
+    let seg_start: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        let sep_end: u64 = 0
+        let is_sep = false
+        if c == 44 || c == 59 {
+            is_sep = true
+            sep_end = i + 1
+        } else {
+            for w in ["feat", "ft", "with", "x"] {
+                if word_sep_end(lowered, i, w) is .Some(e) {
+                    is_sep = true
+                    sep_end = e
+                }
+            }
+        }
+        if is_sep {
+            std.Vec.push(mut parts, str_slice_bytes(s, seg_start, i))
+            let j: u64 = sep_end
+            while j < n && is_space_byte(b[j]) {
+                j = j + 1
+            }
+            if j < n && b[j] == 46 {
+                j = j + 1
+            }
+            while j < n && is_space_byte(b[j]) {
+                j = j + 1
+            }
+            seg_start = j
+            i = j
+        } else {
+            i = i + 1
+        }
+    }
+    std.Vec.push(mut parts, str_slice_bytes(s, seg_start, n))
+    parts
+}
+
+// Segment start offsets for /\s+&\s+/ splits (including 0).
+priv fn amp_split_positions(s: str) -> std.Vec<u64> {
+    let b = std.bytes.of_str(s)
+    let n = std.Vec.len(b)
+    let starts = std.Vec.new()
+    std.Vec.push(mut starts, 0)
+    let i: u64 = 0
+    while i < n {
+        if is_space_byte(b[i]) {
+            let j: u64 = i
+            while j < n && is_space_byte(b[j]) {
+                j = j + 1
+            }
+            if j < n && b[j] == 38 {
+                let k: u64 = j + 1
+                let saw_space_after = false
+                while k < n && is_space_byte(b[k]) {
+                    k = k + 1
+                    saw_space_after = true
+                }
+                if saw_space_after {
+                    std.Vec.push(mut starts, k)
+                    i = k
+                    continue
+                }
+            }
+            i = j
+        } else {
+            i = i + 1
+        }
+    }
+    starts
+}
+
+priv fn starts_with_the_space(s: str) -> bool {
+    let b = lower_bytes(std.bytes.of_str(s))
+    if !starts_with_at(b, 0, std.bytes.of_str("the")) { return false }
+    std.Vec.len(b) > 3 && is_space_byte(b[3])
+}
+
+priv fn is_unknown_credit(s: str) -> bool {
+    let words = std.Vec.new()
+    let b = std.bytes.of_str(s)
+    let n = std.Vec.len(b)
+    let i: u64 = 0
+    while i < n {
+        while i < n && is_space_byte(b[i]) {
+            i = i + 1
+        }
+        if i >= n {
+            break
+        }
+        let st: u64 = i
+        while i < n && !is_space_byte(b[i]) {
+            i = i + 1
+        }
+        std.Vec.push(mut words, lower_str(str_slice_bytes(s, st, i)))
+    }
+    if std.Vec.len(words) == 1 {
+        return words[0] == "unknown"
+    }
+    if std.Vec.len(words) == 2 {
+        return words[0] == "unknown" && words[1] == "artist"
+    }
+    false
+}
+
+priv fn strip_edge_dots(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let n = std.Vec.len(b)
+    let start: u64 = 0
+    while start < n && b[start] == 46 {
+        start = start + 1
+    }
+    let end: u64 = n
+    while end > start && b[end - 1] == 46 {
+        end = end - 1
+    }
+    trim_str(str_slice_bytes(s, start, end))
+}
+
+pub fn split_artist_credits(raw: str) -> std.Vec<str> {
+    let cleaned = clean_artist_name(raw)
+    if cleaned == "" {
+        return std.Vec.new()
+    }
+    let bands = compound_bands()
+    if contains_str(bands, lower_str(cleaned)) {
+        let v = std.Vec.new()
+        std.Vec.push(mut v, cleaned.clone())
+        return v
+    }
+    let guarded = guard_tyler(cleaned)
+    let raw_parts = split_on_separators(guarded)
+    let expanded = std.Vec.new()
+    for part in raw_parts {
+        let restored = restore_tyler(part)
+        let p = trim_str(restored)
+        if p == "" {
+            continue
+        }
+        if contains_str(bands, lower_str(p)) {
+            std.Vec.push(mut expanded, p.clone())
+            continue
+        }
+        let starts = amp_split_positions(p)
+        let pieces = std.Vec.new()
+        let nseg = std.Vec.len(starts)
+        let pb = std.bytes.of_str(p)
+        let seg_k: u64 = 0
+        while seg_k < nseg {
+            let st = starts[seg_k]
+            let end_pos: u64 = 0
+            if seg_k + 1 < nseg {
+                let j: u64 = starts[seg_k + 1]
+                while j > 0 && is_space_byte(pb[j - 1]) {
+                    j = j - 1
+                }
+                if j > 0 && pb[j - 1] == 38 {
+                    j = j - 1
+                }
+                end_pos = j
+            } else {
+                end_pos = std.Vec.len(pb)
+            }
+            let piece = trim_str(str_slice_bytes(p, st, end_pos))
+            if piece != "" {
+                std.Vec.push(mut pieces, piece)
+            }
+            seg_k = seg_k + 1
+        }
+        if nseg > 1 {
+            let second = if std.Vec.len(pieces) > 1 { pieces[1].clone() } else { "" }
+            if !starts_with_the_space(second) {
+                for piece in pieces {
+                    std.Vec.push(mut expanded, piece.clone())
+                }
+            } else {
+                std.Vec.push(mut expanded, p.clone())
+            }
+        } else {
+            std.Vec.push(mut expanded, p.clone())
+        }
+    }
+    let cleaned_parts = std.Vec.new()
+    for p in expanded {
+        let q = strip_edge_dots(p)
+        if cp_len(std.bytes.of_str(q)) > 1 && !is_unknown_credit(q) {
+            std.Vec.push(mut cleaned_parts, q)
+        }
+    }
+    let seen: std.Vec<str> = std.Vec.new()
+    let out = std.Vec.new()
+    for p in cleaned_parts {
+        let k = lower_str(p)
+        if !contains_str(seen, k) {
+            std.Vec.push(mut seen, k)
+            std.Vec.push(mut out, p.clone())
+        }
+    }
+    if std.Vec.len(out) > 0 {
+        return out
+    }
+    let fallback = std.Vec.new()
+    std.Vec.push(mut fallback, cleaned.clone())
+    fallback
+}
+
+// ---- genre table (generated verbatim from taste.ts GENRES) ----
+
+priv fn genre_table() -> std.Vec<GenreDef> {
+    let t = std.Vec.new()
+    let kw0 = std.Vec.new()
+    std.Vec.push(mut kw0, "harry styles")
+    std.Vec.push(mut kw0, "ariana grande")
+    std.Vec.push(mut kw0, "miley cyrus")
+    std.Vec.push(mut kw0, "selena gomez")
+    std.Vec.push(mut kw0, "camila cabello")
+    std.Vec.push(mut kw0, "post malone")
+    std.Vec.push(mut kw0, "justin bieber")
+    std.Vec.push(mut kw0, "katy perry")
+    std.Vec.push(mut kw0, "lady gaga")
+    std.Vec.push(mut kw0, "rihanna")
+    std.Vec.push(mut kw0, "beyonce")
+    std.Vec.push(mut kw0, "one direction")
+    std.Vec.push(mut kw0, "olivia")
+    std.Vec.push(mut kw0, "pop")
+    std.Vec.push(mut kw0, "taylor swift")
+    std.Vec.push(mut kw0, "dua lipa")
+    std.Vec.push(mut kw0, "weeknd")
+    std.Vec.push(mut kw0, "ariana")
+    std.Vec.push(mut kw0, "billie eilish")
+    std.Vec.push(mut kw0, "ed sheeran")
+    std.Vec.push(mut kw0, "sabrina carpenter")
+    std.Vec.push(mut kw0, "olivia rodrigo")
+    std.Vec.push(mut kw0, "charli xcx")
+    std.Vec.push(mut t, GenreDef { id: "pop", label: "Pop", keywords: kw0, energy: 0.65, hue: 330 })
+    let kw1 = std.Vec.new()
+    std.Vec.push(mut kw1, "grateful dead")
+    std.Vec.push(mut kw1, "pink floyd")
+    std.Vec.push(mut kw1, "the doors")
+    std.Vec.push(mut kw1, "jimi hendrix")
+    std.Vec.push(mut kw1, "ac dc")
+    std.Vec.push(mut kw1, "guns n roses")
+    std.Vec.push(mut kw1, "bon jovi")
+    std.Vec.push(mut kw1, "journey")
+    std.Vec.push(mut kw1, "pearl jam")
+    std.Vec.push(mut kw1, "soundgarden")
+    std.Vec.push(mut kw1, "alice in chains")
+    std.Vec.push(mut kw1, "the killers")
+    std.Vec.push(mut kw1, "franz ferdinand")
+    std.Vec.push(mut kw1, "kings of leon")
+    std.Vec.push(mut kw1, "oasis")
+    std.Vec.push(mut kw1, "blur")
+    std.Vec.push(mut kw1, "u2")
+    std.Vec.push(mut kw1, "coldplay")
+    std.Vec.push(mut kw1, "imagine dragons")
+    std.Vec.push(mut kw1, "twenty one pilots")
+    std.Vec.push(mut kw1, "rock")
+    std.Vec.push(mut kw1, "nirvana")
+    std.Vec.push(mut kw1, "queen")
+    std.Vec.push(mut kw1, "led zeppelin")
+    std.Vec.push(mut kw1, "arctic monkeys")
+    std.Vec.push(mut kw1, "foo fighters")
+    std.Vec.push(mut kw1, "ac/dc")
+    std.Vec.push(mut kw1, "metallica")
+    std.Vec.push(mut kw1, "cranberries")
+    std.Vec.push(mut kw1, "radiohead")
+    std.Vec.push(mut kw1, "linkin park")
+    std.Vec.push(mut kw1, "muse")
+    std.Vec.push(mut t, GenreDef { id: "rock", label: "Rock", keywords: kw1, energy: 0.8, hue: 10 })
+    let kw2 = std.Vec.new()
+    std.Vec.push(mut kw2, "vampire weekend")
+    std.Vec.push(mut kw2, "fleet foxes")
+    std.Vec.push(mut kw2, "sufjan")
+    std.Vec.push(mut kw2, "the national")
+    std.Vec.push(mut kw2, "arcade fire")
+    std.Vec.push(mut kw2, "haim")
+    std.Vec.push(mut kw2, "boygenius")
+    std.Vec.push(mut kw2, "big thief")
+    std.Vec.push(mut kw2, "alvvays")
+    std.Vec.push(mut kw2, "wolf alice")
+    std.Vec.push(mut kw2, "wet leg")
+    std.Vec.push(mut kw2, "soccer mommy")
+    std.Vec.push(mut kw2, "lorde")
+    std.Vec.push(mut kw2, "lana del rey")
+    std.Vec.push(mut kw2, "unknown mortal orchestra")
+    std.Vec.push(mut kw2, "indie")
+    std.Vec.push(mut kw2, "alternative")
+    std.Vec.push(mut kw2, "tame impala")
+    std.Vec.push(mut kw2, "mac demarco")
+    std.Vec.push(mut kw2, "cigarettes after sex")
+    std.Vec.push(mut kw2, "beach house")
+    std.Vec.push(mut kw2, "mitski")
+    std.Vec.push(mut kw2, "phoebe bridgers")
+    std.Vec.push(mut kw2, "strokes")
+    std.Vec.push(mut kw2, "clairo")
+    std.Vec.push(mut kw2, "gorillaz")
+    std.Vec.push(mut t, GenreDef { id: "indie", label: "Indie", keywords: kw2, energy: 0.5, hue: 160 })
+    let kw3 = std.Vec.new()
+    std.Vec.push(mut kw3, "kendrick lamar")
+    std.Vec.push(mut kw3, "asap rocky")
+    std.Vec.push(mut kw3, "playboi carti")
+    std.Vec.push(mut kw3, "21 savage")
+    std.Vec.push(mut kw3, "lil baby")
+    std.Vec.push(mut kw3, "gunna")
+    std.Vec.push(mut kw3, "migos")
+    std.Vec.push(mut kw3, "cardi b")
+    std.Vec.push(mut kw3, "nicki minaj")
+    std.Vec.push(mut kw3, "nas")
+    std.Vec.push(mut kw3, "jay-z")
+    std.Vec.push(mut kw3, "outkast")
+    std.Vec.push(mut kw3, "missy elliott")
+    std.Vec.push(mut kw3, "lauryn hill")
+    std.Vec.push(mut kw3, "doja cat")
+    std.Vec.push(mut kw3, "jack harlow")
+    std.Vec.push(mut kw3, "post malone")
+    std.Vec.push(mut kw3, "drill")
+    std.Vec.push(mut kw3, "boom bap")
+    std.Vec.push(mut kw3, "hip hop")
+    std.Vec.push(mut kw3, "hip-hop")
+    std.Vec.push(mut kw3, "rap")
+    std.Vec.push(mut kw3, "trap")
+    std.Vec.push(mut kw3, "drake")
+    std.Vec.push(mut kw3, "kendrick")
+    std.Vec.push(mut kw3, "eminem")
+    std.Vec.push(mut kw3, "kanye")
+    std.Vec.push(mut kw3, "travis scott")
+    std.Vec.push(mut kw3, "juice wrld")
+    std.Vec.push(mut kw3, "tyler the creator")
+    std.Vec.push(mut kw3, "metro boomin")
+    std.Vec.push(mut kw3, "future")
+    std.Vec.push(mut kw3, "j cole")
+    std.Vec.push(mut t, GenreDef { id: "hiphop", label: "Hip-Hop", keywords: kw3, energy: 0.75, hue: 45 })
+    let kw4 = std.Vec.new()
+    std.Vec.push(mut kw4, "alicia keys")
+    std.Vec.push(mut kw4, "erykah badu")
+    std.Vec.push(mut kw4, "jill scott")
+    std.Vec.push(mut kw4, "h.e.r.")
+    std.Vec.push(mut kw4, "summer walker")
+    std.Vec.push(mut kw4, "giveon")
+    std.Vec.push(mut kw4, "lucky daye")
+    std.Vec.push(mut kw4, "snoh aalegra")
+    std.Vec.push(mut kw4, "maxwell")
+    std.Vec.push(mut kw4, "d angelo")
+    std.Vec.push(mut kw4, "boyz ii men")
+    std.Vec.push(mut kw4, "tlc")
+    std.Vec.push(mut kw4, "destiny s child")
+    std.Vec.push(mut kw4, "neo soul")
+    std.Vec.push(mut kw4, "quiet storm")
+    std.Vec.push(mut kw4, "r&b")
+    std.Vec.push(mut kw4, "rnb")
+    std.Vec.push(mut kw4, "soul")
+    std.Vec.push(mut kw4, "frank ocean")
+    std.Vec.push(mut kw4, "sza")
+    std.Vec.push(mut kw4, "the weeknd")
+    std.Vec.push(mut kw4, "daniel caesar")
+    std.Vec.push(mut kw4, "usher")
+    std.Vec.push(mut kw4, "brent faiyaz")
+    std.Vec.push(mut kw4, "kali uchis")
+    std.Vec.push(mut kw4, "steve lacy")
+    std.Vec.push(mut t, GenreDef { id: "rnb", label: "R&B / Soul", keywords: kw4, energy: 0.45, hue: 280 })
+    let kw5 = std.Vec.new()
+    std.Vec.push(mut kw5, "martin garrix")
+    std.Vec.push(mut kw5, "marshmello")
+    std.Vec.push(mut kw5, "zedd")
+    std.Vec.push(mut kw5, "kygo")
+    std.Vec.push(mut kw5, "rufus du sol")
+    std.Vec.push(mut kw5, "bonobo")
+    std.Vec.push(mut kw5, "four tet")
+    std.Vec.push(mut kw5, "jamie xx")
+    std.Vec.push(mut kw5, "bicep")
+    std.Vec.push(mut kw5, "peggy gou")
+    std.Vec.push(mut kw5, "charlotte de witte")
+    std.Vec.push(mut kw5, "eric prydz")
+    std.Vec.push(mut kw5, "swedish house mafia")
+    std.Vec.push(mut kw5, "skrillex")
+    std.Vec.push(mut kw5, "flume")
+    std.Vec.push(mut kw5, "electronic")
+    std.Vec.push(mut kw5, "edm")
+    std.Vec.push(mut kw5, "house")
+    std.Vec.push(mut kw5, "techno")
+    std.Vec.push(mut kw5, "daft punk")
+    std.Vec.push(mut kw5, "avicii")
+    std.Vec.push(mut kw5, "calvin harris")
+    std.Vec.push(mut kw5, "deadmau5")
+    std.Vec.push(mut kw5, "disclosure")
+    std.Vec.push(mut kw5, "fred again")
+    std.Vec.push(mut kw5, "odesza")
+    std.Vec.push(mut kw5, "flume")
+    std.Vec.push(mut kw5, "kaytranada")
+    std.Vec.push(mut t, GenreDef { id: "electronic", label: "Electronic", keywords: kw5, energy: 0.85, hue: 190 })
+    let kw6 = std.Vec.new()
+    std.Vec.push(mut kw6, "drum and bass")
+    std.Vec.push(mut kw6, "drum & bass")
+    std.Vec.push(mut kw6, "dnb")
+    std.Vec.push(mut kw6, "jungle")
+    std.Vec.push(mut kw6, "pendulum")
+    std.Vec.push(mut kw6, "sub focus")
+    std.Vec.push(mut kw6, "chase & status")
+    std.Vec.push(mut t, GenreDef { id: "dnb", label: "Drum & Bass", keywords: kw6, energy: 0.95, hue: 140 })
+    let kw7 = std.Vec.new()
+    std.Vec.push(mut kw7, "dubstep")
+    std.Vec.push(mut kw7, "skrillex")
+    std.Vec.push(mut kw7, "bass music")
+    std.Vec.push(mut kw7, "riddim")
+    std.Vec.push(mut t, GenreDef { id: "dubstep", label: "Dubstep", keywords: kw7, energy: 0.95, hue: 120 })
+    let kw8 = std.Vec.new()
+    std.Vec.push(mut kw8, "lofi girl")
+    std.Vec.push(mut kw8, "chilledcow")
+    std.Vec.push(mut kw8, "potsu")
+    std.Vec.push(mut kw8, "idealism")
+    std.Vec.push(mut kw8, "kupla")
+    std.Vec.push(mut kw8, "tomppabeats")
+    std.Vec.push(mut kw8, "j dilla")
+    std.Vec.push(mut kw8, "madlib")
+    std.Vec.push(mut kw8, "sleepless nights")
+    std.Vec.push(mut kw8, "lofi")
+    std.Vec.push(mut kw8, "lo-fi")
+    std.Vec.push(mut kw8, "lo fi")
+    std.Vec.push(mut kw8, "chillhop")
+    std.Vec.push(mut kw8, "study beats")
+    std.Vec.push(mut kw8, "chill beats")
+    std.Vec.push(mut kw8, "nujabes")
+    std.Vec.push(mut kw8, "jinsang")
+    std.Vec.push(mut t, GenreDef { id: "lofi", label: "Lo-fi", keywords: kw8, energy: 0.25, hue: 200 })
+    let kw9 = std.Vec.new()
+    std.Vec.push(mut kw9, "jack johnson")
+    std.Vec.push(mut kw9, "sade")
+    std.Vec.push(mut kw9, "enya")
+    std.Vec.push(mut kw9, "jose gonzalez")
+    std.Vec.push(mut kw9, "iron and wine")
+    std.Vec.push(mut kw9, "zero 7")
+    std.Vec.push(mut kw9, "air")
+    std.Vec.push(mut kw9, "morcheeba")
+    std.Vec.push(mut kw9, "acoustic chill")
+    std.Vec.push(mut kw9, "chill")
+    std.Vec.push(mut kw9, "relax")
+    std.Vec.push(mut kw9, "calm")
+    std.Vec.push(mut kw9, "mellow")
+    std.Vec.push(mut kw9, "acoustic")
+    std.Vec.push(mut kw9, "unwind")
+    std.Vec.push(mut kw9, "khruangbin")
+    std.Vec.push(mut kw9, "men i trust")
+    std.Vec.push(mut t, GenreDef { id: "chill", label: "Chill", keywords: kw9, energy: 0.3, hue: 175 })
+    let kw10 = std.Vec.new()
+    std.Vec.push(mut kw10, "ambient")
+    std.Vec.push(mut kw10, "drone")
+    std.Vec.push(mut kw10, "meditation")
+    std.Vec.push(mut kw10, "soundscape")
+    std.Vec.push(mut kw10, "brian eno")
+    std.Vec.push(mut kw10, "aphex twin")
+    std.Vec.push(mut kw10, "boards of canada")
+    std.Vec.push(mut t, GenreDef { id: "ambient", label: "Ambient", keywords: kw10, energy: 0.15, hue: 220 })
+    let kw11 = std.Vec.new()
+    std.Vec.push(mut kw11, "sleep")
+    std.Vec.push(mut kw11, "lullaby")
+    std.Vec.push(mut kw11, "white noise")
+    std.Vec.push(mut kw11, "rain sounds")
+    std.Vec.push(mut kw11, "deep sleep")
+    std.Vec.push(mut t, GenreDef { id: "sleep", label: "Sleep", keywords: kw11, energy: 0.1, hue: 240 })
+    let kw12 = std.Vec.new()
+    std.Vec.push(mut kw12, "brubeck")
+    std.Vec.push(mut kw12, "art blakey")
+    std.Vec.push(mut kw12, "monk")
+    std.Vec.push(mut kw12, "herbie hancock")
+    std.Vec.push(mut kw12, "oscar peterson")
+    std.Vec.push(mut kw12, "duke ellington")
+    std.Vec.push(mut kw12, "ella fitzgerald")
+    std.Vec.push(mut kw12, "nina simone")
+    std.Vec.push(mut kw12, "sonny rollins")
+    std.Vec.push(mut kw12, "charlie parker")
+    std.Vec.push(mut kw12, "dizzy gillespie")
+    std.Vec.push(mut kw12, "wes montgomery")
+    std.Vec.push(mut kw12, "stan getz")
+    std.Vec.push(mut kw12, "antonio carlos jobim")
+    std.Vec.push(mut kw12, "norah jones")
+    std.Vec.push(mut kw12, "gregory porter")
+    std.Vec.push(mut kw12, "kamasi washington")
+    std.Vec.push(mut kw12, "snarky puppy")
+    std.Vec.push(mut kw12, "smooth jazz")
+    std.Vec.push(mut kw12, "big band")
+    std.Vec.push(mut kw12, "blue note")
+    std.Vec.push(mut kw12, "jazz")
+    std.Vec.push(mut kw12, "miles davis")
+    std.Vec.push(mut kw12, "coltrane")
+    std.Vec.push(mut kw12, "bill evans")
+    std.Vec.push(mut kw12, "swing")
+    std.Vec.push(mut kw12, "bebop")
+    std.Vec.push(mut kw12, "bossa nova")
+    std.Vec.push(mut kw12, "chet baker")
+    std.Vec.push(mut kw12, "laufey")
+    std.Vec.push(mut t, GenreDef { id: "jazz", label: "Jazz", keywords: kw12, energy: 0.4, hue: 35 })
+    let kw13 = std.Vec.new()
+    std.Vec.push(mut kw13, "ravel")
+    std.Vec.push(mut kw13, "satie")
+    std.Vec.push(mut kw13, "vivaldi")
+    std.Vec.push(mut kw13, "handel")
+    std.Vec.push(mut kw13, "brahms")
+    std.Vec.push(mut kw13, "tchaikovsky")
+    std.Vec.push(mut kw13, "rachmaninoff")
+    std.Vec.push(mut kw13, "gustav holst")
+    std.Vec.push(mut kw13, "philip glass")
+    std.Vec.push(mut kw13, "max richter")
+    std.Vec.push(mut kw13, "nils frahm")
+    std.Vec.push(mut kw13, "yiruma")
+    std.Vec.push(mut kw13, "film score")
+    std.Vec.push(mut kw13, "soundtrack suite")
+    std.Vec.push(mut kw13, "classical")
+    std.Vec.push(mut kw13, "mozart")
+    std.Vec.push(mut kw13, "beethoven")
+    std.Vec.push(mut kw13, "bach")
+    std.Vec.push(mut kw13, "chopin")
+    std.Vec.push(mut kw13, "orchestra")
+    std.Vec.push(mut kw13, "symphony")
+    std.Vec.push(mut kw13, "piano sonata")
+    std.Vec.push(mut kw13, "ludovico einaudi")
+    std.Vec.push(mut kw13, "hans zimmer")
+    std.Vec.push(mut t, GenreDef { id: "classical", label: "Classical", keywords: kw13, energy: 0.3, hue: 260 })
+    let kw14 = std.Vec.new()
+    std.Vec.push(mut kw14, "metal")
+    std.Vec.push(mut kw14, "death metal")
+    std.Vec.push(mut kw14, "black metal")
+    std.Vec.push(mut kw14, "slipknot")
+    std.Vec.push(mut kw14, "iron maiden")
+    std.Vec.push(mut kw14, "system of a down")
+    std.Vec.push(mut kw14, "deftones")
+    std.Vec.push(mut kw14, "tool")
+    std.Vec.push(mut t, GenreDef { id: "metal", label: "Metal", keywords: kw14, energy: 0.95, hue: 0 })
+    let kw15 = std.Vec.new()
+    std.Vec.push(mut kw15, "punk")
+    std.Vec.push(mut kw15, "green day")
+    std.Vec.push(mut kw15, "blink-182")
+    std.Vec.push(mut kw15, "sex pistols")
+    std.Vec.push(mut kw15, "ramones")
+    std.Vec.push(mut kw15, "paramore")
+    std.Vec.push(mut t, GenreDef { id: "punk", label: "Punk", keywords: kw15, energy: 0.9, hue: 55 })
+    let kw16 = std.Vec.new()
+    std.Vec.push(mut kw16, "country")
+    std.Vec.push(mut kw16, "johnny cash")
+    std.Vec.push(mut kw16, "luke combs")
+    std.Vec.push(mut kw16, "morgan wallen")
+    std.Vec.push(mut kw16, "dolly parton")
+    std.Vec.push(mut kw16, "zach bryan")
+    std.Vec.push(mut t, GenreDef { id: "country", label: "Country", keywords: kw16, energy: 0.5, hue: 30 })
+    let kw17 = std.Vec.new()
+    std.Vec.push(mut kw17, "folk")
+    std.Vec.push(mut kw17, "bon iver")
+    std.Vec.push(mut kw17, "fleet foxes")
+    std.Vec.push(mut kw17, "mumford")
+    std.Vec.push(mut kw17, "bob dylan")
+    std.Vec.push(mut kw17, "singer songwriter")
+    std.Vec.push(mut kw17, "hozier")
+    std.Vec.push(mut kw17, "sufjan stevens")
+    std.Vec.push(mut t, GenreDef { id: "folk", label: "Folk", keywords: kw17, energy: 0.35, hue: 90 })
+    let kw18 = std.Vec.new()
+    std.Vec.push(mut kw18, "latin")
+    std.Vec.push(mut kw18, "reggaeton")
+    std.Vec.push(mut kw18, "bad bunny")
+    std.Vec.push(mut kw18, "salsa")
+    std.Vec.push(mut kw18, "bachata")
+    std.Vec.push(mut kw18, "cumbia")
+    std.Vec.push(mut kw18, "despacito")
+    std.Vec.push(mut kw18, "karol g")
+    std.Vec.push(mut kw18, "peso pluma")
+    std.Vec.push(mut t, GenreDef { id: "latin", label: "Latin", keywords: kw18, energy: 0.8, hue: 20 })
+    let kw19 = std.Vec.new()
+    std.Vec.push(mut kw19, "afrobeats")
+    std.Vec.push(mut kw19, "afrobeat")
+    std.Vec.push(mut kw19, "burna boy")
+    std.Vec.push(mut kw19, "wizkid")
+    std.Vec.push(mut kw19, "davido")
+    std.Vec.push(mut kw19, "amapiano")
+    std.Vec.push(mut kw19, "rema")
+    std.Vec.push(mut kw19, "tyla")
+    std.Vec.push(mut t, GenreDef { id: "afrobeats", label: "Afrobeats", keywords: kw19, energy: 0.75, hue: 70 })
+    let kw20 = std.Vec.new()
+    std.Vec.push(mut kw20, "k-pop")
+    std.Vec.push(mut kw20, "kpop")
+    std.Vec.push(mut kw20, "bts")
+    std.Vec.push(mut kw20, "blackpink")
+    std.Vec.push(mut kw20, "twice")
+    std.Vec.push(mut kw20, "stray kids")
+    std.Vec.push(mut kw20, "newjeans")
+    std.Vec.push(mut kw20, "aespa")
+    std.Vec.push(mut kw20, "seventeen")
+    std.Vec.push(mut t, GenreDef { id: "kpop", label: "K-Pop", keywords: kw20, energy: 0.8, hue: 300 })
+    let kw21 = std.Vec.new()
+    std.Vec.push(mut kw21, "j-pop")
+    std.Vec.push(mut kw21, "jpop")
+    std.Vec.push(mut kw21, "j-rock")
+    std.Vec.push(mut kw21, "yoasobi")
+    std.Vec.push(mut kw21, "ado")
+    std.Vec.push(mut kw21, "kenshi yonezu")
+    std.Vec.push(mut kw21, "anime opening")
+    std.Vec.push(mut kw21, "fujii kaze")
+    std.Vec.push(mut t, GenreDef { id: "jpop", label: "J-Pop", keywords: kw21, energy: 0.75, hue: 340 })
+    let kw22 = std.Vec.new()
+    std.Vec.push(mut kw22, "bollywood")
+    std.Vec.push(mut kw22, "hindi")
+    std.Vec.push(mut kw22, "punjabi")
+    std.Vec.push(mut kw22, "arijit singh")
+    std.Vec.push(mut kw22, "diljit")
+    std.Vec.push(mut kw22, "ap dhillon")
+    std.Vec.push(mut kw22, "tamil")
+    std.Vec.push(mut kw22, "telugu")
+    std.Vec.push(mut kw22, "indian")
+    std.Vec.push(mut kw22, "ar rahman")
+    std.Vec.push(mut kw22, "pritam")
+    std.Vec.push(mut kw22, "anirudh")
+    std.Vec.push(mut kw22, "shreya ghoshal")
+    std.Vec.push(mut t, GenreDef { id: "indian", label: "Indian", keywords: kw22, energy: 0.6, hue: 25 })
+    let kw23 = std.Vec.new()
+    std.Vec.push(mut kw23, "phonk")
+    std.Vec.push(mut kw23, "drift phonk")
+    std.Vec.push(mut kw23, "cowbell")
+    std.Vec.push(mut kw23, "sigma")
+    std.Vec.push(mut t, GenreDef { id: "phonk", label: "Phonk", keywords: kw23, energy: 0.9, hue: 285 })
+    let kw24 = std.Vec.new()
+    std.Vec.push(mut kw24, "synthwave")
+    std.Vec.push(mut kw24, "retrowave")
+    std.Vec.push(mut kw24, "outrun")
+    std.Vec.push(mut kw24, "vaporwave")
+    std.Vec.push(mut kw24, "the midnight")
+    std.Vec.push(mut kw24, "kavinsky")
+    std.Vec.push(mut t, GenreDef { id: "synthwave", label: "Synthwave", keywords: kw24, energy: 0.6, hue: 290 })
+    let kw25 = std.Vec.new()
+    std.Vec.push(mut kw25, "funk")
+    std.Vec.push(mut kw25, "disco")
+    std.Vec.push(mut kw25, "bruno mars")
+    std.Vec.push(mut kw25, "earth wind")
+    std.Vec.push(mut kw25, "chic")
+    std.Vec.push(mut kw25, "groove")
+    std.Vec.push(mut kw25, "silk sonic")
+    std.Vec.push(mut kw25, "jamiroquai")
+    std.Vec.push(mut t, GenreDef { id: "funk", label: "Funk / Disco", keywords: kw25, energy: 0.8, hue: 50 })
+    let kw26 = std.Vec.new()
+    std.Vec.push(mut kw26, "blues")
+    std.Vec.push(mut kw26, "bb king")
+    std.Vec.push(mut kw26, "muddy waters")
+    std.Vec.push(mut kw26, "stevie ray vaughan")
+    std.Vec.push(mut kw26, "john mayer")
+    std.Vec.push(mut t, GenreDef { id: "blues", label: "Blues", keywords: kw26, energy: 0.4, hue: 210 })
+    let kw27 = std.Vec.new()
+    std.Vec.push(mut kw27, "reggae")
+    std.Vec.push(mut kw27, "bob marley")
+    std.Vec.push(mut kw27, "dancehall")
+    std.Vec.push(mut kw27, "ska")
+    std.Vec.push(mut t, GenreDef { id: "reggae", label: "Reggae", keywords: kw27, energy: 0.5, hue: 110 })
+    let kw28 = std.Vec.new()
+    std.Vec.push(mut kw28, "workout")
+    std.Vec.push(mut kw28, "gym")
+    std.Vec.push(mut kw28, "motivation")
+    std.Vec.push(mut kw28, "beast mode")
+    std.Vec.push(mut kw28, "pump up")
+    std.Vec.push(mut t, GenreDef { id: "workout", label: "Workout", keywords: kw28, energy: 0.95, hue: 15 })
+    let kw29 = std.Vec.new()
+    std.Vec.push(mut kw29, "hania rani")
+    std.Vec.push(mut kw29, "olafur arnalds")
+    std.Vec.push(mut kw29, "instrumental study")
+    std.Vec.push(mut kw29, "grey noise")
+    std.Vec.push(mut kw29, "brown noise")
+    std.Vec.push(mut kw29, "focus")
+    std.Vec.push(mut kw29, "study")
+    std.Vec.push(mut kw29, "concentration")
+    std.Vec.push(mut kw29, "deep work")
+    std.Vec.push(mut kw29, "productivity")
+    std.Vec.push(mut t, GenreDef { id: "focus", label: "Focus", keywords: kw29, energy: 0.3, hue: 205 })
+    let kw30 = std.Vec.new()
+    std.Vec.push(mut kw30, "party")
+    std.Vec.push(mut kw30, "club")
+    std.Vec.push(mut kw30, "dance hits")
+    std.Vec.push(mut kw30, "anthem")
+    std.Vec.push(mut t, GenreDef { id: "party", label: "Party", keywords: kw30, energy: 0.9, hue: 320 })
+    let kw31 = std.Vec.new()
+    std.Vec.push(mut kw31, "romantic")
+    std.Vec.push(mut kw31, "love songs")
+    std.Vec.push(mut kw31, "valentine")
+    std.Vec.push(mut kw31, "slow jam")
+    std.Vec.push(mut t, GenreDef { id: "romance", label: "Romance", keywords: kw31, energy: 0.35, hue: 345 })
+    let kw32 = std.Vec.new()
+    std.Vec.push(mut kw32, "gaming")
+    std.Vec.push(mut kw32, "game soundtrack")
+    std.Vec.push(mut kw32, "ost")
+    std.Vec.push(mut kw32, "video game")
+    std.Vec.push(mut kw32, "league of legends")
+    std.Vec.push(mut kw32, "minecraft")
+    std.Vec.push(mut t, GenreDef { id: "gaming", label: "Gaming", keywords: kw32, energy: 0.6, hue: 130 })
+    t
+}
+
+// ---- inferGenres / trackGenres ----
+
+pub fn infer_genres(text: str) -> std.Vec<GenreHit> {
+    let norm = normalize_bytes(text)
+    let out = std.Vec.new()
+    if std.Vec.len(norm) == 0 {
+        return out
+    }
+    let table = genre_table()
+    for g in table {
+        let score: f64 = 0.0
+        for kw in g.keywords {
+            if contains_sub(norm, kw) {
+                let has_space = contains_sub(std.bytes.of_str(kw), " ")
+                score = score + if has_space { 1.4 } else { 1.0 }
+            }
+        }
+        if score > 0.0 {
+            std.Vec.push(mut out, GenreHit { id: g.id.clone(), weight: fmin(1.0, score / 2.0) })
+        }
+    }
+    // stable sort desc by weight
+    let a: u64 = 1
+    while a < std.Vec.len(out) {
+        let b: u64 = a
+        while b > 0 && out[b].weight > out[b - 1].weight {
+            let tmp_id = out[b].id.clone()
+            let tmp_w = out[b].weight
+            out[b] = GenreHit { id: out[b - 1].id.clone(), weight: out[b - 1].weight }
+            out[b - 1] = GenreHit { id: tmp_id, weight: tmp_w }
+            b = b - 1
+        }
+        a = a + 1
+    }
+    let kept = std.Vec.new()
+    let take = if std.Vec.len(out) < 3 { std.Vec.len(out) } else { 3 }
+    for i in 0..take {
+        std.Vec.push(mut kept, GenreHit { id: out[i].id.clone(), weight: out[i].weight })
+    }
+    kept
+}
+
+priv fn track_text(t: TTrack) -> str {
+    let v = std.Vec.new()
+    std.Vec.push_str(mut v, t.title)
+    std.Vec.push_str(mut v, " ")
+    std.Vec.push_str(mut v, t.artist)
+    std.Vec.push_str(mut v, " ")
+    std.Vec.push_str(mut v, t.album)
+    std.Vec.to_str(v) ?? ""
+}
+
+pub fn track_genres(t: TTrack) -> std.Vec<GenreHit> {
+    infer_genres(track_text(t))
+}
+
+priv fn genre_energy(table: std.Vec<GenreDef>, id: str) -> f64 {
+    for g in table {
+        if g.id == id { return g.energy }
+    }
+    0.0
+}
+
+priv fn genre_hue(table: std.Vec<GenreDef>, id: str) -> i64 {
+    for g in table {
+        if g.id == id { return g.hue }
+    }
+    0
+}
+
+priv fn genre_label(table: std.Vec<GenreDef>, id: str) -> str {
+    for g in table {
+        if g.id == id { return g.label.clone() }
+    }
+    id.clone()
+}
+
+// ---- slotOf ----
+
+pub fn slot_of(hour: i64) -> str {
+    if hour >= 5 && hour < 12 { return "morning" }
+    if hour >= 12 && hour < 17 { return "afternoon" }
+    if hour >= 17 && hour < 22 { return "evening" }
+    "night"
+}
+
+priv fn slot_index(slot: str) -> u64 {
+    if slot == "morning" { return 0 }
+    if slot == "afternoon" { return 1 }
+    if slot == "evening" { return 2 }
+    3
+}
+
+// ---- hasTasteSignal ----
+
+pub fn has_taste_signal(history: std.Vec<THist>, liked: std.Vec<str>, stats: std.Vec<TStat>, following: std.Vec<TFollow>, playlists: std.Vec<TPlaylist>, search: std.Vec<str>) -> bool {
+    for h in history {
+        if !h.skipped && h.seconds >= 1 { return true }
+    }
+    if std.Vec.len(liked) > 0 { return true }
+    for s in stats {
+        if s.count > 0 || s.seconds >= 5 { return true }
+    }
+    for f in following {
+        if !f.auto { return true }
+    }
+    for p in playlists {
+        if std.Vec.len(p.track_ids) > 0 && !contains_str(p.tags, "vinyl-suggestion") { return true }
+    }
+    for q in search {
+        let t = trim_str(q)
+        if cp_len(std.bytes.of_str(t)) >= 2 { return true }
+    }
+    false
+}
+
+// ---- tasteSignature (now_hour supplied by caller) ----
+
+priv fn join_commas(v: std.Vec<str>) -> str {
+    let out = std.Vec.new()
+    let i: u64 = 0
+    while i < std.Vec.len(v) {
+        std.Vec.push_str(mut out, v[i])
+        if i + 1 < std.Vec.len(v) {
+            std.Vec.push_str(mut out, ",")
+        }
+        i = i + 1
+    }
+    std.Vec.to_str(out) ?? ""
+}
+
+pub fn taste_signature(history: std.Vec<THist>, liked: std.Vec<str>, stats: std.Vec<TStat>, following: std.Vec<TFollow>, playlists: std.Vec<TPlaylist>, search: std.Vec<str>, mutes: std.Vec<str>, now_hour: i64) -> str {
+    let slot = slot_of(now_hour)
+    let total_plays: i64 = 0
+    let total_sec_bucket: i64 = 0
+    for s in stats {
+        total_plays = total_plays + s.count
+        total_sec_bucket = total_sec_bucket + std.f64.to_i64(std.f64.floor(std.i64.to_f64(s.seconds) / 20.0))
+    }
+    let latest = if std.Vec.len(history) > 0 {
+        let h0 = history[0]
+        let v = std.Vec.new()
+        std.Vec.push_str(mut v, h0.track_id)
+        std.Vec.push_str(mut v, ":")
+        std.Vec.push_str(mut v, "${std.f64.to_i64(std.f64.floor(std.i64.to_f64(h0.seconds) / 15.0))}")
+        std.Vec.to_str(v) ?? ""
+    } else {
+        "0"
+    }
+    let liked_head = std.Vec.new()
+    let li: u64 = 0
+    while li < std.Vec.len(liked) && li < 12 {
+        std.Vec.push(mut liked_head, liked[li].clone())
+        li = li + 1
+    }
+    let search_head = std.Vec.new()
+    let si: u64 = 0
+    while si < std.Vec.len(search) && si < 4 {
+        std.Vec.push(mut search_head, search[si].clone())
+        si = si + 1
+    }
+    let sorted_mutes = std.Vec.new()
+    for m in mutes {
+        std.Vec.push(mut sorted_mutes, m.clone())
+    }
+    let a: u64 = 1
+    while a < std.Vec.len(sorted_mutes) {
+        let b: u64 = a
+        while b > 0 && str_less(sorted_mutes[b], sorted_mutes[b - 1]) {
+            let tmp = sorted_mutes[b].clone()
+            sorted_mutes[b] = sorted_mutes[b - 1].clone()
+            sorted_mutes[b - 1] = tmp
+            b = b - 1
+        }
+        a = a + 1
+    }
+    let parts = std.Vec.new()
+    std.Vec.push(mut parts, slot.clone())
+    std.Vec.push(mut parts, "${std.Vec.len(history)}")
+    std.Vec.push(mut parts, latest)
+    std.Vec.push(mut parts, join_commas(liked_head))
+    std.Vec.push(mut parts, "${std.Vec.len(liked)}")
+    std.Vec.push(mut parts, "${total_plays}")
+    std.Vec.push(mut parts, "${total_sec_bucket}")
+    std.Vec.push(mut parts, "${std.Vec.len(following)}")
+    std.Vec.push(mut parts, "${std.Vec.len(playlists)}")
+    std.Vec.push(mut parts, join_commas(search_head))
+    std.Vec.push(mut parts, join_commas(sorted_mutes))
+    let joined = std.Vec.new()
+    let pi: u64 = 0
+    while pi < std.Vec.len(parts) {
+        std.Vec.push_str(mut joined, parts[pi])
+        if pi + 1 < std.Vec.len(parts) {
+            std.Vec.push_str(mut joined, "|")
+        }
+        pi = pi + 1
+    }
+    std.Vec.to_str(joined) ?? ""
+}
+
+// ---- ScoredItem accumulation (return-style: caller reassigns) ----
+
+priv fn clone_scored(s: TScored) -> TScored {
+    TScored { key: s.key.clone(), label: s.label.clone(), score: s.score, raw: s.raw, plays: s.plays, skips: s.skips, seconds: s.seconds, likes: s.likes, last_played_ms: s.last_played_ms, has_hue: s.has_hue, hue: s.hue }
+}
+
+priv fn find_scored(list: std.Vec<TScored>, key: str) -> Option<u64> {
+    for i in 0..std.Vec.len(list) {
+        if list[i].key == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+// bump: mirrors taste.ts bump(). plays_delta != 0 wins over play flag.
+priv fn bump_scored(list: std.Vec<TScored>, key: str, label: str, weight: f64, play: bool, skip: bool, seconds: i64, plays_delta: i64, has_hue: bool, hue: i64) -> std.Vec<TScored> {
+    let out = std.Vec.new()
+    for it in list {
+        std.Vec.push(mut out, clone_scored(it))
+    }
+    let idx: u64 = 0
+    let found = false
+    for i in 0..std.Vec.len(out) {
+        if out[i].key == key {
+            idx = i
+            found = true
+        }
+    }
+    if !found {
+        std.Vec.push(mut out, TScored { key: key.clone(), label: label.clone(), score: 0.0, raw: 0.0, plays: 0, skips: 0, seconds: 0, likes: 0, last_played_ms: 0, has_hue: has_hue, hue: hue })
+        idx = std.Vec.len(out) - 1
+    }
+    let cur = clone_scored(out[idx])
+    let plays = if plays_delta != 0 { cur.plays + plays_delta } else if play { cur.plays + 1 } else { cur.plays }
+    let skips = if skip { cur.skips + 1 } else { cur.skips }
+    let secs = if seconds != 0 { cur.seconds + seconds } else { cur.seconds }
+    out[idx] = TScored { key: cur.key.clone(), label: cur.label.clone(), score: cur.score, raw: cur.raw + weight, plays: plays, skips: skips, seconds: secs, likes: cur.likes, last_played_ms: cur.last_played_ms, has_hue: cur.has_hue, hue: cur.hue }
+    out
+}
+
+priv fn touch_last_played(list: std.Vec<TScored>, key: str, at_ms: i64) -> std.Vec<TScored> {
+    let out = std.Vec.new()
+    for it in list {
+        std.Vec.push(mut out, clone_scored(it))
+    }
+    let at = find_scored(out, key)
+    if at is .Some(i) {
+        let cur = clone_scored(out[i])
+        if at_ms > cur.last_played_ms {
+            out[i] = TScored { key: cur.key.clone(), label: cur.label.clone(), score: cur.score, raw: cur.raw, plays: cur.plays, skips: cur.skips, seconds: cur.seconds, likes: cur.likes, last_played_ms: at_ms, has_hue: cur.has_hue, hue: cur.hue }
+        }
+    }
+    out
+}
+
+priv fn inc_likes(list: std.Vec<TScored>, key: str) -> std.Vec<TScored> {
+    let out = std.Vec.new()
+    for it in list {
+        std.Vec.push(mut out, clone_scored(it))
+    }
+    let at = find_scored(out, key)
+    if at is .Some(i) {
+        let cur = clone_scored(out[i])
+        out[i] = TScored { key: cur.key.clone(), label: cur.label.clone(), score: cur.score, raw: cur.raw, plays: cur.plays, skips: cur.skips, seconds: cur.seconds, likes: cur.likes + 1, last_played_ms: cur.last_played_ms, has_hue: cur.has_hue, hue: cur.hue }
+    }
+    out
+}
+
+priv fn scored_seconds_of(list: std.Vec<TScored>, key: str) -> i64 {
+    let at = find_scored(list, key)
+    if at is .Some(i) {
+        return list[i].seconds
+    }
+    0
+}
+
+priv fn find_track(tracks: std.Vec<TTrack>, id: str) -> Option<u64> {
+    for i in 0..std.Vec.len(tracks) {
+        if tracks[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn clone_track(t: TTrack) -> TTrack {
+    TTrack { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), duration: t.duration, explicit: t.explicit, added_at_ms: t.added_at_ms, thumbnail: t.thumbnail.clone(), channel_id: t.channel_id.clone() }
+}
+
+priv fn decay_at(now_ms: i64, at_ms: i64, fast_hl: f64, half_life: f64, slow_hl: f64) -> f64 {
+    let ln2 = 0.6931471805599453
+    let age_days = fmax(0.0, std.i64.to_f64(now_ms - at_ms) / 86400000.0)
+    let fast = std.f64.exp(-age_days * ln2 / fast_hl)
+    let med = std.f64.exp(-age_days * ln2 / half_life)
+    let slow = std.f64.exp(-age_days * ln2 / slow_hl)
+    0.25 * fast + 0.30 * med + 0.45 * slow
+}
+
+// ---- buildTasteProfile ----
+
+pub fn build_taste_profile(input: TInput, now_ms: i64, now_hour: i64) -> TProfile {
+    let hl_in = if input.half_life_days == 0.0 { 21.0 } else { input.half_life_days }
+    let half_life = fmax(1.0, hl_in)
+    let fast_hl = fmax(1.0, half_life / 3.0)
+    let slow_hl = half_life * 8.0
+
+    let artists: std.Vec<TScored> = std.Vec.new()
+    let genres: std.Vec<TScored> = std.Vec.new()
+    let tracks_map: std.Vec<TScored> = std.Vec.new()
+    let affinity: std.Vec<std.Vec<TAff>> = std.Vec.new()
+    for _s in 0..4 {
+        std.Vec.push(mut affinity, std.Vec.new())
+    }
+    let slots: std.Vec<f64> = std.Vec.new()
+    for _h in 0..24 {
+        std.Vec.push(mut slots, 0.0)
+    }
+    let total_plays: i64 = 0
+    let total_skips: i64 = 0
+    let total_seconds: i64 = 0
+    let completion_sum: f64 = 0.0
+    let completion_count: i64 = 0
+    let energy_weighted: f64 = 0.0
+    let energy_weight: f64 = 0.0
+    let unique_artists: std.Vec<str> = std.Vec.new()
+    let history_seen_ids: std.Vec<str> = std.Vec.new()
+    let history_seen_counts: std.Vec<i64> = std.Vec.new()
+
+    let table = genre_table()
+    let muted_lower: std.Vec<str> = std.Vec.new()
+    for m in input.mutes {
+        std.Vec.push(mut muted_lower, lower_str(m))
+    }
+
+    // 1. listening history
+    for h in input.history {
+        let tidx = find_track(input.tracks, h.track_id)
+        if tidx is .None {
+            continue
+        }
+        let ti = tidx ?? 0
+        let t = clone_track(input.tracks[ti])
+        let w = decay_at(now_ms, h.at_ms, fast_hl, half_life, slow_hl)
+        let duration: i64 = if h.duration != 0 { h.duration } else { t.duration }
+        let completed: f64 = if h.has_completed { h.completed } else if duration > 0 { clamp_f(std.i64.to_f64(h.seconds) / std.i64.to_f64(duration), 0.0, 1.0) } else if h.seconds >= 30 { 0.9 } else { 0.5 }
+        let skipped = h.skipped
+        let completion_boost = if completed >= 0.85 { 1.32 } else { 0.35 + 0.88 * completed }
+        let base = if skipped { if completed < 0.25 { -1.1 } else { -0.75 } } else { completion_boost }
+        let weight = w * base
+
+        let credits = split_artist_credits(t.artist)
+        let ci: u64 = 0
+        for credit in credits {
+            let a_key = lower_str(credit)
+            let role_scale = if ci == 0 { 1.0 } else { 0.58 }
+            if !contains_str(unique_artists, a_key) {
+                std.Vec.push(mut unique_artists, a_key.clone())
+            }
+            let secs = if ci == 0 { h.seconds } else { round_half_up(std.i64.to_f64(h.seconds) * 0.5) }
+            artists = bump_scored(artists, a_key, credit, weight * role_scale, !skipped && ci == 0, skipped && ci == 0, secs, 0, false, 0)
+            artists = touch_last_played(artists, a_key, h.at_ms)
+            ci = ci + 1
+        }
+
+        tracks_map = bump_scored(tracks_map, t.id, t.title, weight, !skipped, skipped, h.seconds, 0, false, 0)
+        tracks_map = touch_last_played(tracks_map, t.id, h.at_ms)
+        if !skipped {
+            let sidx: u64 = 0
+            let sfound = false
+            for i in 0..std.Vec.len(history_seen_ids) {
+                if history_seen_ids[i] == t.id {
+                    sidx = i
+                    sfound = true
+                }
+            }
+            if sfound {
+                history_seen_counts[sidx] = history_seen_counts[sidx] + 1
+            } else {
+                std.Vec.push(mut history_seen_ids, t.id.clone())
+                std.Vec.push(mut history_seen_counts, 1)
+            }
+        }
+
+        let hour: i64 = if h.hour < 0 { 0 } else { if h.hour > 23 { 23 } else { h.hour } }
+        let h_slot = slot_of(hour)
+        let gs = track_genres(t)
+        for g in gs {
+            let energy = genre_energy(table, g.id)
+            let hue = genre_hue(table, g.id)
+            genres = bump_scored(genres, g.id, genre_label(table, g.id), weight * g.weight, false, false, 0, 0, true, hue)
+            if !skipped && weight > 0.0 {
+                energy_weighted = energy_weighted + weight * g.weight * energy
+                energy_weight = energy_weight + weight * g.weight
+                affinity = affinity_add(affinity, slot_index(h_slot), g.id, weight * g.weight)
+            }
+        }
+        let slot_add = if skipped { 0.2 } else { 1.0 }
+        slots[std.i64.to_u64(hour)] = slots[std.i64.to_u64(hour)] + slot_add
+        if skipped {
+            total_skips = total_skips + 1
+        } else {
+            total_plays = total_plays + 1
+            completion_sum = completion_sum + completed
+            completion_count = completion_count + 1
+        }
+        total_seconds = total_seconds + h.seconds
+    }
+
+    // 2. cumulative PlayStat reinforcement
+    for st in input.stats {
+        let tidx = find_track(input.tracks, st.track_id)
+        if tidx is .None {
+            continue
+        }
+        let ti = tidx ?? 0
+        let t = clone_track(input.tracks[ti])
+        let history_count: i64 = 0
+        for i in 0..std.Vec.len(history_seen_ids) {
+            if history_seen_ids[i] == t.id {
+                history_count = history_seen_counts[i]
+            }
+        }
+        let extra_plays = if st.count - history_count > 0 { st.count - history_count } else { 0 }
+        let lp = if st.last_played_ms != 0 { st.last_played_ms } else { now_ms }
+        let repeat_boost = if st.count >= 2 { 0.38 * std.f64.log2(1.0 + std.i64.to_f64(st.count)) * decay_at(now_ms, lp, fast_hl, half_life, slow_hl) } else { 0.0 }
+        let extra_weight = if extra_plays > 0 { fmin(6.5, std.i64.to_f64(extra_plays) * 0.65) * decay_at(now_ms, lp, fast_hl, half_life, slow_hl) } else { 0.0 }
+        let total_stat_weight = repeat_boost + extra_weight
+        if total_stat_weight <= 0.0 {
+            continue
+        }
+        if extra_plays > 0 {
+            total_plays = total_plays + extra_plays
+            let cur_secs = scored_seconds_of(tracks_map, t.id)
+            let delta = st.seconds - cur_secs
+            total_seconds = total_seconds + if delta > 0 { delta } else { 0 }
+        }
+        let credits = split_artist_credits(t.artist)
+        let ci: u64 = 0
+        for credit in credits {
+            let a_key = lower_str(credit)
+            if !contains_str(unique_artists, a_key) {
+                std.Vec.push(mut unique_artists, a_key.clone())
+            }
+            let delta = if ci == 0 { extra_plays } else { 0 }
+            let wgt = total_stat_weight * if ci == 0 { 1.0 } else { 0.55 }
+            artists = bump_scored(artists, a_key, credit, wgt, false, false, 0, delta, false, 0)
+            artists = touch_last_played(artists, a_key, st.last_played_ms)
+            ci = ci + 1
+        }
+        tracks_map = bump_scored(tracks_map, t.id, t.title, total_stat_weight, false, false, 0, extra_plays, false, 0)
+        for g in track_genres(t) {
+            let energy = genre_energy(table, g.id)
+            genres = bump_scored(genres, g.id, genre_label(table, g.id), total_stat_weight * 0.85 * g.weight, false, false, 0, 0, true, genre_hue(table, g.id))
+            energy_weighted = energy_weighted + total_stat_weight * g.weight * energy
+            energy_weight = energy_weight + total_stat_weight * g.weight
+        }
+    }
+
+    // 3. explicit likes
+    for id in input.liked {
+        let tidx = find_track(input.tracks, id)
+        if tidx is .None {
+            continue
+        }
+        let ti = tidx ?? 0
+        let t = clone_track(input.tracks[ti])
+        let added = if t.added_at_ms != 0 { t.added_at_ms } else { now_ms }
+        let w = 1.45 * decay_at(now_ms, added, fast_hl, half_life, slow_hl)
+        let credits = split_artist_credits(t.artist)
+        let ci: u64 = 0
+        for credit in credits {
+            let a_key = lower_str(credit)
+            if !contains_str(unique_artists, a_key) {
+                std.Vec.push(mut unique_artists, a_key.clone())
+            }
+            let wgt = w * if ci == 0 { 1.0 } else { 0.6 }
+            artists = bump_scored(artists, a_key, credit, wgt, false, false, 0, 0, false, 0)
+            if ci == 0 {
+                artists = inc_likes(artists, a_key)
+            }
+            ci = ci + 1
+        }
+        tracks_map = bump_scored(tracks_map, t.id, t.title, w * 0.9, false, false, 0, 0, false, 0)
+        tracks_map = inc_likes(tracks_map, t.id)
+        for g in track_genres(t) {
+            let wgt = w * 0.85 * g.weight
+            genres = bump_scored(genres, g.id, genre_label(table, g.id), wgt, false, false, 0, 0, true, genre_hue(table, g.id))
+        }
+    }
+
+    // 4. followed artists
+    for f in input.following {
+        let clean = clean_artist_name(f.name)
+        if clean == "" {
+            continue
+        }
+        let a_key = lower_str(clean)
+        if !contains_str(unique_artists, a_key) {
+            std.Vec.push(mut unique_artists, a_key.clone())
+        }
+        let w = if f.auto { 0.45 } else { 1.5 }
+        artists = bump_scored(artists, a_key, clean, w, false, false, 0, 0, false, 0)
+    }
+
+    // 5. user playlists (excl. vinyl-suggestion), first 120 tracks each
+    for pl in input.playlists {
+        if contains_str(pl.tags, "vinyl-suggestion") {
+            continue
+        }
+        let len_f = std.i64.to_f64(std.u64.to_i64(std.Vec.len(pl.track_ids)))
+        let per_track = clamp_f(0.9 / std.f64.sqrt(fmax(1.0, len_f / 8.0)), 0.22, 0.9)
+        let take = if std.Vec.len(pl.track_ids) < 120 { std.Vec.len(pl.track_ids) } else { 120 }
+        for ti2 in 0..take {
+            let tid = pl.track_ids[ti2]
+            let tidx = find_track(input.tracks, tid)
+            if tidx is .None {
+                continue
+            }
+            let t = clone_track(input.tracks[tidx ?? 0])
+            let credits = split_artist_credits(t.artist)
+            let ci: u64 = 0
+            for credit in credits {
+                let a_key = lower_str(credit)
+                if !contains_str(unique_artists, a_key) {
+                    std.Vec.push(mut unique_artists, a_key.clone())
+                }
+                let wgt = per_track * if ci == 0 { 1.0 } else { 0.5 }
+                artists = bump_scored(artists, a_key, credit, wgt, false, false, 0, 0, false, 0)
+                ci = ci + 1
+            }
+            for g in track_genres(t) {
+                let wgt = per_track * 0.7 * g.weight
+                genres = bump_scored(genres, g.id, genre_label(table, g.id), wgt, false, false, 0, 0, true, genre_hue(table, g.id))
+            }
+        }
+    }
+
+    // 6. search queries
+    let qi: u64 = 0
+    for q in input.search {
+        let w = 0.34 / (1.0 + std.i64.to_f64(std.u64.to_i64(qi)) * 0.2)
+        for g in infer_genres(q) {
+            let wgt = w * g.weight
+            genres = bump_scored(genres, g.id, genre_label(table, g.id), wgt, false, false, 0, 0, true, genre_hue(table, g.id))
+        }
+        qi = qi + 1
+    }
+
+    // normalize: score = clamp(raw/max,0,1), stable sort desc by raw
+    artists = normalize_scored(artists)
+    genres = normalize_scored(genres)
+    tracks_map = normalize_scored(tracks_map)
+
+    let artist_list = filter_scored(artists, muted_lower, true, 20)
+    let genre_list = filter_scored(genres, muted_lower, false, 12)
+    let track_list = filter_scored(tracks_map, muted_lower, false, 24)
+
+    let artist_index = index_scored(artists, muted_lower, true)
+    let genre_index = index_scored(genres, muted_lower, false)
+
+    let max_slot: f64 = 1.0
+    for s in slots {
+        if s > max_slot {
+            max_slot = s
+        }
+    }
+    let slots_norm: std.Vec<f64> = std.Vec.new()
+    for s in slots {
+        std.Vec.push(mut slots_norm, s / max_slot)
+    }
+    let peak_hour: i64 = 0
+    let slot_max: f64 = slots[0]
+    for i in 1..24 {
+        if slots[i] > slot_max {
+            slot_max = slots[i]
+            peak_hour = std.u64.to_i64(i)
+        }
+    }
+    let energy = if energy_weight > 0.0 { clamp_f(energy_weighted / energy_weight, 0.0, 1.0) } else { 0.5 }
+    let novelty = clamp_f(std.i64.to_f64(std.u64.to_i64(std.Vec.len(unique_artists))) / fmax(1.0, std.i64.to_f64(total_plays)) * 1.5, 0.0, 1.0)
+    let completion = if completion_count > 0 { clamp_f(completion_sum / std.i64.to_f64(completion_count), 0.0, 1.0) } else { 0.75 }
+    let follow_signal: i64 = 0
+    for f in input.following {
+        if !f.auto {
+            follow_signal = follow_signal + 2
+        }
+    }
+    let confidence = clamp_f((std.i64.to_f64(total_plays) + std.i64.to_f64(std.u64.to_i64(std.Vec.len(input.liked))) * 2.0 + std.i64.to_f64(follow_signal)) / 36.0, 0.0, 1.0)
+
+    let tags: std.Vec<str> = std.Vec.new()
+    if confidence < 0.15 {
+        std.Vec.push(mut tags, "Warming up")
+    }
+    if peak_hour >= 22 || peak_hour < 5 {
+        std.Vec.push(mut tags, "Night owl")
+    } else if peak_hour >= 5 && peak_hour < 10 {
+        std.Vec.push(mut tags, "Early bird")
+    }
+    if energy > 0.72 {
+        std.Vec.push(mut tags, "High energy")
+    } else if energy < 0.38 {
+        std.Vec.push(mut tags, "Chill seeker")
+    }
+    if novelty > 0.55 {
+        std.Vec.push(mut tags, "Explorer")
+    } else if novelty < 0.3 && total_plays > 8 {
+        std.Vec.push(mut tags, "Loyal listener")
+    }
+    if completion > 0.85 && total_plays > 5 {
+        std.Vec.push(mut tags, "Completionist")
+    }
+    if std.i64.to_f64(total_skips) > std.i64.to_f64(total_plays) * 0.4 && total_skips > 3 {
+        std.Vec.push(mut tags, "Quick skipper")
+    }
+    if std.Vec.len(genre_list) > 0 {
+        let v = std.Vec.new()
+        std.Vec.push_str(mut v, genre_list[0].label)
+        std.Vec.push_str(mut v, " head")
+        std.Vec.push(mut tags, std.Vec.to_str(v) ?? "")
+    }
+    if std.Vec.len(artist_list) > 0 && artist_list[0].raw > 0.0 && (artist_list[0].plays >= 2 || artist_list[0].likes >= 1) {
+        let v = std.Vec.new()
+        std.Vec.push_str(mut v, artist_list[0].label)
+        std.Vec.push_str(mut v, " fan")
+        std.Vec.push(mut tags, std.Vec.to_str(v) ?? "")
+    }
+    let tags_out: std.Vec<str> = std.Vec.new()
+    let ttake = if std.Vec.len(tags) < 6 { std.Vec.len(tags) } else { 6 }
+    for i in 0..ttake {
+        std.Vec.push(mut tags_out, tags[i].clone())
+    }
+
+    // faded artists: score<0.18 and (plays<=1 or skips>plays), ascending
+    let max_raw_all: f64 = 0.0001
+    for a in artists {
+        if a.raw > max_raw_all {
+            max_raw_all = a.raw
+        }
+    }
+    let faded_all: std.Vec<TFaded> = std.Vec.new()
+    let f_plays: std.Vec<i64> = std.Vec.new()
+    let f_skips: std.Vec<i64> = std.Vec.new()
+    for a in artists {
+        if contains_str(muted_lower, a.key) {
+            continue
+        }
+        let sc = clamp_f(a.raw / max_raw_all, 0.0, 1.0)
+        std.Vec.push(mut faded_all, TFaded { key: a.key.clone(), label: a.label.clone(), score: sc })
+        std.Vec.push(mut f_plays, a.plays)
+        std.Vec.push(mut f_skips, a.skips)
+    }
+    let faded_keep: std.Vec<TFaded> = std.Vec.new()
+    let fi: u64 = 0
+    while fi < std.Vec.len(faded_all) {
+        let f = faded_all[fi]
+        if f.score > 0.0 && f.score < 0.18 && (f_plays[fi] <= 1 || f_skips[fi] > f_plays[fi]) {
+            std.Vec.push(mut faded_keep, TFaded { key: f.key.clone(), label: f.label.clone(), score: f.score })
+        }
+        fi = fi + 1
+    }
+    let fa: u64 = 1
+    while fa < std.Vec.len(faded_keep) {
+        let b: u64 = fa
+        while b > 0 && faded_keep[b].score < faded_keep[b - 1].score {
+            let cur = clone_faded(faded_keep[b])
+            let prv = clone_faded(faded_keep[b - 1])
+            faded_keep[b] = prv
+            faded_keep[b - 1] = cur
+            b = b - 1
+        }
+        fa = fa + 1
+    }
+    let faded: std.Vec<TFaded> = std.Vec.new()
+    let ftake = if std.Vec.len(faded_keep) < 8 { std.Vec.len(faded_keep) } else { 8 }
+    for i in 0..ftake {
+        std.Vec.push(mut faded, clone_faded(faded_keep[i]))
+    }
+
+    TProfile {
+        total_plays: total_plays,
+        total_skips: total_skips,
+        total_seconds: total_seconds,
+        unique_artists: std.Vec.len(unique_artists),
+        artists: artist_list,
+        genres: genre_list,
+        tracks: track_list,
+        artist_index: artist_index,
+        genre_index: genre_index,
+        affinity: affinity,
+        slots: slots,
+        slots_norm: slots_norm,
+        peak_hour: peak_hour,
+        current_slot: slot_of(now_hour),
+        faded: faded,
+        energy: energy,
+        novelty: novelty,
+        completion: completion,
+        confidence: confidence,
+        tags: tags_out,
+    }
+}
+
+priv fn clone_faded(f: TFaded) -> TFaded {
+    TFaded { key: f.key.clone(), label: f.label.clone(), score: f.score }
+}
+
+priv fn clone_aff_list(list: std.Vec<TAff>) -> std.Vec<TAff> {
+    let out = std.Vec.new()
+    for a in list {
+        std.Vec.push(mut out, TAff { id: a.id.clone(), value: a.value })
+    }
+    out
+}
+
+priv fn affinity_add(affinity: std.Vec<std.Vec<TAff>>, sidx: u64, gid: str, delta: f64) -> std.Vec<std.Vec<TAff>> {
+    let out = std.Vec.new()
+    for inner in affinity {
+        std.Vec.push(mut out, clone_aff_list(inner))
+    }
+    let inner = clone_aff_list(out[sidx])
+    let cur: f64 = 0.0
+    let found = false
+    for i in 0..std.Vec.len(inner) {
+        if inner[i].id == gid {
+            cur = inner[i].value
+            found = true
+        }
+    }
+    if found {
+        let rebuilt = std.Vec.new()
+        for a in inner {
+            let v = if a.id == gid { cur + delta } else { a.value }
+            std.Vec.push(mut rebuilt, TAff { id: a.id.clone(), value: v })
+        }
+        out[sidx] = rebuilt
+    } else {
+        let rebuilt = clone_aff_list(inner)
+        std.Vec.push(mut rebuilt, TAff { id: gid.clone(), value: delta })
+        out[sidx] = rebuilt
+    }
+    out
+}
+
+priv fn normalize_scored(list: std.Vec<TScored>) -> std.Vec<TScored> {
+    let max_raw: f64 = 0.0001
+    for it in list {
+        if it.raw > max_raw {
+            max_raw = it.raw
+        }
+    }
+    let out = std.Vec.new()
+    for it in list {
+        let c = clone_scored(it)
+        let sc = clamp_f(c.raw / max_raw, 0.0, 1.0)
+        std.Vec.push(mut out, TScored { key: c.key.clone(), label: c.label.clone(), score: sc, raw: c.raw, plays: c.plays, skips: c.skips, seconds: c.seconds, likes: c.likes, last_played_ms: c.last_played_ms, has_hue: c.has_hue, hue: c.hue })
+    }
+    let a: u64 = 1
+    while a < std.Vec.len(out) {
+        let b: u64 = a
+        while b > 0 && out[b].raw > out[b - 1].raw {
+            let cur = clone_scored(out[b])
+            let prv = clone_scored(out[b - 1])
+            out[b] = prv
+            out[b - 1] = cur
+            b = b - 1
+        }
+        a = a + 1
+    }
+    out
+}
+
+priv fn filter_scored(list: std.Vec<TScored>, muted_lower: std.Vec<str>, exclude_muted: bool, cap: u64) -> std.Vec<TScored> {
+    let out = std.Vec.new()
+    for it in list {
+        if it.raw <= 0.0 {
+            continue
+        }
+        if exclude_muted && contains_str(muted_lower, it.key) {
+            continue
+        }
+        if std.Vec.len(out) >= cap {
+            break
+        }
+        std.Vec.push(mut out, clone_scored(it))
+    }
+    out
+}
+
+priv fn index_scored(list: std.Vec<TScored>, muted_lower: std.Vec<str>, exclude_muted: bool) -> std.Vec<TScored> {
+    let out = std.Vec.new()
+    for it in list {
+        if exclude_muted && contains_str(muted_lower, it.key) {
+            continue
+        }
+        std.Vec.push(mut out, clone_scored(it))
+    }
+    out
+}
+
+priv fn affinity_get(profile: TProfile, slot: str, gid: str) -> f64 {
+    let sidx = slot_index(slot)
+    if sidx >= std.Vec.len(profile.affinity) {
+        return 0.0
+    }
+    for a in profile.affinity[sidx] {
+        if a.id == gid {
+            return a.value
+        }
+    }
+    0.0
+}
+
+// ---- frequentArtists / isFrequentedArtist ----
+
+priv fn lookup_str(keys: std.Vec<str>, vals: std.Vec<str>, k: str) -> str {
+    for i in 0..std.Vec.len(keys) {
+        if keys[i] == k {
+            return vals[i].clone()
+        }
+    }
+    ""
+}
+
+pub fn frequent_artists(all_tracks: std.Vec<TTrack>, following: std.Vec<TFollow>, profile: TProfile, limit: u64) -> std.Vec<FreqInfo> {
+    // followByKey (later entries overwrite, like Map.set)
+    let fol_keys: std.Vec<str> = std.Vec.new()
+    let fol_idx: std.Vec<u64> = std.Vec.new()
+    for fi in 0..std.Vec.len(following) {
+        let k = lower_str(clean_artist_name(following[fi].name))
+        let at: u64 = 0
+        let found = false
+        for i in 0..std.Vec.len(fol_keys) {
+            if fol_keys[i] == k {
+                at = i
+                found = true
+            }
+        }
+        if found {
+            fol_idx[at] = fi
+        } else {
+            std.Vec.push(mut fol_keys, k)
+            std.Vec.push(mut fol_idx, fi)
+        }
+    }
+    let credit_keys: std.Vec<str> = std.Vec.new()
+    let credit_tracks: std.Vec<std.Vec<str>> = std.Vec.new()
+    let thumb_keys: std.Vec<str> = std.Vec.new()
+    let thumbs: std.Vec<str> = std.Vec.new()
+    let chan_keys: std.Vec<str> = std.Vec.new()
+    let chans: std.Vec<str> = std.Vec.new()
+    for t in all_tracks {
+        let credits = split_artist_credits(t.artist)
+        let first_lower = if std.Vec.len(credits) > 0 { lower_str(credits[0]) } else { "" }
+        for credit in credits {
+            let k = lower_str(credit)
+            let at: u64 = 0
+            let found = false
+            for i in 0..std.Vec.len(credit_keys) {
+                if credit_keys[i] == k {
+                    at = i
+                    found = true
+                }
+            }
+            if found {
+                let inner = clone_str_vec(credit_tracks[at])
+                std.Vec.push(mut inner, t.id.clone())
+                credit_tracks[at] = inner
+            } else {
+                std.Vec.push(mut credit_keys, k.clone())
+                let ids = std.Vec.new()
+                std.Vec.push(mut ids, t.id.clone())
+                std.Vec.push(mut credit_tracks, ids)
+            }
+            if t.thumbnail != "" && !contains_str(thumb_keys, k) {
+                std.Vec.push(mut thumb_keys, k.clone())
+                std.Vec.push(mut thumbs, t.thumbnail.clone())
+            }
+            if t.channel_id != "" && k == first_lower && !contains_str(chan_keys, k) {
+                std.Vec.push(mut chan_keys, k.clone())
+                std.Vec.push(mut chans, t.channel_id.clone())
+            }
+        }
+    }
+    let out = std.Vec.new()
+    for a in profile.artists {
+        let fol_at: u64 = 0
+        let has_fol = false
+        for i in 0..std.Vec.len(fol_keys) {
+            if fol_keys[i] == a.key {
+                fol_at = fol_idx[i]
+                has_fol = true
+            }
+        }
+        let engaged = a.plays >= 1 || a.likes >= 1 || (has_fol && !following[fol_at].auto) || a.raw >= 0.45
+        if !engaged {
+            continue
+        }
+        let local_ids: std.Vec<str> = std.Vec.new()
+        for i in 0..std.Vec.len(credit_keys) {
+            if credit_keys[i] == a.key {
+                for id in credit_tracks[i] {
+                    std.Vec.push(mut local_ids, id.clone())
+                }
+            }
+        }
+        let name = if has_fol { following[fol_at].name.clone() } else { a.label.clone() }
+        let channel_id = if has_fol && following[fol_at].id != "" { following[fol_at].id.clone() } else { lookup_str(chan_keys, chans, a.key) }
+        let thumbnail = if has_fol && following[fol_at].thumbnail != "" { following[fol_at].thumbnail.clone() } else { lookup_str(thumb_keys, thumbs, a.key) }
+        std.Vec.push(mut out, FreqInfo { key: a.key.clone(), name: name, channel_id: channel_id, thumbnail: thumbnail, score: a.score, plays: a.plays, likes: a.likes, followed: has_fol, track_ids: local_ids })
+        if std.Vec.len(out) >= limit {
+            break
+        }
+    }
+    out
+}
+
+pub fn is_frequented_artist(artist_raw: str, following: std.Vec<TFollow>, profile: TProfile) -> bool {
+    let credits = split_artist_credits(artist_raw)
+    let followed_keys: std.Vec<str> = std.Vec.new()
+    for f in following {
+        std.Vec.push(mut followed_keys, lower_str(clean_artist_name(f.name)))
+    }
+    for c in credits {
+        let k = lower_str(c)
+        if contains_str(followed_keys, k) {
+            return true
+        }
+        let at = find_scored(profile.artist_index, k)
+        if at is .Some(i) {
+            let a = profile.artist_index[i]
+            if a.plays >= 1 || a.likes >= 1 || a.raw >= 0.4 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// ---- candidate scoring ----
+
+priv fn is_bad_title(title: str) -> bool {
+    let b = lower_bytes(std.bytes.of_str(title))
+    let plain = std.Vec.new()
+    for w in ["full album", "full ep", "compilation", "karaoke", "instrumental version", "nightcore", "sped up", "slowed", "reverb", "8d audio", "reaction", "review", "tutorial", "lesson"] {
+        std.Vec.push(mut plain, w.clone())
+    }
+    for w in plain {
+        if contains_sub(b, w) {
+            return true
+        }
+    }
+    let bounded = std.Vec.new()
+    for w in ["1 hour", "2 hour", "10 hour", "10 hours"] {
+        std.Vec.push(mut bounded, w.clone())
+    }
+    contains_bounded(b, bounded)
+}
+
+pub fn score_track_for_taste(track: TTrack, profile: TProfile, opts: TScoreOpts) -> f64 {
+    let mut_score: f64 = 0.0
+    let credits = split_artist_credits(track.artist)
+    let matched_known = false
+    let ci: u64 = 0
+    for credit in credits {
+        let k = lower_str(credit)
+        let scale = if ci == 0 { 1.0 } else { 0.55 }
+        let at = find_scored(profile.artist_index, k)
+        if at is .Some(i) {
+            matched_known = true
+            let a = profile.artist_index[i]
+            mut_score = mut_score + 3.35 * a.score * scale
+            if a.skips > a.plays && a.skips >= 2 {
+                mut_score = mut_score - 2.6 * scale
+            }
+        }
+        if contains_str(opts.known, k) {
+            matched_known = true
+        }
+        ci = ci + 1
+    }
+    let slot_bias_on = if opts.has_slot_bias { opts.slot_bias } else { true }
+    for g in track_genres(track) {
+        let at = find_scored(profile.genre_index, g.id)
+        if at is .Some(i) {
+            mut_score = mut_score + 2.3 * profile.genre_index[i].score * g.weight
+        }
+        if slot_bias_on {
+            let aff = affinity_get(profile, profile.current_slot, g.id)
+            if aff != 0.0 {
+                mut_score = mut_score + fmin(0.85, aff * 0.25) * g.weight
+            }
+        }
+    }
+    if !matched_known {
+        let discovery = if opts.has_discovery { opts.discovery } else { 0.5 }
+        let nbias = if opts.has_novelty_bias { opts.novelty_bias } else { 1.0 }
+        mut_score = mut_score + 1.55 * profile.novelty * discovery * nbias
+    }
+    if contains_str(opts.recent, track.id) {
+        mut_score = mut_score - 5.0
+    }
+    let d = track.duration
+    if d > 0 {
+        if d < 45 {
+            mut_score = mut_score - 1.5
+        } else if d > 720 {
+            mut_score = mut_score - 1.5
+        }
+        if d > 1200 {
+            mut_score = mut_score - 3.0
+        }
+    }
+    if is_bad_title(track.title) {
+        mut_score = mut_score - 1.6
+    }
+    if opts.hide_explicit && track.explicit {
+        mut_score = mut_score - 100.0
+    }
+    mut_score
+}
+
+pub fn rank_tracks(tracks: std.Vec<TTrack>, profile: TProfile, opts: TScoreOpts) -> std.Vec<TTrack> {
+    let idxs: std.Vec<u64> = std.Vec.new()
+    let scores: std.Vec<f64> = std.Vec.new()
+    for i in 0..std.Vec.len(tracks) {
+        std.Vec.push(mut idxs, i)
+        std.Vec.push(mut scores, score_track_for_taste(tracks[i], profile, opts))
+    }
+    let a: u64 = 1
+    while a < std.Vec.len(idxs) {
+        let b: u64 = a
+        while b > 0 && scores[b] > scores[b - 1] {
+            let ti = idxs[b]
+            idxs[b] = idxs[b - 1]
+            idxs[b - 1] = ti
+            let tv = scores[b]
+            scores[b] = scores[b - 1]
+            scores[b - 1] = tv
+            b = b - 1
+        }
+        a = a + 1
+    }
+    let out = std.Vec.new()
+    for i in idxs {
+        std.Vec.push(mut out, clone_track(tracks[i]))
+    }
+    out
+}
+
+pub fn taste_match(tracks: std.Vec<TTrack>, profile: TProfile) -> i64 {
+    if std.Vec.len(tracks) == 0 {
+        return 0
+    }
+    let opts = TScoreOpts { recent: std.Vec.new(), known: std.Vec.new(), has_discovery: false, discovery: 0.0, hide_explicit: false, has_novelty_bias: false, novelty_bias: 0.0, has_slot_bias: false, slot_bias: true }
+    let sum: f64 = 0.0
+    for t in tracks {
+        sum = sum + score_track_for_taste(t, profile, opts)
+    }
+    let avg = sum / std.i64.to_f64(std.u64.to_i64(std.Vec.len(tracks)))
+    round_half_up(clamp_f(52.0 + avg * 9.0, 5.0, 99.0))
+}
+
+// ---- constructors used by tests/demo ----
+
+pub struct TrackParts {
+    pub id: str
+    pub title: str
+    pub artist: str
+    pub album: str
+    pub duration: i64
+    pub explicit: bool
+    pub added_at_ms: i64
+}
+
+priv fn mk_track(p: TrackParts) -> TTrack {
+    TTrack { id: p.id.clone(), title: p.title.clone(), artist: p.artist.clone(), album: p.album.clone(), duration: p.duration, explicit: p.explicit, added_at_ms: p.added_at_ms, thumbnail: "", channel_id: "" }
+}
+
+priv fn mk_hist(track_id: str, at_ms: i64, hour: i64, seconds: i64, duration: i64, skipped: bool) -> THist {
+    THist { track_id: track_id.clone(), at_ms: at_ms, hour: hour, seconds: seconds, duration: duration, has_completed: false, completed: 0.0, skipped: skipped }
+}
+
+priv fn demo_input() -> TInput {
+    let tracks = std.Vec.new()
+    std.Vec.push(mut tracks, mk_track(TrackParts { id: "yt:1", title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: 202, explicit: false, added_at_ms: 1000 }))
+    std.Vec.push(mut tracks, mk_track(TrackParts { id: "yt:2", title: "Late Night Jazz Mix", artist: "Miles Davis", album: "Kind of Blue", duration: 480, explicit: false, added_at_ms: 2000 }))
+    std.Vec.push(mut tracks, mk_track(TrackParts { id: "yt:3", title: "Morning Pop Hit", artist: "Taylor Swift", album: "Midnights", duration: 210, explicit: true, added_at_ms: 3000 }))
+    let history = std.Vec.new()
+    std.Vec.push(mut history, mk_hist("yt:1", 1700000000000, 23, 190, 202, false))
+    std.Vec.push(mut history, mk_hist("yt:1", 1700086400000, 23, 185, 202, false))
+    std.Vec.push(mut history, mk_hist("yt:3", 1700172800000, 8, 12, 210, true))
+    let liked = std.Vec.new()
+    std.Vec.push(mut liked, "yt:1")
+    let stats = std.Vec.new()
+    std.Vec.push(mut stats, TStat { track_id: "yt:2", count: 9, seconds: 4300, last_played_ms: 1700100000000 })
+    let search = std.Vec.new()
+    std.Vec.push(mut search, "lofi beats to study")
+    TInput { tracks: tracks, history: history, liked: liked, stats: stats, search: search, following: std.Vec.new(), playlists: std.Vec.new(), half_life_days: 21.0, mutes: std.Vec.new() }
+}
+
+priv fn default_opts() -> TScoreOpts {
+    TScoreOpts { recent: std.Vec.new(), known: std.Vec.new(), has_discovery: false, discovery: 0.0, hide_explicit: false, has_novelty_bias: false, novelty_bias: 0.0, has_slot_bias: false, slot_bias: true }
+}
+
+// ---- demo entry: wires every export ----
+
+pub fn main() needs { std.sys.Stdio } {
+    let input = demo_input()
+    let now_ms: i64 = 1700200000000
+    let profile = build_taste_profile(input, now_ms, 8)
+    std.sys.Stdio.eprintln("norm=${normalize_text("Song (Official Video) [HD]!")} clean=${clean_artist_name("The Weeknd VEVO")} credits=${std.Vec.len(split_artist_credits("Gorillaz, De La Soul"))}")
+    std.sys.Stdio.eprintln("genres=${std.Vec.len(infer_genres("taylor swift pop hit"))} slot=${slot_of(3)} clamp=${clamp_f(2.0, 0.0, 1.0)}")
+    std.sys.Stdio.eprintln("signal=${has_taste_signal(input.history, input.liked, input.stats, input.following, input.playlists, input.search)} sig=${taste_signature(input.history, input.liked, input.stats, input.following, input.playlists, input.search, input.mutes, 8)}")
+    std.sys.Stdio.eprintln("profile plays=${profile.total_plays} skips=${profile.total_skips} topArtist=${profile.artists[0].key} energy=${profile.energy} tags=${profile.tags[0]}")
+    let cand = mk_track(TrackParts { id: "yt:9", title: "New Pop Song", artist: "Taylor Swift", album: "", duration: 200, explicit: false, added_at_ms: 0 })
+    std.sys.Stdio.eprintln("score=${score_track_for_taste(cand, profile, default_opts())} match=${taste_match(input.tracks, profile)} freq=${is_frequented_artist("Taylor Swift", input.following, profile)}")
+    let ranked = rank_tracks(input.tracks, profile, default_opts())
+    let freq = frequent_artists(input.tracks, input.following, profile, 6)
+    std.sys.Stdio.eprintln("ranked0=${ranked[0].id} frequent=${std.Vec.len(freq)} trackGenres=${std.Vec.len(track_genres(cand))}")
+}
+
+// ---- tests ----
+
+test "normalize_text mirrors the TS pipeline" {
+    assert normalize_text("Song (Official Video)") == "song"
+    assert normalize_text("Song [HD]") == "song"
+    assert normalize_text("Hello,   World!") == "hello world"
+    assert normalize_text("Rock & Roll - Live") == "rock & roll - live"
+    assert normalize_text("Unclosed (Bracket") == "unclosed bracket"
+    assert normalize_text("") == ""
+    assert normalize_text("  A  B  ") == "a b"
+}
+
+test "clean artist name strips suffixes in order" {
+    assert clean_artist_name("The Weeknd VEVO") == "The Weeknd"
+    assert clean_artist_name("Artist - Topic") == "Artist"
+    assert clean_artist_name("Artist Official") == "Artist"
+    assert clean_artist_name("  Spaced   Out  ") == "Spaced Out"
+    assert clean_artist_name("MyTopic") == "MyTopic"
+    assert clean_artist_name("") == ""
+}
+
+test "split artist credits handles compounds and separators" {
+    let a = split_artist_credits("Tyler, The Creator")
+    assert std.Vec.len(a) == 1 && a[0] == "Tyler, The Creator"
+    let b = split_artist_credits("Gorillaz, De La Soul")
+    assert std.Vec.len(b) == 2 && b[0] == "Gorillaz" && b[1] == "De La Soul"
+    let c = split_artist_credits("Starboy feat. Daft Punk")
+    assert std.Vec.len(c) == 2 && c[1] == "Daft Punk"
+    let d = split_artist_credits("Simon & Garfunkel")
+    assert std.Vec.len(d) == 1
+    let e = split_artist_credits("Alpha & Beta")
+    assert std.Vec.len(e) == 2 && e[0] == "Alpha" && e[1] == "Beta"
+    // TS quirk: one-letter parts are filtered (length > 1), leaving only
+    // the whole-string fallback.
+    let e2 = split_artist_credits("A & B")
+    assert std.Vec.len(e2) == 1 && e2[0] == "A & B"
+    let f = split_artist_credits("A & The B")
+    assert std.Vec.len(f) == 1 && f[0] == "A & The B"
+    let g = split_artist_credits("Unknown Artist")
+    assert std.Vec.len(g) == 1 && g[0] == "Unknown Artist"
+    let h = split_artist_credits("")
+    assert std.Vec.len(h) == 0
+}
+
+test "infer genres weights space keywords higher" {
+    assert std.Vec.len(infer_genres("")) == 0
+    let hits = infer_genres("taylor swift love story")
+    assert std.Vec.len(hits) >= 1 && hits[0].id == "pop"
+    assert hits[0].weight == 0.7
+    let tg = track_genres(mk_track(TrackParts { id: "yt:1", title: "Kind of Blue", artist: "Miles Davis", album: "Jazz", duration: 100, explicit: false, added_at_ms: 0 }))
+    assert std.Vec.len(tg) >= 1 && tg[0].id == "jazz"
+}
+
+test "has_taste_signal gates cold start" {
+    let empty_hist: std.Vec<THist> = std.Vec.new()
+    let empty_strs: std.Vec<str> = std.Vec.new()
+    let empty_stats: std.Vec<TStat> = std.Vec.new()
+    let empty_fol: std.Vec<TFollow> = std.Vec.new()
+    let empty_pl: std.Vec<TPlaylist> = std.Vec.new()
+    assert !has_taste_signal(empty_hist, empty_strs, empty_stats, empty_fol, empty_pl, empty_strs)
+    let liked = std.Vec.new()
+    std.Vec.push(mut liked, "yt:1")
+    assert has_taste_signal(empty_hist, liked, empty_stats, empty_fol, empty_pl, empty_strs)
+    let search = std.Vec.new()
+    std.Vec.push(mut search, "ab")
+    assert has_taste_signal(empty_hist, empty_strs, empty_stats, empty_fol, empty_pl, search)
+    let short_search = std.Vec.new()
+    std.Vec.push(mut short_search, "a")
+    assert !has_taste_signal(empty_hist, empty_strs, empty_stats, empty_fol, empty_pl, short_search)
+}
+
+test "empty profile has warm-up defaults" {
+    let input = TInput { tracks: std.Vec.new(), history: std.Vec.new(), liked: std.Vec.new(), stats: std.Vec.new(), search: std.Vec.new(), following: std.Vec.new(), playlists: std.Vec.new(), half_life_days: 21.0, mutes: std.Vec.new() }
+    let p = build_taste_profile(input, 1700200000000, 8)
+    assert p.total_plays == 0 && p.total_skips == 0 && p.total_seconds == 0
+    assert std.Vec.len(p.artists) == 0 && std.Vec.len(p.genres) == 0 && std.Vec.len(p.tracks) == 0
+    assert p.energy == 0.5 && p.completion == 0.75 && p.confidence == 0.0 && p.novelty == 0.0
+    assert p.peak_hour == 0
+    assert p.current_slot == "morning"
+    assert std.Vec.len(p.tags) == 2 && p.tags[0] == "Warming up" && p.tags[1] == "Night owl"
+}
+
+test "score penalties mirror TS" {
+    let input = demo_input()
+    let p = build_taste_profile(input, 1700200000000, 8)
+    let karaoke = mk_track(TrackParts { id: "yt:k", title: "Song (Karaoke Version)", artist: "Nobody", album: "", duration: 200, explicit: false, added_at_ms: 0 })
+    let plain = mk_track(TrackParts { id: "yt:p", title: "Song", artist: "Nobody", album: "", duration: 200, explicit: false, added_at_ms: 0 })
+    let s_plain = score_track_for_taste(plain, p, default_opts())
+    let s_karaoke = score_track_for_taste(karaoke, p, default_opts())
+    assert s_plain - s_karaoke > 1.5999 && s_plain - s_karaoke < 1.6001
+    let short = mk_track(TrackParts { id: "yt:s", title: "Song", artist: "Nobody", album: "", duration: 30, explicit: false, added_at_ms: 0 })
+    let s_short = score_track_for_taste(short, p, default_opts())
+    assert s_plain - s_short > 1.4999 && s_plain - s_short < 1.5001
+    let preview = mk_track(TrackParts { id: "yt:r", title: "Song Preview", artist: "Nobody", album: "", duration: 200, explicit: false, added_at_ms: 0 })
+    let s_preview = score_track_for_taste(preview, p, default_opts())
+    assert s_plain - s_preview > 1.5999 && s_plain - s_preview < 1.6001
+    assert taste_match(std.Vec.new(), p) == 0
+}
+
+test "fuzz: taste invariants hold" (seed: u64, mut random: std.Tape) {
+    let names = std.Vec.new()
+    std.Vec.push(mut names, "Gorillaz, De La Soul")
+    std.Vec.push(mut names, "Tyler, The Creator")
+    std.Vec.push(mut names, "A & B")
+    std.Vec.push(mut names, "Song feat. X")
+    std.Vec.push(mut names, "Unknown")
+    let state: u64 = (seed + random.pick(1000000)) % 2147483647 + 1
+    let round: u64 = 0
+    while round < 200 {
+        state = (state * 48271) % 2147483647
+        let name = names[state % 5]
+        let credits = split_artist_credits(name)
+        assert std.Vec.len(credits) >= 1
+        let hits = infer_genres(name)
+        assert std.Vec.len(hits) <= 3
+        let hi: u64 = 1
+        while hi < std.Vec.len(hits) {
+            assert hits[hi - 1].weight >= hits[hi].weight
+            hi = hi + 1
+        }
+        for h in hits {
+            assert h.weight >= 0.0 && h.weight <= 1.0
+        }
+        let input = TInput { tracks: std.Vec.new(), history: std.Vec.new(), liked: std.Vec.new(), stats: std.Vec.new(), search: std.Vec.new(), following: std.Vec.new(), playlists: std.Vec.new(), half_life_days: 21.0, mutes: std.Vec.new() }
+        let p = build_taste_profile(input, 1700200000000, std.u64.to_i64(state % 24))
+        assert p.energy >= 0.0 && p.energy <= 1.0
+        assert p.confidence >= 0.0 && p.confidence <= 1.0
+        assert std.Vec.len(p.tags) <= 6
+        round = round + 1
+    }
+}

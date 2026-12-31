@@ -194,7 +194,7 @@ export default function Settings() {
                 const a = sat / 100, l = light / 100;
                 const k = (n: number) => (n + h / 30) % 12;
                 const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-                const to2 = (x: number) => Math.round(255 * x).toString(16).padStart(2, '0');
+                const to2 = (x: number) => Math.round(255 * Math.min(1, Math.max(0, x))).toString(16).padStart(2, '0');
                 set({ accent: `#${to2(f(0))}${to2(f(8))}${to2(f(4))}`, dynamicTheme: false });
               }}>Roll</button>
               <button className="btn secondary small" title="Save the current accent" onClick={() => {

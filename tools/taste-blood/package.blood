@@ -1,0 +1,6 @@
+Package {
+    name: "tasteblood"
+    version: "0.1.0"
+    entry: "tasteblood.main"
+    ffi: Ffi {}
+}

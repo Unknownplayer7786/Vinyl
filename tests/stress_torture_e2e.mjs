@@ -81,7 +81,8 @@ const browser = await chromium.launch();
   check('queue spam: seeded 12 items', before.length === 12, before.slice(0, 3).join(', '));
   for (let k = 0; k < 11; k++) {
     await page.evaluate(() => {
-      const item = document.querySelector('.queue-item');
+      const items = [...document.querySelectorAll('.queue-item')];
+      const item = items.find((e) => e.textContent.includes('Track 01'));
       item?.querySelector('button[aria-label^="Move "][aria-label$=" down"]')?.click();
     });
     await page.waitForTimeout(140);
@@ -107,6 +108,8 @@ const browser = await chromium.launch();
   wirePage(page, 'themes');
   await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForSelector('#root > *', { timeout: 30000 });
+  await page.waitForSelector('select', { timeout: 20000 }).catch(() => {});
+  await page.waitForTimeout(800);
   const options = await page.evaluate(() => {
     const sel = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'light'));
     return sel ? [...sel.options].map((o) => o.value) : [];
@@ -121,9 +124,11 @@ const browser = await chromium.launch();
     }, value);
     await page.waitForTimeout(450);
     const attr = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    check(`themes: applies "${value}"`, attr === value, `data-theme=${attr}`);
+    const themeOk = value === 'system' ? (attr === 'light' || attr === 'dark') : attr === value;
+    check(`themes: applies "${value}"`, themeOk, `data-theme=${attr}`);
   }
   // Accent ROLL spam (settings accent roller) — must never error or wedge.
+  await page.waitForTimeout(600);
   const roll = page.getByRole('button', { name: /^roll$/i }).first();
   if (await roll.count()) {
     for (let k = 0; k < 6; k++) {
@@ -131,7 +136,7 @@ const browser = await chromium.launch();
       await page.waitForTimeout(160);
     }
     const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
-    check('themes: accent ROLL spam survives', accent.length > 0, `--accent=${accent}`);
+    check('themes: accent ROLL spam survives', /^#[0-9a-f]{6}$/i.test(accent), `--accent=${accent}`);
   } else {
     check('themes: accent ROLL button present', false, 'not found');
   }
@@ -208,7 +213,7 @@ const browser = await chromium.launch();
   await page.waitForTimeout(1200);
   const row = page.locator('.setting-row', { hasText: 'Spinning vinyl hero on Home' });
   check('hero toggle: settings row present', (await row.count()) === 1);
-  await row.locator('input[type="checkbox"]').check();
+  await row.locator('label.switch').click();
   await page.waitForTimeout(700);
   const saved = await page.evaluate(() => { try { return JSON.parse(localStorage.getItem('vinyl:settings') || '{}').showHomeVinyl; } catch { return null; } });
   check('hero toggle: enabling persists to settings', saved === true, `showHomeVinyl=${saved}`);

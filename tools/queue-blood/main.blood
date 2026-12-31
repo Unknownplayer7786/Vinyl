@@ -1,0 +1,766 @@
+namespace queueblood
+
+// Blood port of the deterministic queue-mapping core from
+// src/lib/categoryQueue.ts (dedupe, capPerArtist, ranked library merge,
+// buildCategoryQueue's queue assembly) and src/lib/songFamily.ts
+// (canonSongTitle, songFamilyKey, isDerivativeVersion, familyCap), plus
+// categories.ts isChartish. Reference/verifier only — NOT shipped.
+// Boundaries (stay in TS): categoriesOf classification, taste scoring
+// inputs, and the network searchFn top-up.
+
+pub struct Track {
+    pub id: str
+    pub title: str
+    pub artist: str
+}
+
+priv fn mk(id: str, title: str, artist: str) -> Track {
+    Track { id: id.clone(), title: title.clone(), artist: artist.clone() }
+}
+
+priv fn clone_track(t: Track) -> Track {
+    Track { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone() }
+}
+
+// ---- byte helpers ----
+
+priv fn is_space_byte(c: u8) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11
+}
+
+priv fn is_word_byte(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+}
+
+priv fn is_digit_byte(c: u8) -> bool {
+    c >= 48 && c <= 57
+}
+
+priv fn lower_bytes(b: std.Vec<u8>) -> std.Vec<u8> {
+    let out = std.Vec.new()
+    for c in b {
+        if c >= 65 && c <= 90 {
+            std.Vec.push_byte(mut out, c + 32)
+        } else {
+            std.Vec.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn match_word(b: std.Vec<u8>, at: u64, word: str) -> Option<u64> {
+    let n = std.Vec.len(b)
+    let m = word.len()
+    if at + m > n { return .None }
+    let k: u64 = 0
+    while k < m {
+        if b[at + k] != word.byte(k) { return .None }
+        k = k + 1
+    }
+    .Some(at + m)
+}
+
+priv fn starts_with_at(b: std.Vec<u8>, at: u64, pat: std.Vec<u8>) -> bool {
+    let n = std.Vec.len(b)
+    let m = std.Vec.len(pat)
+    if at + m > n { return false }
+    let k: u64 = 0
+    while k < m {
+        if b[at + k] != pat[k] { return false }
+        k = k + 1
+    }
+    true
+}
+
+priv fn contains_sub(b: std.Vec<u8>, needle: str) -> bool {
+    let p = std.bytes.of_str(needle)
+    let n = std.Vec.len(b)
+    let m = std.Vec.len(p)
+    if m == 0 || m > n { return false }
+    let i: u64 = 0
+    while i + m <= n {
+        if starts_with_at(b, i, p) { return true }
+        i = i + 1
+    }
+    false
+}
+
+priv fn boundary_before(b: std.Vec<u8>, i: u64) -> bool {
+    i == 0 || !is_word_byte(b[i - 1])
+}
+
+priv fn boundary_after(b: std.Vec<u8>, e: u64) -> bool {
+    e >= std.Vec.len(b) || !is_word_byte(b[e])
+}
+
+// Any bounded phrase from `phrases` (lower-case ASCII) present in lowered b.
+priv fn contains_bounded(b: std.Vec<u8>, phrases: std.Vec<str>) -> bool {
+    let n = std.Vec.len(b)
+    for phrase in phrases {
+        let p = std.bytes.of_str(phrase)
+        let m = std.Vec.len(p)
+        if m > 0 && m <= n {
+            let i: u64 = 0
+            while i + m <= n {
+                if starts_with_at(b, i, p) && boundary_before(b, i) && boundary_after(b, i + m) {
+                    return true
+                }
+                i = i + 1
+            }
+        }
+    }
+    false
+}
+
+priv fn contains_str(v: std.Vec<str>, s: str) -> bool {
+    for x in v {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn trimmed_lower(s: str) -> std.Vec<u8> {
+    let b = lower_bytes(std.bytes.of_str(s))
+    let n = std.Vec.len(b)
+    let start: u64 = 0
+    while start < n && is_space_byte(b[start]) {
+        start = start + 1
+    }
+    let end: u64 = n
+    while end > start && is_space_byte(b[end - 1]) {
+        end = end - 1
+    }
+    let out = std.Vec.new()
+    let i: u64 = start
+    while i < end {
+        std.Vec.push_byte(mut out, b[i])
+        i = i + 1
+    }
+    out
+}
+
+priv fn alnum_only_lower(s: str) -> std.Vec<u8> {
+    let b = lower_bytes(std.bytes.of_str(s))
+    let out = std.Vec.new()
+    for c in b {
+        if (c >= 97 && c <= 122) || is_digit_byte(c) {
+            std.Vec.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+// ---- categoryQueue.ts: dedupe + capPerArtist ----
+
+// `${artist.toLowerCase().trim()}|${title.toLowerCase().replace(/[^a-z0-9]/g, '')}`
+priv fn dedupe_key(t: Track) -> str fails { std.Malformed } {
+    let v = std.Vec.new()
+    for c in trimmed_lower(t.artist) {
+        std.Vec.push_byte(mut v, c)
+    }
+    std.Vec.push_byte(mut v, 124)
+    for c in alnum_only_lower(t.title) {
+        std.Vec.push_byte(mut v, c)
+    }
+    std.Vec.to_str(v)?
+}
+
+pub fn dedupe(list: std.Vec<Track>) -> std.Vec<Track> fails { std.Malformed } {
+    let seen_ids: std.Vec<str> = std.Vec.new()
+    let seen_songs: std.Vec<str> = std.Vec.new()
+    let out = std.Vec.new()
+    for t in list {
+        if contains_str(seen_ids, t.id) { continue }
+        let key = dedupe_key(t)?
+        if contains_str(seen_songs, key) { continue }
+        std.Vec.push(mut seen_ids, t.id.clone())
+        std.Vec.push(mut seen_songs, key)
+        std.Vec.push(mut out, clone_track(t))
+    }
+    out
+}
+
+pub fn cap_per_artist(list: std.Vec<Track>, cap: u64) -> std.Vec<Track> {
+    let keys: std.Vec<str> = std.Vec.new()
+    let counts: std.Vec<u64> = std.Vec.new()
+    let out = std.Vec.new()
+    for t in list {
+        let a_bytes = trimmed_lower(t.artist)
+        let a = std.Vec.to_str(a_bytes) ?? ""
+        let idx: u64 = 0
+        let found = false
+        for i in 0..std.Vec.len(keys) {
+            if keys[i] == a {
+                idx = i
+                found = true
+            }
+        }
+        if found {
+            if counts[idx] >= cap { continue }
+            counts[idx] = counts[idx] + 1
+        } else {
+            std.Vec.push(mut keys, a.clone())
+            std.Vec.push(mut counts, 1)
+        }
+        std.Vec.push(mut out, clone_track(t))
+    }
+    out
+}
+
+// ---- songFamily.ts: canonSongTitle ----
+
+// stripFeat on lowered bytes: "(feat. X)" groups and bare "feat. X..." clauses.
+priv fn strip_feat(b: std.Vec<u8>) -> std.Vec<u8> {
+    let n = std.Vec.len(b)
+    let out = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        let mut_next = i + 1
+        let mut_emit = true
+        if c == 40 {
+            let is_feat = match_word(b, i + 1, "feat.").is_some() || match_word(b, i + 1, "ft.").is_some() || match_word(b, i + 1, "featuring.").is_some()
+            if is_feat {
+                let q: u64 = i + 1
+                while q < n && b[q] != 41 {
+                    q = q + 1
+                }
+                if q < n {
+                    mut_emit = false
+                    mut_next = q + 1
+                    std.Vec.push_byte(mut out, 32)
+                }
+            }
+        } else if boundary_before(b, i) && (match_word(b, i, "feat.").is_some() || match_word(b, i, "ft.").is_some() || match_word(b, i, "featuring.").is_some()) {
+            let wlen = if match_word(b, i, "featuring.").is_some() { 10 } else { if match_word(b, i, "feat.").is_some() { 5 } else { 3 } }
+            let j: u64 = i + wlen
+            let k: u64 = j
+            while k < n && is_space_byte(b[k]) {
+                k = k + 1
+            }
+            if k > j {
+                let e: u64 = k
+                while e < n && b[e] != 44 && b[e] != 40 && b[e] != 91 {
+                    e = e + 1
+                }
+                if e > k {
+                    mut_emit = false
+                    mut_next = e
+                    std.Vec.push_byte(mut out, 32)
+                }
+            }
+        }
+        if mut_emit {
+            std.Vec.push_byte(mut out, c)
+        }
+        i = mut_next
+    }
+    out
+}
+
+priv fn bare_markers() -> std.Vec<str> {
+    let v = std.Vec.new()
+    std.Vec.push(mut v, "remix")
+    std.Vec.push(mut v, "rmx")
+    std.Vec.push(mut v, "extended")
+    std.Vec.push(mut v, "acoustic")
+    std.Vec.push(mut v, "instrumental")
+    std.Vec.push(mut v, "karaoke")
+    std.Vec.push(mut v, "covers")
+    std.Vec.push(mut v, "cover")
+    std.Vec.push(mut v, "vocals")
+    std.Vec.push(mut v, "vocal")
+    std.Vec.push(mut v, "rework")
+    std.Vec.push(mut v, "bootleg")
+    std.Vec.push(mut v, "flip")
+    v
+}
+
+priv fn canon_bytes(title: str) -> std.Vec<u8> {
+    let lowered = lower_bytes(std.bytes.of_str(title))
+    let no_feat = strip_feat(lowered)
+    // Parentheses/brackets removed (unclosed groups stay literal, matching
+    // the regexes; phase 4 turns the brackets themselves into spaces).
+    let n = std.Vec.len(no_feat)
+    let stage = std.Vec.new()
+    let i: u64 = 0
+    while i < n {
+        let c = no_feat[i]
+        if c == 40 || c == 91 {
+            let closer: u8 = if c == 40 { 41 } else { 93 }
+            let q: u64 = i + 1
+            while q < n && no_feat[q] != closer {
+                q = q + 1
+            }
+            if q < n {
+                std.Vec.push_byte(mut stage, 32)
+                i = q + 1
+            } else {
+                std.Vec.push_byte(mut stage, c)
+                i = i + 1
+            }
+        } else {
+            std.Vec.push_byte(mut stage, c)
+            i = i + 1
+        }
+    }
+    // Bare marker words -> space (bounded, TS alternation order kept).
+    let markers = bare_markers()
+    let m = std.Vec.len(stage)
+    let marked = std.Vec.new()
+    let j: u64 = 0
+    while j < m {
+        let hit_end: u64 = 0
+        let hit = false
+        if boundary_before(stage, j) {
+            for w in markers {
+                if match_word(stage, j, w) is .Some(e) {
+                    if boundary_after(stage, e) {
+                        hit = true
+                        hit_end = e
+                    }
+                }
+            }
+        }
+        if hit {
+            std.Vec.push_byte(mut marked, 32)
+            j = hit_end
+        } else {
+            std.Vec.push_byte(mut marked, stage[j])
+            j = j + 1
+        }
+    }
+    // [^a-z0-9]+ -> single space, trimmed.
+    let out = std.Vec.new()
+    for c in marked {
+        if (c >= 97 && c <= 122) || is_digit_byte(c) {
+            std.Vec.push_byte(mut out, c)
+        } else if std.Vec.len(out) > 0 && out[std.Vec.len(out) - 1] != 32 {
+            std.Vec.push_byte(mut out, 32)
+        }
+    }
+    if std.Vec.len(out) > 0 && out[std.Vec.len(out) - 1] == 32 {
+        let trimmed = std.Vec.new()
+        for k in 0..(std.Vec.len(out) - 1) {
+            std.Vec.push_byte(mut trimmed, out[k])
+        }
+        trimmed
+    } else {
+        out
+    }
+}
+
+pub fn canon_song_title(title: str) -> str fails { std.Malformed } {
+    std.Vec.to_str(canon_bytes(title))?
+}
+
+pub fn song_family_key(t: Track) -> str fails { std.Malformed } {
+    canon_song_title(t.title)?
+}
+
+// lullab\w* special case shared by both derivative regexes.
+priv fn has_lullab_word(b: std.Vec<u8>) -> bool {
+    let n = std.Vec.len(b)
+    let i: u64 = 0
+    while i + 6 <= n {
+        if starts_with_at(b, i, std.bytes.of_str("lullab")) && boundary_before(b, i) {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+pub fn is_derivative(t: Track) -> bool {
+    let title = lower_bytes(std.bytes.of_str(t.title))
+    let artist = lower_bytes(std.bytes.of_str(t.artist))
+    let artist_phrases = std.Vec.new()
+    for w in ["karaoke", "covers", "cover", "instrumental", "tribute", "made popular", "made famous", "orchestra", "philharmonic", "symphony"] {
+        std.Vec.push(mut artist_phrases, w.clone())
+    }
+    if contains_bounded(artist, artist_phrases) || has_lullab_word(artist) { return true }
+    let title_phrases = std.Vec.new()
+    for w in ["remix", "rmx", "extended", "acoustic", "instrumental", "karaoke", "cover", "covers", "vocal", "vocals", "spanglish", "salsa", "nashville", "made popular", "made famous", "popularized", "tribute", "rework", "bootleg", "flip", "edit"] {
+        std.Vec.push(mut title_phrases, w.clone())
+    }
+    contains_bounded(title, title_phrases) || has_lullab_word(title)
+}
+
+pub fn family_cap(list: std.Vec<Track>) -> std.Vec<Track> fails { std.Malformed } {
+    let order: std.Vec<str> = std.Vec.new()
+    let chosen = std.Vec.new()
+    for t in list {
+        let key = song_family_key(t)?
+        if key == "" { continue }
+        let idx: u64 = 0
+        let found = false
+        for i in 0..std.Vec.len(order) {
+            if order[i] == key {
+                idx = i
+                found = true
+            }
+        }
+        if !found {
+            std.Vec.push(mut order, key)
+            std.Vec.push(mut chosen, clone_track(t))
+        } else if is_derivative(chosen[idx]) && !is_derivative(t) {
+            chosen[idx] = clone_track(t)
+        }
+    }
+    chosen
+}
+
+// ---- categories.ts isChartish ----
+
+// norm(): lower, [^a-z0-9&\-\s] -> space, collapse whitespace, trim.
+priv fn norm_bytes(s: str) -> std.Vec<u8> {
+    let b = lower_bytes(std.bytes.of_str(s))
+    let out: std.Vec<u8> = std.Vec.new()
+    for c in b {
+        let keep = (c >= 97 && c <= 122) || is_digit_byte(c) || c == 38 || c == 45 || is_space_byte(c)
+        if keep {
+            if is_space_byte(c) {
+                if std.Vec.len(out) > 0 && out[std.Vec.len(out) - 1] != 32 {
+                    std.Vec.push_byte(mut out, 32)
+                }
+            } else {
+                std.Vec.push_byte(mut out, c)
+            }
+        } else if std.Vec.len(out) > 0 && out[std.Vec.len(out) - 1] != 32 {
+            std.Vec.push_byte(mut out, 32)
+        }
+    }
+    if std.Vec.len(out) > 0 && out[std.Vec.len(out) - 1] == 32 {
+        let trimmed = std.Vec.new()
+        for k in 0..(std.Vec.len(out) - 1) {
+            std.Vec.push_byte(mut trimmed, out[k])
+        }
+        trimmed
+    } else {
+        out
+    }
+}
+
+pub fn is_chartish(title: str, album: str, artist: str) -> bool {
+    let v = std.Vec.new()
+    std.Vec.push_str(mut v, title)
+    std.Vec.push_str(mut v, " ")
+    std.Vec.push_str(mut v, album)
+    std.Vec.push_str(mut v, " ")
+    std.Vec.push_str(mut v, artist)
+    let text_str = std.Vec.to_str(v) ?? ""
+    let text = norm_bytes(text_str)
+    let words = std.Vec.new()
+    for w in ["chart", "charts", "essentials", "greatest", "best of", "mixtape", "playlist", "radio", "weekly"] {
+        std.Vec.push(mut words, w.clone())
+    }
+    let n = std.Vec.len(text)
+    let heads = std.Vec.new()
+    std.Vec.push(mut heads, "top ")
+    std.Vec.push(mut heads, "best ")
+    let i: u64 = 0
+    while i < n {
+        if starts_with_at(text, i, std.bytes.of_str("top ")) {
+            let j: u64 = i + 4
+            if j < n && is_digit_byte(text[j]) { return true }
+        }
+        // (top|best) (\d+ )?(songs|tracks|hits)
+        for head in heads {
+            if starts_with_at(text, i, std.bytes.of_str(head)) {
+                let j: u64 = i + head.len()
+                let k: u64 = j
+                while k < n && is_digit_byte(text[k]) {
+                    k = k + 1
+                }
+                if k > j && k < n && text[k] == 32 {
+                    j = k + 1
+                }
+                if starts_with_at(text, j, std.bytes.of_str("songs")) || starts_with_at(text, j, std.bytes.of_str("tracks")) || starts_with_at(text, j, std.bytes.of_str("hits")) {
+                    return true
+                }
+            }
+        }
+        i = i + 1
+    }
+    for w in words {
+        if contains_sub(text, w) { return true }
+    }
+    false
+}
+
+// ---- ranked library merge (libraryTracksForChip tail) ----
+
+priv fn rank_group(list: std.Vec<Track>, scores: std.Vec<f64>, fits: std.Vec<f64>) -> std.Vec<Track> {
+    let idxs: std.Vec<u64> = std.Vec.new()
+    let eff: std.Vec<f64> = std.Vec.new()
+    for i in 0..std.Vec.len(list) {
+        std.Vec.push(mut idxs, i)
+        std.Vec.push(mut eff, scores[i] * (1.0 + 0.6 * fits[i]))
+    }
+    let a: u64 = 1
+    while a < std.Vec.len(idxs) {
+        let b: u64 = a
+        while b > 0 && eff[b] > eff[b - 1] {
+            let ti = idxs[b]
+            idxs[b] = idxs[b - 1]
+            idxs[b - 1] = ti
+            let tv = eff[b]
+            eff[b] = eff[b - 1]
+            eff[b - 1] = tv
+            b = b - 1
+        }
+        a = a + 1
+    }
+    let out = std.Vec.new()
+    for i in idxs {
+        std.Vec.push(mut out, clone_track(list[i]))
+    }
+    out
+}
+
+pub fn rank_library(named: std.Vec<Track>, named_scores: std.Vec<f64>, named_fits: std.Vec<f64>, charts: std.Vec<Track>, chart_scores: std.Vec<f64>, chart_fits: std.Vec<f64>) -> std.Vec<Track> fails { std.Malformed } {
+    let merged = std.Vec.new()
+    for t in rank_group(named, named_scores, named_fits) {
+        std.Vec.push(mut merged, clone_track(t))
+    }
+    for t in rank_group(charts, chart_scores, chart_fits) {
+        std.Vec.push(mut merged, clone_track(t))
+    }
+    family_cap(merged)?
+}
+
+// ---- buildCategoryQueue deterministic core ----
+
+pub struct BuiltQueue {
+    pub tracks: std.Vec<Track>
+    pub from_library: u64
+    pub from_search: u64
+}
+
+pub fn build_queue_core(library: std.Vec<Track>, gathered: std.Vec<Track>, target: u64, use_search: bool) -> BuiltQueue fails { std.Malformed } {
+    let lib_len = std.Vec.len(library)
+    let mut_queue = cap_per_artist(dedupe(library)?, 3)
+    let from_search: u64 = 0
+    if use_search && std.Vec.len(mut_queue) < target {
+        let before = std.Vec.len(mut_queue)
+        let merged = std.Vec.new()
+        for t in mut_queue {
+            std.Vec.push(mut merged, clone_track(t))
+        }
+        for t in gathered {
+            std.Vec.push(mut merged, clone_track(t))
+        }
+        mut_queue = cap_per_artist(family_cap(dedupe(merged)?)?, 3)
+        if std.Vec.len(mut_queue) > before {
+            from_search = std.Vec.len(mut_queue) - before
+        }
+    }
+    if std.Vec.len(mut_queue) < 2 {
+        let merged = std.Vec.new()
+        for t in mut_queue {
+            std.Vec.push(mut merged, clone_track(t))
+        }
+        let take = if lib_len < target { lib_len } else { target }
+        for i in 0..take {
+            std.Vec.push(mut merged, clone_track(library[i]))
+        }
+        // library was moved into dedupe above; rebuild from merged head copy
+        mut_queue = family_cap(dedupe(merged)?)?
+    }
+    let from_library = if lib_len < std.Vec.len(mut_queue) { lib_len } else { std.Vec.len(mut_queue) }
+    let tracks = std.Vec.new()
+    let take = if std.Vec.len(mut_queue) < target { std.Vec.len(mut_queue) } else { target }
+    for i in 0..take {
+        std.Vec.push(mut tracks, clone_track(mut_queue[i]))
+    }
+    BuiltQueue { tracks: tracks, from_library: from_library, from_search: from_search }
+}
+
+// ---- demo entry: wires every export ----
+
+pub fn main() needs { std.sys.Stdio } fails { std.Malformed } {
+    let pool = std.Vec.new()
+    std.Vec.push(mut pool, mk("yt:1", "Blinding Lights (vocal)", "The Weeknd"))
+    std.Vec.push(mut pool, mk("yt:2", "Blinding Lights", "The Weeknd"))
+    std.Vec.push(mut pool, mk("yt:3", "Blinding Lights (Karaoke Version)", "DJ Cop"))
+    std.Vec.push(mut pool, mk("yt:4", "Top 40 Hits 2024", "Charts Bot"))
+    let dd = dedupe(pool)?
+    let fam = family_cap(pool)?
+    let capped = cap_per_artist(pool, 3)
+    std.sys.Stdio.eprintln("dedupe=${std.Vec.len(dd)} family=${std.Vec.len(fam)} cap=${std.Vec.len(capped)} canon=${canon_song_title("Blinding Lights (vocal)")?} deriv=${is_derivative(mk("yt:9", "Song (Remix)", "DJ X"))} chartish=${is_chartish("Top 40 Hits", "", "Charts Bot")}")
+    let ranked = rank_library(pool, std.Vec.filled(4, 1.0), std.Vec.filled(4, 0.0), std.Vec.new(), std.Vec.new(), std.Vec.new())?
+    std.sys.Stdio.eprintln("ranked=${std.Vec.len(ranked)}")
+    let built = build_queue_core(pool, std.Vec.new(), 15, false)?
+    std.sys.Stdio.eprintln("built=${std.Vec.len(built.tracks)} fromLib=${built.from_library} fromSearch=${built.from_search}")
+}
+
+// ---- tests ----
+
+test "dedupe by id then by artist+title" {
+    let list = std.Vec.new()
+    std.Vec.push(mut list, mk("yt:1", "Song One", "Artist A"))
+    std.Vec.push(mut list, mk("yt:1", "Song One", "Artist A"))
+    std.Vec.push(mut list, mk("yt:2", "Song One!", " artist a "))
+    std.Vec.push(mut list, mk("yt:3", "Another", "Artist B"))
+    let out = dedupe(list)?
+    assert std.Vec.len(out) == 2
+    assert out[0].id == "yt:1"
+    assert out[1].id == "yt:3"
+}
+
+test "cap_per_artist stops one artist flooding" {
+    let list = std.Vec.new()
+    std.Vec.push(mut list, mk("yt:1", "S1", "Same Artist"))
+    std.Vec.push(mut list, mk("yt:2", "S2", "same artist"))
+    std.Vec.push(mut list, mk("yt:3", "S3", "Same Artist"))
+    std.Vec.push(mut list, mk("yt:4", "S4", "Other"))
+    let out = cap_per_artist(list, 2)
+    assert std.Vec.len(out) == 3
+    assert out[2].id == "yt:4"
+}
+
+test "canon strips versions feats and markers" {
+    assert canon_song_title("Blinding Lights (vocal)")? == "blinding lights"
+    assert canon_song_title("Blinding Lights")? == "blinding lights"
+    assert canon_song_title("Song (feat. Someone)")? == "song"
+    assert canon_song_title("Song feat. Someone Else")? == "song"
+    assert canon_song_title("Song (Remix)")? == "song"
+    assert canon_song_title("Song [Acoustic]")? == "song"
+    assert canon_song_title("  Hello,   World! ")? == "hello world"
+    assert canon_song_title("(feat. X)")? == ""
+}
+
+test "derivative detection" {
+    assert is_derivative(mk("yt:1", "Song (Remix)", "DJ X"))
+    assert is_derivative(mk("yt:1", "Song", "Karaoke Kings"))
+    assert is_derivative(mk("yt:1", "Lullaby Versions", "Someone"))
+    assert is_derivative(mk("yt:1", "Song (Spanglish)", "Someone"))
+    assert !is_derivative(mk("yt:1", "Song", "Original Artist"))
+    assert !is_derivative(mk("yt:1", "Remixology", "Someone"))
+}
+
+test "family_cap keeps one clean cut per composition" {
+    let list = std.Vec.new()
+    std.Vec.push(mut list, mk("yt:1", "Blinding Lights (Karaoke)", "DJ Cop"))
+    std.Vec.push(mut list, mk("yt:2", "Other Song", "Artist B"))
+    std.Vec.push(mut list, mk("yt:3", "Blinding Lights", "The Weeknd"))
+    let out = family_cap(list)?
+    assert std.Vec.len(out) == 2
+    assert out[0].id == "yt:3"
+    assert out[1].id == "yt:2"
+}
+
+test "family_cap drops empty canon titles" {
+    let list = std.Vec.new()
+    std.Vec.push(mut list, mk("yt:1", "(Remix)", "DJ X"))
+    std.Vec.push(mut list, mk("yt:2", "Real Song", "Artist B"))
+    let out = family_cap(list)?
+    assert std.Vec.len(out) == 1
+    assert out[0].id == "yt:2"
+}
+
+test "chartish detection mirrors the regexes" {
+    assert is_chartish("Top 40 Hits 2024", "", "Various")
+    assert is_chartish("Best Songs Ever", "", "Various")
+    assert is_chartish("Weekly Playlist", "", "DJ")
+    assert is_chartish("Song", "Greatest Hits", "Artist")
+    assert !is_chartish("My Song", "", "My Artist")
+    assert is_chartish("Stop Songs", "", "Artist")  // TS regexes have no word boundaries
+}
+
+test "rank_library puts named first and fit can overtake" {
+    let named = std.Vec.new()
+    std.Vec.push(mut named, mk("yt:a", "Alpha", "Artist A"))
+    std.Vec.push(mut named, mk("yt:b", "Bravo", "Artist B"))
+    let ns = std.Vec.new()
+    std.Vec.push(mut ns, 10.0)
+    std.Vec.push(mut ns, 9.0)
+    let nf = std.Vec.new()
+    std.Vec.push(mut nf, 0.0)
+    std.Vec.push(mut nf, 1.0)
+    let charts = std.Vec.new()
+    std.Vec.push(mut charts, mk("yt:c", "Charlie", "Artist C"))
+    let cs = std.Vec.new()
+    std.Vec.push(mut cs, 99.0)
+    let cf = std.Vec.new()
+    std.Vec.push(mut cf, 0.0)
+    let out = rank_library(named, ns, nf, charts, cs, cf)?
+    assert std.Vec.len(out) == 3
+    assert out[0].id == "yt:b"
+    assert out[1].id == "yt:a"
+    assert out[2].id == "yt:c"
+}
+
+test "build core tops up and counts from_search" {
+    let lib = std.Vec.new()
+    std.Vec.push(mut lib, mk("yt:1", "Lib Song", "Lib Artist"))
+    let gathered = std.Vec.new()
+    std.Vec.push(mut gathered, mk("yt:2", "Found Song", "Found Artist"))
+    std.Vec.push(mut gathered, mk("yt:3", "Lib Song", "Lib Artist"))
+    let built = build_queue_core(lib, gathered, 15, true)?
+    assert std.Vec.len(built.tracks) == 2
+    assert built.from_search == 1
+    assert built.from_library == 1
+}
+
+test "build core slices to target" {
+    let lib = std.Vec.new()
+    for n in 0..10 {
+        std.Vec.push(mut lib, mk("yt:x${n}", "Song ${n}", "Artist ${n}"))
+    }
+    let built = build_queue_core(lib, std.Vec.new(), 3, false)?
+    assert std.Vec.len(built.tracks) == 3
+}
+
+test "fuzz: queue invariants hold on random pools" (seed: u64, mut random: std.Tape) {
+    let titles = std.Vec.new()
+    std.Vec.push(mut titles, "Blinding Lights")
+    std.Vec.push(mut titles, "Blinding Lights (Karaoke)")
+    std.Vec.push(mut titles, "Other Song")
+    std.Vec.push(mut titles, "Song (Remix)")
+    std.Vec.push(mut titles, "Real Tune")
+    let artists = std.Vec.new()
+    std.Vec.push(mut artists, "The Weeknd")
+    std.Vec.push(mut artists, "DJ Cop")
+    std.Vec.push(mut artists, "Artist B")
+    let state: u64 = (seed + random.pick(1000000)) % 2147483647 + 1
+    let round: u64 = 0
+    while round < 200 {
+        let pool = std.Vec.new()
+        let count: u64 = 0
+        while count < 12 {
+            state = (state * 48271) % 2147483647
+            let ti = state % 5
+            state = (state * 48271) % 2147483647
+            let ai = state % 3
+            state = (state * 48271) % 2147483647
+            std.Vec.push(mut pool, mk("yt:${state % 7}", titles[ti], artists[ai]))
+            count = count + 1
+        }
+        let dd = dedupe(pool)?
+        let fam = family_cap(pool)?
+        let built = build_queue_core(pool, std.Vec.new(), 5, false)?
+        assert std.Vec.len(built.tracks) <= 5
+        // family_cap: one per family
+        let fi: u64 = 0
+        while fi < std.Vec.len(fam) {
+            let fj: u64 = fi + 1
+            while fj < std.Vec.len(fam) {
+                assert song_family_key(fam[fi])? != song_family_key(fam[fj])?
+                fj = fj + 1
+            }
+            fi = fi + 1
+        }
+        // dedupe: unique ids
+        let di: u64 = 0
+        while di < std.Vec.len(dd) {
+            let dj: u64 = di + 1
+            while dj < std.Vec.len(dd) {
+                assert dd[di].id != dd[dj].id
+                dj = dj + 1
+            }
+            di = di + 1
+        }
+        round = round + 1
+    }
+}

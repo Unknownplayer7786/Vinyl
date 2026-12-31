@@ -1,0 +1,6 @@
+Package {
+    name: "timeblood"
+    version: "0.1.0"
+    entry: "timeblood.main"
+    ffi: Ffi {}
+}
