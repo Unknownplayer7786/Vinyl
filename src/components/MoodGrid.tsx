@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibrary } from '../state/library';
 import { player } from '../player/controller';
 import { navigate } from '../state/router';
@@ -11,6 +11,7 @@ import { playCategory } from '../lib/playCategory';
 import { engagedTrackIds } from '../lib/ownership';
 import type { HourShape } from '../lib/timebar';
 import type { Track } from '../lib/types';
+import { staggerIn } from '../lib/motion';
 
 interface MoodTile extends MoodTileSuggestion {
   seeds: string[];
@@ -138,12 +139,22 @@ export default function MoodGrid() {
   const [hero, ...rest] = tiles;
   const anyPersonal = tiles.some((t) => t.now);
   const learned = tiles.some((t) => t.source !== 'clock');
+  // GSAP stagger-in the moment tiles first populate (once per mount;
+  // reduced-motion / animations-off are handled inside staggerIn).
+  const moodsRef = useRef<HTMLDivElement>(null);
+  const staggerPlayedRef = useRef(false);
+  useEffect(() => {
+    if (!staggerPlayedRef.current && tiles.length > 0) {
+      staggerPlayedRef.current = true;
+      staggerIn(moodsRef.current, '.mood-tile, .mood-hero');
+    }
+  }, [tiles.length]);
 
   if (!hero) {
     // Nothing owned yet (a brand-new library). Do not vanish — show what the
     // moods *are* and let one tap start the learning loop.
     return (
-      <div className="moods">
+      <div className="moods" ref={moodsRef}>
         <div className="moods-head">
           <span className="moods-head-text">
             Nothing here yet — pick a mood and Vinyl starts learning your day from it
@@ -174,7 +185,7 @@ export default function MoodGrid() {
   }
 
   return (
-    <div className="moods">
+    <div className="moods" ref={moodsRef}>
       <div className="moods-head">
         <span className="moods-head-text">
           {anyPersonal

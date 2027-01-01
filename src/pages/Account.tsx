@@ -10,6 +10,7 @@ import { formatRelative } from '../lib/format';
 import { CLOUD_REPO } from '../lib/cloud';
 import { useTasteSync, tasteSync, detectLinkProvider, PROVIDER_LABEL, type SyncProvider } from '../lib/tasteSync';
 import { toast } from '../state/toast';
+import { Button } from '../components/ui/button';
 
 const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo&description=Vinyl%20Cloud%20Sync';
 
@@ -135,7 +136,7 @@ function CloudPanel() {
             <input className="input" type="password" aria-label="GitHub token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_… or ghp_…" autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter' && token.trim()) connect(); }} />
           </div>
           <InlineError msg={localError || acc.error} onDismiss={() => setLocalError(null)} />
-          <button className="btn" onClick={connect} disabled={busy || !token.trim()}>{busy ? <RefreshCw size={15} className="vinyl-spin" /> : <Github size={15} />} {busy ? 'Connecting…' : 'Connect & sync'}</button>
+          <Button onClick={connect} disabled={busy || !token.trim()}>{busy ? <RefreshCw size={15} className="vinyl-spin" /> : <Github size={15} />} {busy ? 'Connecting…' : 'Connect & sync'}</Button>
           <div className="cloud-note"><ShieldCheck size={14} /><span>The token is kept <b>in memory for this session only</b> — it is never written to this browser's storage, never included in a backup, and sent only to GitHub. Reconnecting after a reload takes one paste. Use a fine-grained token limited to a single repository with <b>Contents: read &amp; write</b>. Revoke it anytime in GitHub settings.</span></div>
         </div>
       ) : (

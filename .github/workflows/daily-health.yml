@@ -15,9 +15,9 @@ jobs:
     # (GitHub's hard job cap is 6h).
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -85,18 +85,26 @@ jobs:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: node tests/ui_stress_e2e.mjs
 
-      - name: Live floating mini-player, karaoke & adaptive viewport stress
+      - name: Live floating mini-player & karaoke suite
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
-        run: |
-          node tests/new_features_e2e.mjs
-          node tests/adaptive_stress_e2e.mjs
+        run: node tests/new_features_e2e.mjs
+
+      # Split from the suite above so one flake cannot mask the other, and
+      # allowed to run after a failure (!cancelled() skips only on cancel):
+      # the matrix evidence below is worth collecting either way.
+      - name: Live adaptive viewport stress suite
+        if: ${{ !cancelled() }}
+        env:
+          BASE: https://unknownplayer7786.github.io/Vinyl
+        run: node tests/adaptive_stress_e2e.mjs
 
       # The platform matrix: every engine x every device profile x every cell
       # (routes, transport, navigation, menus, palette, full player, mini player,
       # modals, settings, themes, offline, reflow). It reruns itself until a
       # round is clean, so one flake does not fail the nightly health check.
       - name: Live platform matrix (Chromium x Firefox x WebKit, 11 device profiles)
+        if: ${{ !cancelled() }}
         env:
           BASE: https://unknownplayer7786.github.io/Vinyl
         run: |
@@ -106,7 +114,7 @@ jobs:
 
       - name: Upload matrix reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: matrix-reports
           path: matrix-*.json

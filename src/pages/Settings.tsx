@@ -6,6 +6,7 @@ import { refreshSuggestions } from '../lib/recommend';
 import { formatRelative } from '../lib/format';
 import { useLibrary } from '../state/library';
 import { useSettings, library } from '../state/library';
+import { Button } from '../components/ui/button';
 
 /** Built-in accent presets (ported from LastWave's AccentPresetGrid). */
 const ACCENT_PRESETS: ReadonlyArray<readonly [string, string]> = [
@@ -176,7 +177,7 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Cloud size={17} /> Cloud account</h3>
         <Row label="Sync across devices" desc={acc.token ? `Connected as ${acc.login} — your library syncs to a private GitHub repo (free forever).` : 'Connect your GitHub account to sync your taste profile, playlists and history anywhere — free, no third-party cloud.'}>
-          <button className="btn secondary small" onClick={() => navigate('/account')}>{acc.token ? 'Manage' : 'Connect'}</button>
+          <Button variant="secondary" size="sm" onClick={() => navigate('/account')}>{acc.token ? 'Manage' : 'Connect'}</Button>
         </Row>
       </div>
 
@@ -187,7 +188,7 @@ export default function Settings() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <input type="color" aria-label="Accent color" className="color-input" value={s.accent.startsWith('#') ? s.accent : '#1ed760'} onChange={(e) => set({ accent: e.target.value, dynamicTheme: false })} />
-              <button className="btn secondary small" title="Roll a random accent" onClick={() => {
+              <Button variant="secondary" size="sm" title="Roll a random accent" onClick={() => {
                 const h = Math.floor(Math.random() * 360);
                 const sat = 58 + Math.random() * 36;
                 const light = 38 + Math.random() * 28;
@@ -196,18 +197,17 @@ export default function Settings() {
                 const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
                 const to2 = (x: number) => Math.round(255 * Math.min(1, Math.max(0, x))).toString(16).padStart(2, '0');
                 set({ accent: `#${to2(f(0))}${to2(f(8))}${to2(f(4))}`, dynamicTheme: false });
-              }}>Roll</button>
-              <button className="btn secondary small" title="Save the current accent" onClick={() => {
+              }}>Roll</Button>
+              <Button variant="secondary" size="sm" title="Save the current accent" onClick={() => {
                 const cur = (s.accent.startsWith('#') ? s.accent : '#1ed760').toLowerCase();
                 if (s.accentPresets.some((p) => p.hex.toLowerCase() === cur)) return;
                 set({ accentPresets: [...s.accentPresets, { name: `Accent ${s.accentPresets.length + 1}`, hex: cur }] });
-              }}>Save</button>
-              <button
-                className="btn secondary small"
+              }}>Save</Button>
+              <Button variant="secondary" size="sm"
                 title="Return to the normal adaptive accents — the accent follows the now-playing artwork"
                 onClick={() => set({ accent: '#1ed760', dynamicTheme: true })}
                 style={s.dynamicTheme ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
-              >Adaptive</button>
+              >Adaptive</Button>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {ACCENT_PRESETS.map(([name, hex]) => (
@@ -343,7 +343,7 @@ export default function Settings() {
           {lib.sync.error ? ` · ${lib.sync.error}` : ''}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-          <button className="btn secondary small" onClick={() => syncNow()} disabled={lib.sync.running}><Radio size={14} /> {lib.sync.running ? 'Syncing…' : 'Sync now'}</button>
+          <Button variant="secondary" size="sm" onClick={() => syncNow()} disabled={lib.sync.running}><Radio size={14} /> {lib.sync.running ? 'Syncing…' : 'Sync now'}</Button>
           <button className="btn ghost small" onClick={() => navigate('/foryou')}>View drops</button>
         </div>
         <div className="setting-desc" style={{ marginTop: 10 }}>Release radar runs directly in your browser against public catalog instances. For cross-device library and taste sync, connect your Cloud account.</div>
@@ -546,8 +546,8 @@ export default function Settings() {
           <span className={`badge${durable === false ? ' danger' : ''}`}>{durable === null ? '…' : durable ? 'Durable' : 'Memory only'}</span>
         </Row>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-          <button className="btn secondary" onClick={() => { downloadBackup(library.exportBackup()); toast('Backup exported', 'success'); }}><Download size={15} /> Export backup</button>
-          <button className="btn secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import backup</button>
+          <Button variant="secondary" onClick={() => { downloadBackup(library.exportBackup()); toast('Backup exported', 'success'); }}><Download size={15} /> Export backup</Button>
+          <Button variant="secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import backup</Button>
           <input ref={fileRef} type="file" accept="application/json" hidden tabIndex={-1} aria-hidden="true" onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
           <button className="btn ghost" onClick={async () => { await clearFiles(); toast('Offline audio cache cleared', 'success'); storageEstimate().then((e) => setUsage(e.usage)); }}><Trash2 size={15} /> Clear offline cache</button>
         </div>
@@ -562,7 +562,7 @@ export default function Settings() {
       <div className="settings-section">
         <h3><Shield size={17} /> Reset</h3>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button className="btn danger" onClick={() => { if (confirm('Reset library, playlists, likes, history and stats? Settings are kept.')) { library.resetAll(); player.clearQueue(); toast('Library reset', 'info'); } }}><RotateCcw size={15} /> Reset library</button>
+          <Button variant="destructive" onClick={() => { if (confirm('Reset library, playlists, likes, history and stats? Settings are kept.')) { library.resetAll(); player.clearQueue(); toast('Library reset', 'info'); } }}><RotateCcw size={15} /> Reset library</Button>
           <button className="btn ghost" onClick={() => navigate('/about')}><Info size={15} /> About Vinyl</button>
         </div>
       </div>

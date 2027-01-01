@@ -415,7 +415,13 @@ console.log('\n── 1. Enlarged Vinyl Cover, Outward Tonearm on Black Border &
     await page.waitForTimeout(5400);
     // Advance track so final listen flush dispatches scrobble past 5s threshold
     await page.locator('.pb-controls button[aria-label="Next"]').click();
-    await page.waitForTimeout(600);
+    // Scrobble flush is async (now-playing -> scrobble chain); on loaded CI
+    // runners a fixed 600ms wait flakes. Poll until both services fire.
+    const flushDeadline = Date.now() + 10000;
+    while (Date.now() < flushDeadline) {
+      if (scrobbleCalls.lastfm.some((s) => s.includes('track.scrobble')) && scrobbleCalls.listenbrainz.some((b) => b.listen_type === 'single')) break;
+      await page.waitForTimeout(250);
+    }
     assert(scrobbleCalls.lastfm.some((s) => s.includes('track.scrobble')), 'expected Last.fm scrobble');
     assert(scrobbleCalls.listenbrainz.some((b) => b.listen_type === 'single'), 'expected ListenBrainz scrobble');
     assert(errs.length === 0, `page errors: ${errs.join(' | ')}`);

@@ -54,6 +54,12 @@ pub fn audit(css: str) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } 
     fails = fails + check("progress row pinned to bar bottom", std.text.contains(css, ".player-bar .pb-progress { position: absolute; left: 0; right: 0; bottom: 2px; }"))?
     fails = fails + check("mobile play button pinned to bar centre", std.text.contains(css, "margin-left: calc(var(--pb-play-w, 44px) / -2);"))?
 
+    // Motion tokens: one ease everywhere (GSAP reads --dur in motion.ts),
+    // and one visible keyboard-focus ring.
+    fails = fails + check("single ease token defined", std.text.contains(css, "--ease-out: cubic-bezier(0.22, 1, 0.36, 1)") && std.text.contains(css, "--dur: .28s;"))?
+    fails = fails + check("no --spring alias remains", count_occurrences(css, "var(--spring)") == 0 && count_occurrences(css, "--spring:") == 0)?
+    fails = fails + check("global focus-visible ring", std.text.contains(css, "button:focus-visible"))?
+
     // Hero: opt-in block retained, compact header present.
     fails = fails + check("compact home-top header styled", std.text.contains(css, ".home-top {"))?
     fails = fails + check("hero stylesheet retained (toggle-on path)", std.text.contains(css, "@keyframes hero-sleeve-turn") && std.text.contains(css, ".hero-spinner {"))?

@@ -14,6 +14,7 @@ import SuggestionCard, { SuggestionSkeleton } from '../components/SuggestionCard
 import { useHomeFeed, refreshHomeFeed, type ArtistSpotlight } from '../lib/feed';
 import { hasTasteSignal, buildTasteProfile, frequentArtists } from '../lib/taste';
 import { toast } from '../state/toast';
+import { revealIn } from '../lib/motion';
 import MoodSuggestSection from '../components/MoodSuggestSection';
 import QuickTiles from '../components/QuickTiles';
 import BuzzRail from '../components/BuzzRail';
@@ -181,6 +182,10 @@ export default function Home() {
   const sug = useSuggestions();
   const feed = useHomeFeed();
   const heroRef = useRef<HTMLDivElement>(null);
+  const heroWrapRef = useRef<HTMLDivElement>(null);
+  // One-shot GSAP entrance for the sleeve when the opt-in hero is shown;
+  // the platter's own spin stays pure CSS underneath.
+  useEffect(() => { revealIn(heroWrapRef.current); }, []);
 
   // Cold-start gate (items #6 & #8): nothing personalized can render until the
   // app has sensed genuine taste — trending charts, moods and search stay live.
@@ -307,7 +312,7 @@ export default function Home() {
             sleeve, the grooves, the label and the sheen all live INSIDE one
             rotating node so nothing can de-sync, and the node carries no
             shadow/blur/filter of its own (that is what used to make it lag). */}
-        <div className="hero-art-wrap">
+        <div className="hero-art-wrap" ref={heroWrapRef}>
           <div className="hero-spinner" ref={heroRef} role="img" aria-label="Spinning vinyl sleeve">
             <div className="hero-platter">
               <span className="hero-grooves" aria-hidden="true" />
