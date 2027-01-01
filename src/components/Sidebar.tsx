@@ -71,7 +71,7 @@ export default function Sidebar() {
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
           </button>
         ))}
-        <div className="sidebar-section" style={{ padding: '14px 8px 6px' }}>More</div>
+        <div className="sidebar-section" style={{ padding: '16px 8px 8px' }}>More</div>
         <button className="sidebar-pl" onClick={() => go('/library?tab=server')}><Server size={16} /> Media server</button>
         <button className="sidebar-pl" onClick={() => go('/local')}><HardDrive size={16} /> Local files</button>
         <button className="sidebar-pl" onClick={() => go('/downloads')}><Download size={16} /> Downloads</button>

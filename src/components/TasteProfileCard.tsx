@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Clock, Zap, Compass, CheckCircle2, MinusCircle, Undo2, TrendingDown } from 'lucide-react';
+import { Disc3, Clock, Zap, Compass, CheckCircle2, MinusCircle, Undo2, TrendingDown } from 'lucide-react';
 import { library, useLibrary } from '../state/library';
 import { toast } from '../state/toast';
 import type { TasteProfile } from '../lib/taste';
@@ -36,7 +36,7 @@ export default function TasteProfileCard({ profile }: { profile: TasteProfile })
     <div className="taste-card">
       <div className="taste-head">
         <div>
-          <h3><Sparkles size={17} /> Your taste DNA</h3>
+          <h3><Disc3 size={17} /> Your taste DNA</h3>
           <div className="taste-sub">{suggestionConfidenceLabel(profile)} · {profile.totalPlays} plays · {formatDurationLong(profile.totalSeconds)}</div>
         </div>
         <div className="taste-confidence" title="Profile confidence">
@@ -101,7 +101,7 @@ export default function TasteProfileCard({ profile }: { profile: TasteProfile })
             <div key={a.key} className="artist-line">
               <span className="artist-rank">{i + 1}</span>
               <span className="artist-name">{a.label}</span>
-              <span className="artist-meta">{a.plays} plays{a.likes ? ` · ${a.likes} ♥` : ''}</span>
+              <span className="artist-meta">{a.plays} plays{a.likes ? ` · ${a.likes} likes` : ''}</span>
             </div>
           )) : <div className="taste-empty">No artist signals yet.</div>}
         </div>

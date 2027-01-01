@@ -105,8 +105,8 @@ export default function Wrapped() {
             <div className="stat-card"><div className="stat-value">{wrapped.streakDays}</div><div className="stat-label"><Flame size={13} style={{ verticalAlign: -2 }} /> Day streak</div></div>
             <div className="stat-card"><div className="stat-value">{wrapped.nightPct}%</div><div className="stat-label"><Moon size={13} style={{ verticalAlign: -2 }} /> Plays after midnight</div></div>
             <div className="stat-card">
-              <div className="stat-value">{peak ? '★' : '—'}</div>
-              <div className="stat-label"><Clock size={13} style={{ verticalAlign: -2 }} /> {peak ? `Peak day: ${peak}` : 'No peak day'}</div>
+              <div className="stat-value">{peak || '—'}</div>
+              <div className="stat-label"><Clock size={13} style={{ verticalAlign: -2 }} /> Peak day</div>
             </div>
           </div>
 

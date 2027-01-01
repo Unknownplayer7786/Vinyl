@@ -35,7 +35,7 @@ export default function MoodSuggestSection() {
 
   return (
     <Section
-      title={`Moods for your ${slot.toLowerCase()}`}
+      title={`Moods for the ${slot.toLowerCase()}`}
       action={<button className="section-link" onClick={() => navigate('/foryou')}>Taste & stats</button>}
     >
       <div className="row-sub">{head}</div>
@@ -54,10 +54,9 @@ export default function MoodSuggestSection() {
             data-now={t.now ? '1' : '0'}
             title={t.depth ? `Play ${t.label} — ${t.depth} of your tracks` : `Find ${t.label} music`}
           >
-            <span className="mood-tile-bar" aria-hidden="true" />
             <span className="mood-tile-head">
               <span className="mood-tile-name">{t.label}</span>
-              <span className="mood-tile-emoji" aria-hidden="true">{t.emoji}</span>
+              <span className="mood-tile-dot" aria-hidden="true" />
             </span>
             <span className="mood-tile-why">{t.why}</span>
           </button>

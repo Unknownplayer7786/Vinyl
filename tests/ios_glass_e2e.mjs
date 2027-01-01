@@ -30,7 +30,7 @@ await check('platform/cap detected as ios/touch', async () => {
   return `${d.platform}/${d.cap}/blur=${d.blur}`;
 });
 
-await check('cards keep glass layers on touch (stroke + sheen)', async () => {
+await check('cards keep hairline stroke over opaque base on touch', async () => {
   const d = await pg.evaluate(() => {
     const c = document.querySelector('.card');
     if (!c) throw new Error('no .card');
@@ -41,7 +41,7 @@ await check('cards keep glass layers on touch (stroke + sheen)', async () => {
     };
   });
   const layers = d.img.split('linear-gradient').length - 1;
-  if (layers < 2) throw new Error(`only ${layers} gradient layers: ${d.img.slice(0, 120)}`);
+  if (layers < 1) throw new Error(`no stroke gradient layer: ${d.img.slice(0, 120)}`);
   if (!/^rgb\(/.test(d.col)) throw new Error(`base not opaque: ${d.col}`);
   // --r-lg token (16px) since the radius-token normalisation; the glass
   // layer rule at global.css:1050 sets .card to var(--r-lg).
@@ -55,7 +55,7 @@ await check('card hairline ring + specular present', async () => {
   return 'inset specular/ring ok';
 });
 
-await check('hero keeps accent sheen over opaque base', async () => {
+await check('hero is a flat opaque surface on touch (no sheen, no ghosting)', async () => {
   // Hero is opt-in since the Spotify-style compact-home change
   // (showHomeVinyl default false). Enable it, real-reload so the store
   // rehydrates (hash-only nav does not), then assert; reset afterwards.
@@ -76,9 +76,10 @@ await check('hero keeps accent sheen over opaque base', async () => {
     const cs = getComputedStyle(h);
     return { img: cs.backgroundImage, col: cs.backgroundColor };
   });
-  if (!/gradient/.test(d.img)) throw new Error(`hero flat: ${d.img.slice(0, 80)}`);
+  if (/gradient/.test(d.img)) throw new Error(`hero should be flat, got gradient: ${d.img.slice(0, 80)}`);
+  if (d.col !== 'rgb(38, 36, 33)') throw new Error(`hero base not opaque surface2: ${d.col}`);
   await setHero(false);
-  return 'accent gradient ok (hero opt-in path)';
+  return 'flat opaque surface2 (hero opt-in path)';
 });
 
 await check('player bar glass depth on iOS (sheen over opaque)', async () => {

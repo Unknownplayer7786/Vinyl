@@ -208,7 +208,7 @@ const browser = await chromium.launch();
   const heroCount = await page.locator('.hero').count();
   check('hero toggle: compact header by default, no vinyl block', topCount === 1 && heroCount === 0, `home-top=${topCount} hero=${heroCount}`);
   const greet = await page.locator('.home-top h1').textContent().catch(() => '');
-  check('hero toggle: greeting header rendered', /Good (morning|afternoon|evening)/.test(greet || ''), (greet || '').trim());
+  check('hero toggle: greeting header rendered', /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (morning|afternoon|evening|night)$/.test((greet || '').trim()), (greet || '').trim());
   await page.goto(BASE + '/#/settings', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForTimeout(1200);
   const row = page.locator('.setting-row', { hasText: 'Spinning vinyl hero on Home' });

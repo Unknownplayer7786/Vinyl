@@ -248,7 +248,9 @@ export default function Home() {
   }, [lib.history, lib.tracks]);
 
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const slotLabel = hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 22 ? 'evening' : 'night';
+  const weekday = new Date().toLocaleDateString([], { weekday: 'long' });
+  const dayTitle = `${weekday} ${slotLabel}`;
   const dailyMix = feed.rows.find((r) => r.id === 'daily') || feed.rows[0];
   // With taste but no catalog-built mix yet, the hero plays the user's own picks
   // instead of falling back to charts (which would read as "trending" again).
@@ -316,7 +318,7 @@ export default function Home() {
           </div>
         </div>
         <div className="hero-body">
-          <h1>{greeting}</h1>
+          <h1>{dayTitle}</h1>
           <p className="hero-p">{tasteLine}</p>
           <div className="hero-actions">{heroActions}</div>
           {heroMeta}
@@ -325,7 +327,7 @@ export default function Home() {
       ) : (
       <div className="home-top">
         <div className="home-top-main">
-          <h1>{greeting}</h1>
+          <h1>{dayTitle}</h1>
           <p className="home-top-sub">{tasteLine}</p>
           {heroMeta}
         </div>

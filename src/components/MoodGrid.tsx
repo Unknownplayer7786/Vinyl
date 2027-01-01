@@ -158,10 +158,9 @@ export default function MoodGrid() {
               onClick={() => { void navigate(`/search?q=${encodeURIComponent(p.query)}`); }}
               data-mood={p.part}
             >
-              <span className="mood-tile-bar" aria-hidden="true" />
-              <span className="mood-tile-head">
+                <span className="mood-tile-head">
                 <span className="mood-tile-name">{p.label}</span>
-                <span className="mood-tile-emoji" aria-hidden="true">{p.emoji}</span>
+                <span className="mood-tile-dot" aria-hidden="true" />
               </span>
               <span className="mood-tile-why">{p.why}</span>
               <span className="mood-tile-foot">
@@ -179,7 +178,7 @@ export default function MoodGrid() {
       <div className="moods-head">
         <span className="moods-head-text">
           {anyPersonal
-            ? <>Mixes for your <b>{BAR_SLOT_LABEL[barSlotOf(hour)].toLowerCase()}</b> — built from what you actually play now</>
+            ? <>Mixes for the <b>{BAR_SLOT_LABEL[barSlotOf(hour)].toLowerCase()}</b> — built from what you actually play now</>
             : learned
               ? 'Mixes that fit this hour — they sharpen as you listen'
               : 'Mixes for this hour — play a few tracks and these start following your own day'}
@@ -201,13 +200,12 @@ export default function MoodGrid() {
         data-now={hero.now ? '1' : '0'}
         aria-label={`Play ${hero.label} — ${hero.why}`}
       >
-        <span className="mood-hero-glow" aria-hidden="true" />
         <span className="mood-hero-top">
           <span className="mood-pill">
             <span className="mood-pill-dot" aria-hidden="true" />
             {hero.now ? 'Your usual around now' : hero.source === 'session' ? 'Follows what you’re playing' : 'Fits this hour'}
           </span>
-          <span className="mood-emoji-lg" aria-hidden="true">{hero.emoji}</span>
+          <span className="mood-hero-dot" aria-hidden="true" />
         </span>
         <span className="mood-hero-name">{hero.label}</span>
         <span className="mood-hero-why">{heroSub(hero)}</span>
@@ -285,10 +283,9 @@ export default function MoodGrid() {
             data-now={t.now ? '1' : '0'}
             title={t.depth ? `Play ${t.label} — ${t.depth} of your tracks` : `Find ${t.label} music`}
           >
-            <span className="mood-tile-bar" aria-hidden="true" />
             <span className="mood-tile-head">
               <span className="mood-tile-name">{t.label}</span>
-              <span className="mood-tile-emoji" aria-hidden="true">{t.emoji}</span>
+              <span className="mood-tile-dot" aria-hidden="true" />
             </span>
             <span className="mood-tile-why">{t.why}</span>
             <span className="mood-tile-foot">

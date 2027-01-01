@@ -124,6 +124,11 @@ describe('token contrast gate (all themes)', () => {
       check(t.name, 'text/surface', g('--text'), surface, 4.5);
       check(t.name, 'muted/surface', g('--muted'), surface, 4.5);
       check(t.name, 'faint/surface', g('--faint'), surface, 4.5);
+      check(t.name, 'muted/surface2', g('--muted'), g('--surface2'), 4.5);
+      check(t.name, 'faint/surface2', g('--faint'), g('--surface2'), 4.5);
+      check(t.name, 'faint/surface3', g('--faint'), g('--surface3'), 4.5);
+      check(t.name, 'muted/bg2', g('--muted'), g('--bg2'), 4.5);
+      check(t.name, 'faint/bg2', g('--faint'), g('--bg2'), 4.5);
       check(t.name, 'accent/bg', accent, bg, 3.0);
       check(t.name, 'danger/bg', g('--danger'), bg, 3.0);
       check(t.name, 'warning/bg', g('--warning'), bg, 3.0);

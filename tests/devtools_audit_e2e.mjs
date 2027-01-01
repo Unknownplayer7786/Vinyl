@@ -61,7 +61,7 @@ async function auditPage(browser, { name, viewport, mobile = false }) {
   const panels = await page.locator('.sb-panel').count();
   check(`${name}: two sidebar panels`, panels === 2, `panels=${panels}`);
   const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  check(`${name}: black canvas (dark)`, bodyBg === 'rgb(0, 0, 0)', bodyBg);
+  check(`${name}: warm graphite canvas (dark)`, bodyBg === 'rgb(22, 21, 19)', bodyBg);
   const tiles = await page.locator('.quick-tile').count();
   check(`${name}: quick tiles render`, tiles > 0, `tiles=${tiles}`);
   const titleSize = await page.locator('.section-title').first().evaluate((el) => getComputedStyle(el).fontSize).catch(() => 'n/a');

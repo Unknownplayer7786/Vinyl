@@ -169,7 +169,7 @@ export default function Search() {
         )}
         <Section title="Browse moods & genres">
           <div className="mood-grid">
-            {CATEGORIES.map((m) => <button key={m.id} className="mood-card" onClick={() => navigate(`/search?q=${encodeURIComponent(m.query)}`)}><span style={{ fontSize: 22 }}>{m.emoji}</span> {m.label}</button>)}
+            {CATEGORIES.map((m) => <button key={m.id} className="mood-card" onClick={() => navigate(`/search?q=${encodeURIComponent(m.query)}`)}><span className="tile-dot" aria-hidden="true" style={{ background: `hsl(${m.hue} 65% 55%)` }} /> {m.label}</button>)}
           </div>
         </Section>
       </div>

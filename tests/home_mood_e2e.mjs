@@ -94,8 +94,8 @@ for (const engine of ENGINES) {
       await check('the bar is gone; the mood section sits under the hero', async () => {
         const m = await page.evaluate(() => {
           const bar = document.querySelector('.todbar');
-          const hero = document.querySelector('.hero');
-          const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for your/.test(h.textContent));
+          const hero = document.querySelector('.hero') || document.querySelector('.home-top');
+          const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for the/.test(h.textContent));
           const section = title?.closest('section');
           const firstTile = section?.querySelector('.mood-tile');
           const box = (el) => el?.getBoundingClientRect();
@@ -107,8 +107,8 @@ for (const engine of ENGINES) {
           };
         });
         assert(m.barGone, 'the time-of-day bar is still rendered');
-        assert(m.hasTitle, 'no "Moods for your …" section title');
-        assert(m.sectionBelowHero, 'the mood section is not directly below the hero');
+        assert(m.hasTitle, 'no "Moods for the …" section title');
+        assert(m.sectionBelowHero, 'the mood section is not directly below the hero / compact header');
         assert(m.tilesInSection >= 4, `expected ≥4 tiles, got ${m.tilesInSection}`);
         return `${m.tilesInSection} tiles, bar removed`;
       });
@@ -130,7 +130,7 @@ for (const engine of ENGINES) {
 
       await check('the section is tiles-only — no playlist/mix cards under the tiles', async () => {
         const m = await page.evaluate(() => {
-          const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for your/.test(h.textContent));
+          const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for the/.test(h.textContent));
           const section = title?.closest('section');
           return {
             cards: section ? section.querySelectorAll('.card').length : 0,
@@ -195,7 +195,7 @@ for (const engine of ENGINES) {
 
       await check('empty library: honest clock tiles still render', async () => {
         const m = await page.evaluate(() => {
-          const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for your/.test(h.textContent));
+          const title = [...document.querySelectorAll('.section-title')].find((h) => /Moods for the/.test(h.textContent));
           const section = title?.closest('section');
           return {
             tiles: section ? section.querySelectorAll('.mood-tile').length : 0,

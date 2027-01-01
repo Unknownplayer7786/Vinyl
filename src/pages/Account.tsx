@@ -136,7 +136,7 @@ function CloudPanel() {
           </div>
           <InlineError msg={localError || acc.error} onDismiss={() => setLocalError(null)} />
           <button className="btn" onClick={connect} disabled={busy || !token.trim()}>{busy ? <RefreshCw size={15} className="vinyl-spin" /> : <Github size={15} />} {busy ? 'Connecting…' : 'Connect & sync'}</button>
-          <div className="cloud-note"><ShieldCheck size={14} /> The token is kept <b>in memory for this session only</b> — it is never written to this browser's storage, never included in a backup, and sent only to GitHub. Reconnecting after a reload takes one paste. Use a fine-grained token limited to a single repository with <b>Contents: read &amp; write</b>. Revoke it anytime in GitHub settings.</div>
+          <div className="cloud-note"><ShieldCheck size={14} /><span>The token is kept <b>in memory for this session only</b> — it is never written to this browser's storage, never included in a backup, and sent only to GitHub. Reconnecting after a reload takes one paste. Use a fine-grained token limited to a single repository with <b>Contents: read &amp; write</b>. Revoke it anytime in GitHub settings.</span></div>
         </div>
       ) : (
         <>
@@ -175,7 +175,7 @@ function CloudPanel() {
                 </select>
               </div>
             </div>
-            <div className="cloud-note"><CheckCircle2 size={14} /> Changes merge automatically across devices — playlists, likes, follows and listening history combine; deletions propagate too.</div>
+            <div className="cloud-note"><CheckCircle2 size={14} /><span>Changes merge automatically across devices — playlists, likes, follows and listening history combine; deletions propagate too.</span></div>
           </div>
 
           <div className="settings-section">
@@ -438,7 +438,7 @@ function TastePanel() {
 
       <InlineError msg={ts.errorFor('file')} onDismiss={() => ts.clearError('file')} />
       {ts.progress && (
-        <div className="cloud-note"><RefreshCw size={14} className="vinyl-spin" /> {ts.progress.label} ({ts.progress.done}/{ts.progress.total})</div>
+        <div className="cloud-note"><RefreshCw size={14} className="vinyl-spin" /><span>{ts.progress.label} ({ts.progress.done}/{ts.progress.total})</span></div>
       )}
 
       <div className="settings-section">

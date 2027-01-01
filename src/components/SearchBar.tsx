@@ -52,7 +52,7 @@ export default function SearchBar() {
         aria-label="Search songs, albums and artists"
         role="searchbox"
         type="search"
-        placeholder="Search songs, albums, artists…"
+        placeholder="Search"
         value={value}
         onChange={(e) => { setValue(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
