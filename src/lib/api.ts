@@ -699,7 +699,10 @@ export interface ResolvedStream {
 }
 
 export function losslessEnabled(): boolean {
-  return Boolean(ctx.preferLossless && !ctx.lowDataMode && ctx.losslessInstances.length > 0 && canPlayMime('audio/flac'));
+  // Custom addon instances are optional extras: the built-in sources
+  // (GDStudio/NetEase, Internet Archive, Wikimedia, Instable/Qobuz) are
+  // always in the pool, so an empty custom list never disables FLAC.
+  return Boolean(ctx.preferLossless && !ctx.lowDataMode && canPlayMime('audio/flac'));
 }
 
 const mirroredBase = new Map<string, string>();
@@ -773,7 +776,9 @@ export async function resolveLosslessStream(track: Track): Promise<ResolvedStrea
   if (streamSession.isKnownMiss(`lossless:${q}`)) return null;
 
   const bases = ctx.losslessInstances.filter(Boolean).map((b) => b.replace(/\/$/, ''));
-  if (!bases.length) return null;
+  // No custom addons is NOT a miss: resolveLosslessVerified still searches
+  // the built-in sources (GDStudio/Archive/Wikimedia/Instable) with an
+  // empty addon pool.
   // A mirror is only skipped when it is *broken*, never because a song was not
   // in it — the definitive-miss branch below used to park the one working mirror
   // for ten minutes because of a single unavailable song, which is how a

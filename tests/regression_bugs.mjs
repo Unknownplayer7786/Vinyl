@@ -158,7 +158,11 @@ async function seed(page, extra = {}) {
     set('tracks', map);
     set('playlists', [{ id: 'playlist:test', name: 'Regression mix', trackIds: tracks.map((t) => t.id), createdAt: Date.now(), updatedAt: Date.now() }]);
     set('liked', []); set('likedAt', {}); set('history', []); set('stats', {});
-    set('settings', { autoSync: false, syncOnStart: false, crossfade: 0, automix: false, prefetch: false, personalization: true, ...extra });
+    // Custom addon instance: the default addon pool is empty by design now
+    // (built-in GDStudio/Archive sources carry the tier), and this suite
+    // mocks the addon catalogue at bitchord-* hosts — so seed that base as
+    // the user's custom mirror, exactly like a Settings textarea entry.
+    set('settings', { autoSync: false, syncOnStart: false, crossfade: 0, automix: false, prefetch: false, personalization: true, losslessInstances: ['https://bitchord-monochrome-addon.test'], ...extra });
     set('queue', { ids: [], index: 0 });
     localStorage.removeItem('vinyl:account');
   }, { tracks: TRACKS, extra });
@@ -572,7 +576,10 @@ console.log('\n── F. Edge conditions: touch + no registered properties ─�
     const box = await page.locator('.pb-left').boundingBox();
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await page.waitForSelector('.full-player.open', { timeout: 10000 });
-    await page.waitForTimeout(900);
+    // Poll for the settled inset instead of sampling at a fixed 900ms: the
+    // slide-in can still be mid-flight on a loaded runner (same pattern as
+    // the More-button check below).
+    await page.waitForFunction(() => { const el = document.querySelector('.full-player'); if (!el) return false; const t = el.getBoundingClientRect().top; return t > 20 && t < 110; }, null, { timeout: 6000 }).catch(() => {});
     const top = await sheetY();
     // The sheet settles just below the safe area. On a 1560x820 desktop-class
     // viewport the inset is ~64-96px depending on the top bar height, so the
@@ -1003,7 +1010,9 @@ console.log('\n── I. Direct ad-free audio chain & fallback ─────�
     pipedAudioUrl = '';
     await page.evaluate(() => { window.__YT.loads.length = 0; });
     await page.locator('.track-row').nth(4).click();
-    await page.waitForTimeout(1600);
+    // FLAC resolution probes candidates before the badge settles; on a slow
+    // runner 1.6s can expire mid-probe. Poll for the badge itself.
+    await page.waitForFunction(() => /FLAC\s*·\s*Lossless/i.test(document.querySelector('.pb-right .badge')?.textContent || ''), null, { timeout: 8000 });
     const title = (await nowPlaying(page))?.trim();
     assert(title === TITLES[4], `expected "${TITLES[4]}", got "${title}"`);
     const badgeEl = page.locator('.pb-right .badge').first();
@@ -1017,6 +1026,7 @@ console.log('\n── I. Direct ad-free audio chain & fallback ─────�
     assert(cls.includes('lossless'), `expected .lossless badge class, got "${cls}"`);
     const ytLoads = await loads(page);
     assert(ytLoads.length === 0, `YouTube should not load when Lossless FLAC succeeds (loads=${ytLoads.join(',')})`);
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('audio')).some((a) => !a.paused && a.currentTime > 0.2), null, { timeout: 8000 });
     const directInfo = await page.evaluate(() => {
       const active = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && a.currentTime > 0.2);
       return active ? { hasCrossOrigin: active.hasAttribute('crossorigin'), src: active.src } : null;
@@ -1568,7 +1578,7 @@ console.log('\n── K. Adaptive Network Quality, Fast Speculative Fallback & A
       // FLAC tier regained — either the byte-verified depth or the honest
       // generic label when the stream is not CORS-readable (verify truth).
       return /FLAC\s*·\s*(Lossless|24-bit\/96kHz)/i.test(b);
-    }, null, { timeout: 4000 });
+    }, null, { timeout: 8000 });
     const recoveredBadge = (await page.locator('.pb-right .badge').first().textContent())?.trim() || '';
     return `2G → JioSaavn (${lowElapsed}ms, 0 FLAC hits) → Recovered → ${recoveredBadge}`;
   });

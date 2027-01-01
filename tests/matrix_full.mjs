@@ -54,6 +54,12 @@ const CELL_TIMEOUT_OVERRIDES = {
   'touch: primary tap targets are at least 40px': 150000,
 };
 
+// Route cells walk EVERY interactive element on the page (scroll into view
+// + hit-test per element). On DSF-3 software-rendered profiles the /foryou
+// route alone measures past the 90s global cap with zero problems found —
+// same measured-latency class as the overrides above, still bounded.
+const ROUTE_CELL_TIMEOUT_MS = 240000;
+
 /* ------------------------------------------------------------------ */
 /* Engines & devices                                                   */
 /* ------------------------------------------------------------------ */
@@ -376,6 +382,18 @@ async function auditElements(page, routeLabel) {
       // The player bar and the topbar are fixed chrome with their own cells
       // (transport, reflow); scrolling for them is meaningless. A fixed *drawer*
       // like the sidebar is not pinned — it has one scrollable list inside.
+      // The skip link is keyboard-only chrome parked off-screen until
+      // focused (.skip-link:focus-visible slides it in). Its contract is
+      // focus-reachability, not tap-reachability — prove that directly
+      // instead of reporting it as unreachable on every route.
+      if (el.classList.contains('skip-link')) {
+        el.focus();
+        await new Promise((r) => setTimeout(r, 300));
+        const sr = el.getBoundingClientRect();
+        const shown = sr.top >= 0 && sr.left >= 0 && sr.width > 0 && document.activeElement === el;
+        el.blur();
+        return shown ? null : `skip link did not reveal on focus @[${Math.round(sr.left)},${Math.round(sr.top)}]`;
+      }
       const pinned = Boolean(el.closest('.player-bar, .topbar'));
       for (const c of document.querySelectorAll('.content, .sidebar-playlists, .tabs, .rail, .mood-grid')) c.style.scrollBehavior = 'auto';
       if (!pinned) {
@@ -1405,7 +1423,7 @@ async function runRound() {
           await target.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
           ctx.on('page', (p) => { if (p !== target) opened.push(p); });
           if (!(await ready(target))) throw new Error('the app shell never painted (.topbar missing after a reload)');
-          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_OVERRIDES[c.id] ?? CELL_TIMEOUT_MS, c.id);
+          return withTimeout(c.fn({ page: target }), CELL_TIMEOUT_OVERRIDES[c.id] ?? (c.id.startsWith('route ') ? ROUTE_CELL_TIMEOUT_MS : CELL_TIMEOUT_MS), c.id);
         };
         try {
           const out = await attempt(page);
