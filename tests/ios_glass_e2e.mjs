@@ -43,7 +43,9 @@ await check('cards keep glass layers on touch (stroke + sheen)', async () => {
   const layers = d.img.split('linear-gradient').length - 1;
   if (layers < 2) throw new Error(`only ${layers} gradient layers: ${d.img.slice(0, 120)}`);
   if (!/^rgb\(/.test(d.col)) throw new Error(`base not opaque: ${d.col}`);
-  if (d.radius !== '18px') throw new Error(`radius ${d.radius}`);
+  // --r-lg token (16px) since the radius-token normalisation; the glass
+  // layer rule at global.css:1050 sets .card to var(--r-lg).
+  if (d.radius !== '16px') throw new Error(`radius ${d.radius}`);
   return `${layers} gradients, base ${d.col}, radius ${d.radius}`;
 });
 
@@ -54,6 +56,20 @@ await check('card hairline ring + specular present', async () => {
 });
 
 await check('hero keeps accent sheen over opaque base', async () => {
+  // Hero is opt-in since the Spotify-style compact-home change
+  // (showHomeVinyl default false). Enable it, real-reload so the store
+  // rehydrates (hash-only nav does not), then assert; reset afterwards.
+  const setHero = async (on) => {
+    await pg.evaluate((v) => {
+      const k = 'vinyl:settings';
+      const st = JSON.parse(localStorage.getItem(k) || '{}');
+      st.showHomeVinyl = v;
+      localStorage.setItem(k, JSON.stringify(st));
+    }, on);
+    await pg.reload({ waitUntil: 'domcontentloaded' });
+    await pg.waitForTimeout(2500);
+  };
+  await setHero(true);
   const d = await pg.evaluate(() => {
     const h = document.querySelector('.hero');
     if (!h) throw new Error('no .hero');
@@ -61,7 +77,8 @@ await check('hero keeps accent sheen over opaque base', async () => {
     return { img: cs.backgroundImage, col: cs.backgroundColor };
   });
   if (!/gradient/.test(d.img)) throw new Error(`hero flat: ${d.img.slice(0, 80)}`);
-  return 'accent gradient ok';
+  await setHero(false);
+  return 'accent gradient ok (hero opt-in path)';
 });
 
 await check('player bar glass depth on iOS (sheen over opaque)', async () => {
