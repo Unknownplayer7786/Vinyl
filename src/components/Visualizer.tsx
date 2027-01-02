@@ -118,12 +118,16 @@ export default function Visualizer({ playing, trackId, colorHint }: { playing: b
 
     const analyser = player.getAnalyser();
     const bitPerfect = player.isBitPerfect();
+    canvas.style.transition = 'opacity .35s ease-out';
     if (!playing || !settings.animations || (!analyser && !bitPerfect)) {
-      // Ease bars down to the resting state instead of hard-cutting.
+      // No signal to show: fade the strip out instead of leaving a frozen
+      // dotted flatline that reads as a broken duplicate progress bar.
+      canvas.style.opacity = '0';
       levels.fill(0.12);
       idle();
       return;
     }
+    canvas.style.opacity = '1';
 
     const data = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
     let raf = 0;
