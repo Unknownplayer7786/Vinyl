@@ -3236,11 +3236,11 @@ html[data-cap="touch"] .card-duration { background: rgba(10, 8, 14, .82) !import
 /* `viewport-fit=cover` hands the notch, the Dynamic Island and the     */
 /* home indicator to the page — and the top bar was sliding underneath  */
 /* them, so the search field and the buttons were clipped.              */
-html[data-display="standalone"] .topbar,
-html[data-display="fullscreen"] .topbar {
-  height: calc(var(--topbar-h) + var(--sat, 0px));
-  padding-top: var(--sat, 0px);
-}
+/* No extra topbar height/padding here: the base and mobile topbar rules
+   already put var(--sat) in margin-top and sticky top, which is what clears
+   the notch/Dynamic Island. Adding padding-top: var(--sat) AND height on top
+   double-counted the inset on iOS home-screen apps — the bar became a tall
+   empty slab with the search pill pinned to its bottom edge. */
 /* Nothing may sit closer than the safe area to a screen edge. */
 html[data-display="standalone"] .content,
 html[data-display="fullscreen"] .content {
