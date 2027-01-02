@@ -195,7 +195,19 @@ export default function FullPlayer() {
       style={bgStyle}
       {...closedProps}
     >
-      <div className="fp-bg" />
+      <div className="fp-bg">
+        {t?.thumbnail && (
+          <img
+            key={t.id}
+            className="fp-glow-art"
+            src={t.thumbnail}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            onError={(e) => { e.currentTarget.remove(); }}
+          />
+        )}
+      </div>
       <div className="fp-top-drag-zone" onPointerDown={onTopZonePointerDown}>
         <div className="fp-grabber" aria-hidden="true" />
         <div className="fp-header">

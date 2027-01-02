@@ -1635,6 +1635,18 @@ html[data-sheet-fallback="true"][data-sheet-dragging="true"] .nav-layer.sheet-op
     radial-gradient(56% 52% at 78% 72%, color-mix(in srgb, var(--fp-c2, var(--accent-2)) 24%, transparent), transparent 70%),
     radial-gradient(48% 48% at 54% 18%, color-mix(in srgb, var(--fp-c3, var(--accent)) 18%, transparent), transparent 72%);
 }
+/* Artwork glow glass: the sleeve blown up and blurred behind the sheet so
+   the whole player wears the current song's colour. Keyed by track id in
+   FullPlayer.tsx, so each song crossfades in over the palette gradients
+   (which stay as the base). Paints only when Blur/glass is on; with it off
+   the sheet is the flat surface. The bottom mask keeps title/controls on
+   near-flat ground for text contrast. */
+.fp-glow-art { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; opacity: 0; filter: blur(46px) saturate(1.5) brightness(.94); pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 46%, transparent 94%); mask-image: linear-gradient(to bottom, #000 46%, transparent 94%); animation: fp-glow-in .9s var(--ease-out); }
+html[data-blur="true"] .fp-glow-art { opacity: .55; }
+@keyframes fp-glow-in { from { opacity: 0; } }
+html[data-cap="touch"] .fp-glow-art { filter: blur(30px) saturate(1.45) brightness(.94); }
+/* The side panel becomes real glass over the glow when blur is on. */
+html[data-blur="true"] .fp-right { background: color-mix(in srgb, var(--card-opaque) 76%, transparent); backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5); }
 .fp-grabber { position: relative; z-index: 3; }
 .fp-grabber::before { content: ''; position: absolute; left: -28px; right: -28px; top: -10px; bottom: -12px; }
 
@@ -2731,6 +2743,15 @@ html[data-safari="true"] .sb-panel { background: linear-gradient(180deg, rgba(25
 [data-platform="ios"] .topbar, [data-platform="android"] .topbar, html[data-perf="lite"] .topbar { background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.01)), var(--bg) !important; box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); }
 [data-platform="ios"] .floating-pip, [data-platform="android"] .floating-pip, html[data-perf="lite"] .floating-pip { background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.014)), var(--bg2) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 14px 36px -14px rgba(0,0,0,.62); }
 [data-platform="android"] .player-bar, [data-platform="android"] .mobile-nav, [data-platform="android"] .topbar, [data-platform="android"] .floating-pip { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* Sheen glass, second pass: a brighter specular streak plus a soft diagonal
+   light band, so the no-blur tiers read as glass rather than flat paint.
+   Bases stay fully opaque (content must never ghost through — see
+   ios_glass_e2e); only the light layer changes. */
+[data-platform="ios"] .player-bar, [data-platform="android"] .player-bar, html[data-perf="lite"] .player-bar { background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.05) 36%, rgba(255,255,255,0) 58%), linear-gradient(115deg, rgba(255,255,255,.08), rgba(255,255,255,0) 42%), var(--bg2) !important; }
+[data-platform="ios"] .mobile-nav, [data-platform="android"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.04) 36%, rgba(255,255,255,0) 58%), linear-gradient(115deg, rgba(255,255,255,.07), rgba(255,255,255,0) 42%), var(--bg2) !important; }
+[data-platform="ios"] .topbar, [data-platform="android"] .topbar, html[data-perf="lite"] .topbar { background: linear-gradient(180deg, rgba(255,255,255,.11), rgba(255,255,255,.03) 40%, rgba(255,255,255,0) 62%), var(--bg) !important; }
+[data-platform="ios"] .floating-pip, [data-platform="android"] .floating-pip, html[data-perf="lite"] .floating-pip { background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.045) 36%, rgba(255,255,255,0) 58%), linear-gradient(115deg, rgba(255,255,255,.07), rgba(255,255,255,0) 42%), var(--bg2) !important; }
+[data-platform="ios"] .sb-panel, [data-platform="android"] .sb-panel, html[data-perf="lite"] .sb-panel, html[data-safari="true"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.04) 36%, rgba(255,255,255,0) 58%), var(--bg2) !important; }
 /* macOS Safari (MacBook) is WebKit with the same compositor limits as iOS:
    live backdrop blurs over the animated ambient layers repaint every frame
    and flicker/glitch — worst once a song is playing and moving content sits
