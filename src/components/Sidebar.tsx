@@ -1,5 +1,5 @@
-import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, UserCheck, Server, Users } from 'lucide-react';
-import { useLibrary } from '../state/library';
+import { Home, Search, Library, BarChart3, Settings, Plus, ListMusic, HardDrive, Download, History, Info, Sparkles, UserCheck, Server, Users, Heart } from 'lucide-react';
+import { useLibrarySelector } from '../state/library';
 import { useAccount } from '../state/account';
 import { useRoute, navigate } from '../state/router';
 import { useUI } from '../state/ui';
@@ -7,12 +7,17 @@ import { useListenRoom } from '../lib/listenTogether';
 import ArtImg from './ArtImg';
 
 export default function Sidebar() {
-  const lib = useLibrary();
   const acc = useAccount();
   const route = useRoute();
   const ui = useUI();
   const room = useListenRoom();
-  const hasExternalSync = Boolean(lib.settings.lastfmUsername?.trim() || lib.settings.listenbrainzUsername?.trim());
+  // Slice subscriptions: a history flush (every ~10s of playback) must not
+  // repaint the whole sidebar — only the counts/arrays below trigger it.
+  const hasExternalSync = useLibrarySelector((s) => Boolean(s.settings.lastfmUsername?.trim() || s.settings.listenbrainzUsername?.trim()));
+  const unseenDrops = useLibrarySelector((s) => s.drops.reduce((n, d) => n + (d.seen ? 0 : 1), 0));
+  const likedCount = useLibrarySelector((s) => s.liked.length);
+  const playlists = useLibrarySelector((s) => s.playlists);
+  const tracks = useLibrarySelector((s) => s.tracks);
   const accountSynced = Boolean(acc.token || hasExternalSync);
 
   const items = [
@@ -37,7 +42,7 @@ export default function Sidebar() {
         {items.map((it) => (
           <button key={it.path} className={`nav-item ${active(it.path) ? 'active' : ''}`} onClick={() => go(it.path)}>
             <it.icon size={19} /> {it.label}
-            {it.path === '/foryou' && lib.drops.some((d) => !d.seen) && <span className="nav-badge">{lib.drops.filter((d) => !d.seen).length}</span>}
+            {it.path === '/foryou' && unseenDrops > 0 && <span className="nav-badge">{unseenDrops}</span>}
             {it.path === '/account' && accountSynced && <span className="nav-badge">Synced</span>}
           </button>
         ))}
@@ -57,17 +62,17 @@ export default function Sidebar() {
       </div>
       <div className="sidebar-playlists">
         <button className="sidebar-pl" onClick={() => go('/library?tab=liked')}>
-          <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--accent-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>♥</span>
-          Liked songs <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--faint)' }}>{lib.liked.length}</span>
+          <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--accent-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)', flex: 'none' }}><Heart size={16} fill="currentColor" /></span>
+          Liked songs <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--faint)' }}>{likedCount}</span>
         </button>
-        {lib.playlists.map((p) => (
+        {playlists.map((p) => (
           <button
             key={p.id}
             data-ctx-playlist-id={p.id}
             className={`sidebar-pl ${route.path === `/playlist/${p.id}` ? 'active' : ''}`}
             onClick={() => go(`/playlist/${encodeURIComponent(p.id)}`)}
           >
-            {p.cover || p.trackIds[0] ? <ArtImg src={p.cover || lib.tracks[p.trackIds[0]]?.thumbnail} alt="" /> : <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--surface2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ListMusic size={16} /></span>}
+            {p.cover || p.trackIds[0] ? <ArtImg src={p.cover || tracks[p.trackIds[0]]?.thumbnail} alt="" /> : <span style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--surface2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ListMusic size={16} /></span>}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
           </button>
         ))}

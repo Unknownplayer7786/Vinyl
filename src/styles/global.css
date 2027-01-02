@@ -1921,7 +1921,11 @@ html[data-animations="false"] .fp-tonearm { transition: none; }
    real 34px hit area inset from the pill's edge and the input reserves the
    space, so the two controls are distinct rectangles instead of one stacked
    on the other (that overlap is what the element audit flagged). */
-.search-kbd { right: 7px; min-width: 34px; min-height: 34px; display: inline-grid; place-items: center; padding: 0 8px; }
+.search-kbd { right: 7px; min-width: 34px; min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; padding: 0 9px; line-height: 1; font-weight: 600; white-space: nowrap; }
+/* The ⌘ glyph used to come from the platform font, where it renders oversized
+   next to the K and optically high — icon + letter at fixed sizes fits the
+   chip on every platform instead. */
+.search-kbd svg { flex: none; display: block; }
 .search-wrap .search-input { padding-right: 54px; }
 
 .cmd-modal { padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: min(560px, 84vh); }
@@ -2174,7 +2178,13 @@ html[data-animations="false"] .fp-tonearm { transition: none; }
   .sidebar-nav { padding: 4px 10px; gap: 1px; }
   .nav-item { min-height: 38px; padding: 7px 12px; font-size: var(--fs-base); }
   .sidebar-section { padding: 10px 16px 4px; }
-  .sidebar-playlists { min-height: 96px; flex: 1 0 auto; }
+  /* flex: 1 0 auto here made the list refuse to shrink: it overflowed the
+     panel (clipped mid-row by the panel's overflow:hidden) and pushed the
+     footer clean out of the panel at laptop heights (<=760px). The list
+     must stay shrinkable and scroll internally instead. */
+  .sidebar-playlists { min-height: 0; flex: 1 1 0%; }
+  .sidebar-pl { padding: 6px 12px; }
+  .sidebar-footer { padding: 8px 16px; }
 }
 
 /* 6. Viewport-Safe Context Menus & Modals on Any Screen Height */
@@ -2209,8 +2219,10 @@ html[data-animations="false"] .fp-tonearm { transition: none; }
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   contain: layout style paint;
-  will-change: transform;
-  transform: translateZ(0);
+  /* No will-change/translateZ(0) here: that promoted every tile to its own
+     compositor layer permanently — hundreds of layers on a big grid cost
+     more memory and paint time than they ever saved. The tile-in keyframes
+     still promote tiles briefly while they animate. */
   transition: transform var(--dur-med) var(--ease-out), background var(--dur-fast) linear,
               border-color var(--dur-fast) linear, box-shadow var(--dur-med) linear;
 }

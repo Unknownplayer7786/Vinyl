@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { Heart, MoreHorizontal, Play, Volume2 } from 'lucide-react';
 import type { Track } from '../lib/types';
-import { player, usePlayer } from '../player/controller';
-import { library, useLibrary } from '../state/library';
+import { player, usePlayerSelector } from '../player/controller';
+import { library, useLibrarySelector } from '../state/library';
 import { formatTime } from '../lib/format';
 import { kickStreamResolution } from '../lib/api';
 import TrackMenu from './TrackMenu';
@@ -12,12 +12,15 @@ import Artwork from './Artwork';
  *  opening a beat earlier wins the press instead of fighting the selection UI. */
 const LATE_PRESS_MS = 450;
 
-export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: { track: Track; index: number; onPlay?: () => void; onRemove?: () => void; showAlbum?: boolean }) {
-  const snap = usePlayer();
-  const lib = useLibrary();
+function TrackRow({ track, index, onPlay, onRemove, showAlbum }: { track: Track; index: number; onPlay?: () => void; onRemove?: () => void; showAlbum?: boolean }) {
+  // Selector subscriptions: the 250ms player poll must not re-render every
+  // row in a long playlist — only the row whose current/playing/liked flags
+  // actually flip re-renders. (usePlayer()/useLibrary() here were the
+  // "scrolling a playing playlist feels laggy" report.)
+  const isCurrent = usePlayerSelector((s) => s.current?.id === track.id);
+  const playingNow = usePlayerSelector((s) => s.current?.id === track.id && s.playing);
+  const liked = useLibrarySelector((s) => s.liked.includes(track.id));
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const isCurrent = snap.current?.id === track.id;
-  const liked = lib.liked.includes(track.id);
   const play = () => { if (onPlay) onPlay(); else player.playTrack(track); };
 
   /**
@@ -70,7 +73,7 @@ export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: 
         onMouseEnter={() => kickStreamResolution(track)}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }); }}
       >
-        <div className="num">{isCurrent && snap.playing ? <Volume2 size={15} /> : index + 1}</div>
+        <div className="num">{playingNow ? <Volume2 size={15} /> : index + 1}</div>
         <Artwork className="track-thumb" track={track} />
         <div className="track-meta">
           <div className="track-title">{track.title} {track.explicit && <span className="badge" style={{ marginLeft: 6 }}>E</span>}</div>
@@ -87,3 +90,5 @@ export default function TrackRow({ track, index, onPlay, onRemove, showAlbum }: 
     </>
   );
 }
+
+export default memo(TrackRow);

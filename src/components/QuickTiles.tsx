@@ -1,6 +1,6 @@
 import { Play, Pause } from 'lucide-react';
 import type { Track } from '../lib/types';
-import { player, usePlayer } from '../player/controller';
+import { player, usePlayerSelector } from '../player/controller';
 import Artwork from './Artwork';
 
 /**
@@ -10,14 +10,15 @@ import Artwork from './Artwork';
  * the button mirrors TrackCard's toggle-current-track behaviour.
  */
 export default function QuickTiles({ tracks, onPlay }: { tracks: Track[]; onPlay: (index: number) => void }) {
-  const snap = usePlayer();
+  const currentId = usePlayerSelector((s) => s.current?.id ?? '');
+  const playing = usePlayerSelector((s) => s.playing);
   if (!tracks.length) return null;
 
   return (
     <div className="quick-tiles" role="group" aria-label="Jump back in">
       {tracks.map((track, i) => {
-        const isCurrent = snap.current?.id === track.id;
-        const isPlaying = isCurrent && snap.playing;
+        const isCurrent = currentId === track.id;
+        const isPlaying = isCurrent && playing;
         const activate = () => {
           if (isCurrent) { void player.toggle(); return; }
           onPlay(i);

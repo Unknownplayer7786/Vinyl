@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { Track, PlayerSnapshot, RepeatMode } from '../lib/types';
 import { AudioEngine } from './audio';
 import { YouTubeEngine, StalePlayback } from './youtube';
@@ -154,6 +154,15 @@ class PlayerController {
     return { tier: r.tier, engine: r.engine, host, mime: r.mime, corsSafe: r.corsSafe, codec: r.codec };
   }
   private set(patch: Partial<PlayerSnapshot>) {
+    // No-change guard: the 250ms poll calls set({time, duration, bufferedAhead})
+    // even while paused, with identical values. Without this guard every tick
+    // minted a fresh snapshot and re-rendered the whole app — App, the routed
+    // page and every subscribed row — four times a second, forever.
+    let changed = false;
+    for (const k in patch) {
+      if (!Object.is((patch as any)[k], (this.state as any)[k])) { changed = true; break; }
+    }
+    if (!changed) return;
     const wasLoading = this.state.loading;
     this.state = { ...this.state, ...patch };
     if ('loading' in patch && Boolean(patch.loading) !== wasLoading) this.trackLoading(patch);
@@ -1483,4 +1492,27 @@ if (typeof window !== 'undefined') {
 
 export function usePlayer(): PlayerSnapshot {
   return useSyncExternalStore(player.subscribe, player.getSnapshot, player.getSnapshot);
+}
+
+/**
+ * Selector subscription: re-renders only when the selected slice changes.
+ * The result is cached against the state identity, so getSnapshot returns a
+ * stable value between notifications (the useSyncExternalStore contract).
+ * List items use this for their current/playing flags — with plain
+ * usePlayer() every poll tick re-rendered every row on the page, which is
+ * what made a playing playlist feel heavy while scrolling.
+ */
+export function usePlayerSelector<T>(selector: (s: PlayerSnapshot) => T): T {
+  const selRef = useRef(selector);
+  selRef.current = selector;
+  const cacheRef = useRef<{ state: PlayerSnapshot; value: T } | null>(null);
+  const getSnapshot = useCallback((): T => {
+    const state = player.getSnapshot();
+    const cached = cacheRef.current;
+    if (cached && cached.state === state) return cached.value;
+    const value = selRef.current(state);
+    cacheRef.current = { state, value };
+    return value;
+  }, []);
+  return useSyncExternalStore(player.subscribe, getSnapshot, getSnapshot);
 }

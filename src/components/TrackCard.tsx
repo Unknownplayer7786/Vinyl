@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Play, Pause, MoreHorizontal } from 'lucide-react';
 import type { Track } from '../lib/types';
-import { player, usePlayer } from '../player/controller';
+import { player, usePlayerSelector } from '../player/controller';
 import { formatTime } from '../lib/format';
 import { kickStreamResolution } from '../lib/api';
 import Artwork from './Artwork';
@@ -14,14 +14,15 @@ const SOURCE_TAG: Partial<Record<Track['source'], string>> = {
   jellyfin: 'Jellyfin',
 };
 
-export default function TrackCard({ track, onPlay }: { track: Track; onPlay?: () => void }) {
+function TrackCard({ track, onPlay }: { track: Track; onPlay?: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const snap = usePlayer();
+  // Selector subscriptions — see TrackRow: poll ticks must not re-render
+  // every tile in the grid four times a second.
   // Tile state (task 35): a grid tile now mirrors the row's `playing` state —
   // accent ring + title, and the floating button becomes Pause. Pressing the
   // CURRENT tile toggles instead of restarting the song.
-  const isCurrent = snap.current?.id === track.id;
-  const isPlaying = isCurrent && snap.playing;
+  const isCurrent = usePlayerSelector((s) => s.current?.id === track.id);
+  const isPlaying = usePlayerSelector((s) => s.current?.id === track.id && s.playing);
   const activate = () => {
     if (isCurrent) { void player.toggle(); return; }
     if (onPlay) onPlay();
@@ -76,3 +77,5 @@ export default function TrackCard({ track, onPlay }: { track: Track; onPlay?: ()
     </>
   );
 }
+
+export default memo(TrackCard);

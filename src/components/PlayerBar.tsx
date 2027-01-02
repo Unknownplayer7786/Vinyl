@@ -1,6 +1,6 @@
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Mic2, Loader2, PictureInPicture2, Users } from 'lucide-react';
 import { usePlayer, player } from '../player/controller';
-import { useLibrary, library } from '../state/library';
+import { library, useLibrarySelector } from '../state/library';
 import { useUI } from '../state/ui';
 import { formatTime } from '../lib/format';
 import { useDelayedFlag } from '../lib/useDelayedFlag';
@@ -12,12 +12,12 @@ import WaveformBar from './WaveformBar';
 export default function PlayerBar() {
   const snap = usePlayer();
   const showSpin = useDelayedFlag(!!snap.loading, 300);
-  const lib = useLibrary();
   const ui = useUI();
   const room = useListenRoom();
   const mini = useMiniPlayer();
   const t = snap.current;
-  const liked = t ? lib.liked.includes(t.id) : false;
+  const liked = useLibrarySelector((s) => !!t && s.liked.includes(t.id));
+  const showCodecInfo = useLibrarySelector((s) => s.settings.showCodecInfo);
   const RepeatIcon = snap.repeat === 'one' ? Repeat1 : Repeat;
   const dur = snap.duration || t?.duration || 0;
   const pct = dur > 0 ? Math.min(100, (snap.time / dur) * 100) : 0;
@@ -67,7 +67,7 @@ export default function PlayerBar() {
         </div>
       </div>
       <div className="pb-right">
-        {lib.settings.showCodecInfo && snap.codec && (
+        {showCodecInfo && snap.codec && (
           <button
             type="button"
             className={`badge desktop-only ${/flac|lossless/i.test(snap.codec) ? 'lossless' : ''}`}

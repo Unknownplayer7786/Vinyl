@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useRoute, navigate } from './state/router';
 import { setRouteBaseTitle, APP_TITLE } from './lib/title';
 import { useSettings, library } from './state/library';
-import { usePlayer, player } from './player/controller';
+import { player, usePlayerSelector } from './player/controller';
 import { useUI } from './state/ui';
 import Sidebar from './components/Sidebar';
 import MobileNav from './components/MobileNav';
@@ -177,7 +177,11 @@ export default function App() {
     if (m) { m.scrollTop = 0; m.focus({ preventScroll: true }); }
   }, [route.path]);
   const settings = useSettings();
-  const snap = usePlayer();
+  // Selector, not the whole snapshot: App rendered the routed page on every
+  // 250ms poll tick while music played — the single biggest source of
+  // main-thread churn in the app. Only a track change re-renders App now;
+  // the keyboard handler reads player.getSnapshot() directly.
+  const current = usePlayerSelector((s) => s.current);
   const ui = useUI();
   const acc = useAccount();
   const room = useListenRoom();
@@ -267,12 +271,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!settings.dynamicTheme || !snap.current?.thumbnail) { setDynamicAccent(null); return; }
+    if (!settings.dynamicTheme || !current?.thumbnail) { setDynamicAccent(null); return; }
     let cancelled = false;
     // Same reason as the full player: decoding a cover for its accent colour is
     // not allowed to sit in the commit that a route change is waiting on.
     const run = () => {
-      extractAccent(snap.current!.thumbnail!)
+      extractAccent(current!.thumbnail!)
         .then((c) => { if (!cancelled && c) setDynamicAccent(c); })
         .catch(() => {});
     };
@@ -284,7 +288,7 @@ export default function App() {
       if (typeof cancelIdleCallback === 'function' && typeof idle === 'number') cancelIdleCallback(idle);
       else clearTimeout(idle as ReturnType<typeof setTimeout>);
     };
-  }, [snap.current?.id, settings.dynamicTheme]);
+  }, [current?.id, settings.dynamicTheme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -292,14 +296,14 @@ export default function App() {
     else root.style.setProperty('--accent', settings.accent);
   }, [dynamicAccent, settings.accent, settings.dynamicTheme]);
 
-  // Keyboard shortcuts. The handler is registered once and reads the latest
-  // snapshot through a ref: re-binding four times a second (on every progress
-  // tick) dropped keystrokes that landed between teardown and setup.
-  const liveRef = useRef({ snap, ui });
-  liveRef.current = { snap, ui };
+  // Keyboard shortcuts. The handler is registered once and reads live state
+  // through player.getSnapshot(): re-binding on every render dropped
+  // keystrokes that landed between teardown and setup.
+  const liveRef = useRef({ ui });
+  liveRef.current = { ui };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { snap, ui } = liveRef.current;
+      const { ui } = liveRef.current;
       // Global Command Palette shortcut (⌘K / Ctrl+K) works even inside search inputs
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -324,14 +328,14 @@ export default function App() {
       if (isArrowKey(e.key) && uiOwnsArrowKey(target)) return;
       switch (e.key) {
         case ' ': e.preventDefault(); player.toggle(); break;
-        case 'ArrowRight': if (e.shiftKey) player.next(); else player.seek(snap.time + 5); break;
-        case 'ArrowLeft': if (e.shiftKey) player.prev(); else player.seek(snap.time - 5); break;
-        case 'ArrowUp': e.preventDefault(); player.setVolume(Math.min(1, snap.volume + 0.05)); break;
-        case 'ArrowDown': e.preventDefault(); player.setVolume(Math.max(0, snap.volume - 0.05)); break;
+        case 'ArrowRight': if (e.shiftKey) player.next(); else player.seek(player.getSnapshot().time + 5); break;
+        case 'ArrowLeft': if (e.shiftKey) player.prev(); else player.seek(player.getSnapshot().time - 5); break;
+        case 'ArrowUp': e.preventDefault(); player.setVolume(Math.min(1, player.getSnapshot().volume + 0.05)); break;
+        case 'ArrowDown': e.preventDefault(); player.setVolume(Math.max(0, player.getSnapshot().volume - 0.05)); break;
         case 'n': player.next(); break;
         case 'p': player.prev(); break;
-        case 's': player.setShuffle(!snap.shuffle); break;
-        case 'r': player.setRepeat(snap.repeat === 'off' ? 'all' : snap.repeat === 'all' ? 'one' : 'off'); break;
+        case 's': player.setShuffle(!player.getSnapshot().shuffle); break;
+        case 'r': player.setRepeat(player.getSnapshot().repeat === 'off' ? 'all' : player.getSnapshot().repeat === 'all' ? 'one' : 'off'); break;
         case 'm': player.toggleMute(); break;
         case 'l': ui.setFullPlayerOpen(true); ui.setPlayerTab('lyrics'); break;
         case 'q': ui.setQueueOpen(!ui.queueOpen); break;

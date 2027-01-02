@@ -76,7 +76,7 @@ export default function SearchBar() {
             aria-label="Open command palette"
             title="Quick command palette (Ctrl+K / ⌘K)"
           >
-            ⌘K
+            <Command size={12} strokeWidth={2.2} aria-hidden="true" /><span>K</span>
           </button>
           <button
             type="button"

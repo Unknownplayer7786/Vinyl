@@ -141,7 +141,7 @@ export default function LyricsPanel({ track, time, active: visible = true }: { t
       const base = timeBaseRef.current;
       const playing = player.getSnapshot().playing;
       const next = playing ? base.t + (performance.now() - base.at) / 1000 : base.t;
-      setSmoothTime((prev) => (Math.abs(prev - next) < 0.001 ? prev : next));
+      setSmoothTime((prev) => (Math.abs(prev - next) < 0.033 ? prev : next));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

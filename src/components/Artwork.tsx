@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import type { Track } from '../lib/types';
 import { ytThumb } from '../lib/api';
 import { useArtworkSrc } from '../lib/artwork';
@@ -13,7 +13,7 @@ import { useArtworkSrc } from '../lib/artwork';
  * If an external host hangs without responding in 4.5s, we advance cleanly
  * to the next stage so no dead mirror or offline NAS IP leaves a blank tile.
  */
-export default function Artwork({ track, className = '', large = false, style, alt = '' }: {
+function Artwork({ track, className = '', large = false, style, alt = '' }: {
   track?: Track | null;
   className?: string;
   large?: boolean;
@@ -119,3 +119,5 @@ export default function Artwork({ track, className = '', large = false, style, a
     />
   );
 }
+
+export default memo(Artwork);

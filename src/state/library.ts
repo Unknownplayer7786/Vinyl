@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { Track, Playlist, HistoryEntry, PlayStat, Settings, BackupData, FollowedArtist, Drop, SyncState } from '../lib/types';
 import { loadJSON, saveJSON, loadSettings, saveSettings, buildBackup } from '../lib/storage';
 import { uid } from '../lib/format';
@@ -40,6 +40,8 @@ class LibraryStore {
   private state: LibraryState;
   private listeners = new Set<Listener>();
   private saveTimer: any = null;
+  /** Slices changed since the last persist — persist() writes only these. */
+  private dirtyKeys = new Set<string>();
 
   constructor() {
     const settings = loadSettings();
@@ -96,6 +98,7 @@ class LibraryStore {
   getSnapshot = (): LibraryState => this.state;
 
   private set(patch: Partial<LibraryState>) {
+    for (const k in patch) this.dirtyKeys.add(k);
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((fn) => fn());
     this.scheduleSave();
@@ -107,19 +110,28 @@ class LibraryStore {
   }
 
   persist() {
-    saveJSON('tracks', this.state.tracks);
-    saveJSON('playlists', this.state.playlists);
-    saveJSON('liked', this.state.liked);
-    saveJSON('history', this.state.history.slice(0, 1000));
-    saveJSON('stats', this.state.stats);
-    saveJSON('searchHistory', this.state.searchHistory.slice(0, 50));
-    saveJSON('following', this.state.following);
-    saveJSON('drops', this.state.drops.slice(0, 400));
-    saveJSON('sync', { ...this.state.sync, running: false });
-    saveJSON('tombstones', this.state.tombstones);
-    saveJSON('likedAt', this.state.likedAt);
-    saveJSON('settingsUpdatedAt', this.state.settingsUpdatedAt);
-    saveSettings(this.state.settings);
+    // Only the slices that actually changed get serialized: a listen flush
+    // (every ~10s of playback) used to JSON-stringify the entire library —
+    // tracks, playlists, history, stats — on the main thread. An empty
+    // dirty set (the constructor's purge repair) writes everything.
+    const s = this.state;
+    const dirty = this.dirtyKeys;
+    const all = dirty.size === 0;
+    const has = (k: string) => all || dirty.has(k);
+    if (has('tracks')) saveJSON('tracks', s.tracks);
+    if (has('playlists')) saveJSON('playlists', s.playlists);
+    if (has('liked')) saveJSON('liked', s.liked);
+    if (has('history')) saveJSON('history', s.history.slice(0, 1000));
+    if (has('stats')) saveJSON('stats', s.stats);
+    if (has('searchHistory')) saveJSON('searchHistory', s.searchHistory.slice(0, 50));
+    if (has('following')) saveJSON('following', s.following);
+    if (has('drops')) saveJSON('drops', s.drops.slice(0, 400));
+    if (has('sync')) saveJSON('sync', { ...s.sync, running: false });
+    if (has('tombstones')) saveJSON('tombstones', s.tombstones);
+    if (has('likedAt')) saveJSON('likedAt', s.likedAt);
+    if (has('settingsUpdatedAt')) saveJSON('settingsUpdatedAt', s.settingsUpdatedAt);
+    if (has('settings')) saveSettings(s.settings);
+    dirty.clear();
   }
 
   private tomb(key: string): Record<string, number> { return { ...this.state.tombstones, [key]: Date.now() }; }
@@ -516,5 +528,26 @@ export function useLibrary(): LibraryState {
   return useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
 }
 export function useSettings(): Settings {
-  return useLibrary().settings;
+  return useLibrarySelector((s) => s.settings);
+}
+
+/**
+ * Selector subscription (see usePlayerSelector): components that only need
+ * one slice — a liked flag, a count, the playlists array — no longer
+ * re-render on every library write (history flushes land every ~10s of
+ * playback and used to repaint the sidebar and every row).
+ */
+export function useLibrarySelector<T>(selector: (s: LibraryState) => T): T {
+  const selRef = useRef(selector);
+  selRef.current = selector;
+  const cacheRef = useRef<{ state: LibraryState; value: T } | null>(null);
+  const getSnapshot = useCallback((): T => {
+    const state = library.getSnapshot();
+    const cached = cacheRef.current;
+    if (cached && cached.state === state) return cached.value;
+    const value = selRef.current(state);
+    cacheRef.current = { state, value };
+    return value;
+  }, []);
+  return useSyncExternalStore(library.subscribe, getSnapshot, getSnapshot);
 }

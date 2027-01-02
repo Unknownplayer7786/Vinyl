@@ -1,11 +1,10 @@
 import { Home, Search, Library, Sparkles, Settings } from 'lucide-react';
 import { useRoute, navigate } from '../state/router';
-import { useLibrary } from '../state/library';
+import { useLibrarySelector } from '../state/library';
 
 export default function MobileNav() {
   const route = useRoute();
-  const lib = useLibrary();
-  const unseen = lib.drops.filter((d) => !d.seen).length;
+  const unseen = useLibrarySelector((s) => s.drops.reduce((n, d) => n + (d.seen ? 0 : 1), 0));
   const items = [
     { path: '/', label: 'Home', icon: Home },
     { path: '/search', label: 'Search', icon: Search },
