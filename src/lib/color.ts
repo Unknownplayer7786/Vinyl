@@ -120,7 +120,7 @@ export async function extractPalette(imageUrl: string): Promise<AlbumPalette | n
     const vivid = (r: number, g: number, b: number): string => {
       const [h, s, l] = rgbToHsl(r, g, b);
       const sat = s < 0.08 ? s : Math.max(0.5, s);
-      const li = Math.min(0.62, Math.max(0.4, l));
+      const li = Math.min(0.58, Math.max(0.4, l));
       return hslToRgbCss(h, sat, li);
     };
     const accent = vivid(boost(bestPixel.r), boost(bestPixel.g), boost(bestPixel.b));

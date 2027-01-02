@@ -36,12 +36,12 @@ pub fn check(name: str, ok: bool) -> u64 needs { std.sys.Stdio } fails { std.sys
 pub fn audit(css: str) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let fails: u64 = 0
 
-    // Chrome surfaces: glass fill over --panel for sidebar panels + player bar.
+    // Chrome surfaces: one flat --panel tint for sidebar panels + player bar (no positional gradient: panels must match at every height).
     let panel_seg = std.text.trim(after_last(css, ".sb-panel {"))
-    fails = fails + check("sidebar panels use glass-fill over --panel surface", std.text.starts_with(panel_seg, "background: var(--glass-fill), color-mix(in srgb, var(--panel) 84%, transparent);"))?
+    fails = fails + check("sidebar panels use flat --panel tint surface", std.text.starts_with(panel_seg, "background: color-mix(in srgb, var(--panel) 88%, transparent);"))?
     fails = fails + check("sidebar panels carry the glass hairline", std.text.contains(panel_seg, "border: 1px solid var(--glass-hairline);"))?
     let bar_seg = std.text.trim(after_last(css, ".player-bar {"))
-    fails = fails + check("player bar uses glass-fill over --panel surface (last word)", std.text.starts_with(bar_seg, "background: var(--glass-fill), color-mix(in srgb, var(--panel) 84%, transparent);"))?
+    fails = fails + check("player bar uses flat --panel tint surface (last word)", std.text.starts_with(bar_seg, "background: color-mix(in srgb, var(--panel) 88%, transparent);"))?
     fails = fails + check("no stale player-bar --bg surface", count_occurrences(css, ".player-bar { background: var(--bg); }") == 0)?
     fails = fails + check("panels mirror player bar on ios/android/lite", std.text.contains(css, "[data-platform=\"ios\"] .sb-panel") && std.text.contains(css, "html[data-perf=\"lite\"] .sb-panel"))?
     fails = fails + check("panels mirror player bar on safari", std.text.contains(css, "html[data-safari=\"true\"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065)"))?

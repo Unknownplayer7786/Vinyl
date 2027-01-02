@@ -2914,6 +2914,9 @@ html[data-animations="false"] .fpip-disc.spinning .fpip-art { animation: none !i
    centre line as the left/right clusters (centring the column as one
    unit left the transport sitting ~16px above the bar centre). */
 .player-bar > .pb-center { position: relative; height: 100%; justify-content: center; }
+/* Keep the transport row clear of the bottom-pinned waveform: without this
+   the bars visually flow behind the play button. */
+.player-bar > .pb-center { padding-bottom: 26px; }
 .player-bar .pb-progress { position: absolute; left: 0; right: 0; bottom: 2px; }
 
 @media (max-width: 720px) {
@@ -3816,7 +3819,7 @@ html[data-safari="true"] .sidebar { background: transparent !important; box-shad
 html[data-cap="touch"][data-blur="true"] .sidebar { background: transparent !important; box-shadow: none; }
 [data-blur="true"] .sb-panel { backdrop-filter: blur(14px) saturate(1.35); -webkit-backdrop-filter: blur(14px) saturate(1.35); }
 .sb-panel {
-  background: var(--glass-fill), color-mix(in srgb, var(--panel) 84%, transparent);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
   border: 1px solid var(--glass-hairline);
   border-radius: var(--r-xl);
   box-shadow: var(--glass-shadow-lift);
@@ -3843,7 +3846,7 @@ html[data-cap="touch"][data-blur="true"] .sidebar { background: transparent !imp
    chrome and the left panels read as one material in every theme (dark and
    pure-black #121212, light white) instead of the bar sitting on the canvas
    colour while the panels float a shade lighter. */
-.player-bar { background: var(--glass-fill), color-mix(in srgb, var(--panel) 84%, transparent); }
+.player-bar { background: color-mix(in srgb, var(--panel) 88%, transparent); }
 
 /* Section titles at Spotify proportions. */
 .section-title { font-size: var(--fs-title); letter-spacing: normal; }
