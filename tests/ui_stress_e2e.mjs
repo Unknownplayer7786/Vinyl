@@ -237,6 +237,10 @@ await check('Auto mini-player opens on minimize even after an OS-side close', as
 // Hero is opt-in since the Spotify-style Home header became the default.
 await page.addInitScript(() => { try { const s = JSON.parse(localStorage.getItem('vinyl:settings') || '{}'); s.showHomeVinyl = true; localStorage.setItem('vinyl:settings', JSON.stringify(s)); } catch {} });
 await page.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded' });
+// Hash-only goto from the previous step's route does not reload the document,
+// so the init script above would never run and the in-memory settings keep
+// showHomeVinyl=false. Force the reload the opt-in depends on.
+await page.reload({ waitUntil: 'domcontentloaded' });
 await page.waitForSelector('.hero-spinner', { timeout: 20000 });
 await page.waitForTimeout(800);
 
