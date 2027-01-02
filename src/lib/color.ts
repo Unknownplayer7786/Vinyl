@@ -114,7 +114,16 @@ export async function extractPalette(imageUrl: string): Promise<AlbumPalette | n
       bestPixel = { r: mid, g: Math.max(64, mid - 8), b: Math.min(210, mid + 14), score: 0.4 };
     }
     const boost = (v: number) => clampByte(v * 1.15 + 20);
-    const accent = `rgb(${boost(bestPixel.r)}, ${boost(bestPixel.g)}, ${boost(bestPixel.b)})`;
+    // Keep accents in the vivid band: pastel covers otherwise extract to
+    // washed-out creams that make every accent-filled control look broken.
+    // Near-grey sleeves keep their desaturation (no invented hue).
+    const vivid = (r: number, g: number, b: number): string => {
+      const [h, s, l] = rgbToHsl(r, g, b);
+      const sat = s < 0.08 ? s : Math.max(0.5, s);
+      const li = Math.min(0.62, Math.max(0.4, l));
+      return hslToRgbCss(h, sat, li);
+    };
+    const accent = vivid(boost(bestPixel.r), boost(bestPixel.g), boost(bestPixel.b));
     const [baseH, baseS] = rgbToHsl(bestPixel.r, bestPixel.g, bestPixel.b);
 
     const ranked = buckets
@@ -131,11 +140,11 @@ export async function extractPalette(imageUrl: string): Promise<AlbumPalette | n
 
     if (ranked.length >= 2) {
       const s = ranked[1];
-      secondary = `rgb(${boost(s.r)}, ${boost(s.g)}, ${boost(s.b)})`;
+      secondary = vivid(boost(s.r), boost(s.g), boost(s.b));
     }
     if (ranked.length >= 3) {
       const t = ranked[2];
-      tertiary = `rgb(${boost(t.r)}, ${boost(t.g)}, ${boost(t.b)})`;
+      tertiary = vivid(boost(t.r), boost(t.g), boost(t.b));
     }
 
     const pal: AlbumPalette = { accent, secondary, tertiary };

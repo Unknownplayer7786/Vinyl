@@ -44,7 +44,7 @@ export default function WaveformBar({ track, pct, bufferedPct, duration, sbSegme
     [peaks, bufferedPct],
   );
   const bars = useMemo(() => peaks.map((amp, i) => {
-    const h = Math.max(3.5, amp * 24);
+    const h = Math.max(4.5, amp * 24);
     const y = (28 - h) / 2;
     const played = i < playedBars;
     const buffered = !played && i < bufferedBars;
