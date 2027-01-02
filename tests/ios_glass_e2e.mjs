@@ -42,7 +42,13 @@ await check('cards keep hairline stroke over opaque base on touch', async () => 
   });
   const layers = d.img.split('linear-gradient').length - 1;
   if (layers < 1) throw new Error(`no stroke gradient layer: ${d.img.slice(0, 120)}`);
-  if (!/^rgb\(/.test(d.col)) throw new Error(`base not opaque: ${d.col}`);
+  // OG glass tint is translucent by design (rgba .58 dark / .70 light over
+  // the section bg); the guard targets near-transparent ghosting bases.
+  const m = d.col.match(/^rgba?\(([^)]+)\)$/);
+  if (!m) throw new Error(`base not a colour: ${d.col}`);
+  const parts = m[1].split(',').map((s) => s.trim());
+  const alpha = parts.length === 4 ? parseFloat(parts[3]) : 1;
+  if (alpha < 0.5) throw new Error(`base too transparent (ghosting): ${d.col}`);
   // --r-lg token (16px) since the radius-token normalisation; the glass
   // layer rule at global.css:1050 sets .card to var(--r-lg).
   if (d.radius !== '16px') throw new Error(`radius ${d.radius}`);
@@ -55,7 +61,7 @@ await check('card hairline ring + specular present', async () => {
   return 'inset specular/ring ok';
 });
 
-await check('hero is a flat opaque surface on touch (no sheen, no ghosting)', async () => {
+await check('hero carries the OG accent gradient on touch', async () => {
   // Hero is opt-in since the Spotify-style compact-home change
   // (showHomeVinyl default false). Enable it, real-reload so the store
   // rehydrates (hash-only nav does not), then assert; reset afterwards.
@@ -67,7 +73,7 @@ await check('hero is a flat opaque surface on touch (no sheen, no ghosting)', as
       localStorage.setItem(k, JSON.stringify(st));
     }, on);
     await pg.reload({ waitUntil: 'domcontentloaded' });
-    await pg.waitForTimeout(2500);
+    await pg.waitForTimeout(4500);
   };
   await setHero(true);
   const d = await pg.evaluate(() => {
@@ -76,10 +82,9 @@ await check('hero is a flat opaque surface on touch (no sheen, no ghosting)', as
     const cs = getComputedStyle(h);
     return { img: cs.backgroundImage, col: cs.backgroundColor };
   });
-  if (/gradient/.test(d.img)) throw new Error(`hero should be flat, got gradient: ${d.img.slice(0, 80)}`);
-  if (d.col !== 'rgb(38, 36, 33)') throw new Error(`hero base not opaque surface2: ${d.col}`);
+  if (!/linear-gradient\(120deg/.test(d.img)) throw new Error(`hero OG gradient missing: ${d.img.slice(0, 80)}`);
   await setHero(false);
-  return 'flat opaque surface2 (hero opt-in path)';
+  return 'OG accent-soft to surface gradient (hero opt-in path)';
 });
 
 await check('player bar glass depth on iOS (sheen over opaque)', async () => {

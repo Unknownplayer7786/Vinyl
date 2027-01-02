@@ -54,9 +54,10 @@ export default function MoodSuggestSection() {
             data-now={t.now ? '1' : '0'}
             title={t.depth ? `Play ${t.label} — ${t.depth} of your tracks` : `Find ${t.label} music`}
           >
+            <span className="mood-tile-bar" aria-hidden="true" />
             <span className="mood-tile-head">
               <span className="mood-tile-name">{t.label}</span>
-              <span className="mood-tile-dot" aria-hidden="true" />
+              <span className="mood-tile-emoji" aria-hidden="true">{t.emoji}</span>
             </span>
             <span className="mood-tile-why">{t.why}</span>
           </button>

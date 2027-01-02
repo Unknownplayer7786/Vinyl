@@ -590,12 +590,18 @@ console.log('\n── F. Edge conditions: touch + no registered properties ─�
 
   await check('Touch tap on the header More button opens the menu', async () => {
     // Wait for the sheet to finish sliding in: a tap that lands mid-transition
-    // hits a control that is still moving (that was the flake).
+    // hits a control that is still moving (that was the flake). Settle =
+    // top stationary across consecutive polls, not an absolute y — the inset
+    // tracks the floating topbar bottom (margin + height), so it sits near
+    // y≈96 now vs ≈59-80 when the topbar was flush.
     await page.waitForFunction(() => {
       const el = document.querySelector('.full-player');
+      if (!el || !el.classList.contains('open')) return false;
       const top = Math.round(el.getBoundingClientRect().top);
-      return Math.abs(top - 59) < 24;
-    }, null, { timeout: 5000 }).catch(() => {});
+      if (window.__sheetPrevTop === top) window.__sheetStable = (window.__sheetStable || 0) + 1;
+      else { window.__sheetPrevTop = top; window.__sheetStable = 0; }
+      return window.__sheetStable >= 6 && top > 20 && top < 140;
+    }, null, { timeout: 8000, polling: 120 }).catch(() => {});
     await page.waitForTimeout(250);
     const box = await page.locator('.fp-header button[aria-label="More"]').boundingBox();
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);

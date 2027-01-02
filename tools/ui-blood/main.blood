@@ -36,17 +36,17 @@ pub fn check(name: str, ok: bool) -> u64 needs { std.sys.Stdio } fails { std.sys
 pub fn audit(css: str) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let fails: u64 = 0
 
-    // Chrome surfaces: one token (--panel) for sidebar panels + player bar.
+    // Chrome surfaces: glass fill over --panel for sidebar panels + player bar.
     let panel_seg = std.text.trim(after_last(css, ".sb-panel {"))
-    fails = fails + check("sidebar panels use --panel surface", std.text.starts_with(panel_seg, "background: var(--panel);"))?
+    fails = fails + check("sidebar panels use glass-fill over --panel surface", std.text.starts_with(panel_seg, "background: var(--glass-fill), color-mix(in srgb, var(--panel) 84%, transparent);"))?
     fails = fails + check("sidebar panels carry the glass hairline", std.text.contains(panel_seg, "border: 1px solid var(--glass-hairline);"))?
     let bar_seg = std.text.trim(after_last(css, ".player-bar {"))
-    fails = fails + check("player bar uses --panel surface (last word)", std.text.starts_with(bar_seg, "background: var(--panel);"))?
+    fails = fails + check("player bar uses glass-fill over --panel surface (last word)", std.text.starts_with(bar_seg, "background: var(--glass-fill), color-mix(in srgb, var(--panel) 84%, transparent);"))?
     fails = fails + check("no stale player-bar --bg surface", count_occurrences(css, ".player-bar { background: var(--bg); }") == 0)?
     fails = fails + check("panels mirror player bar on ios/android/lite", std.text.contains(css, "[data-platform=\"ios\"] .sb-panel") && std.text.contains(css, "html[data-perf=\"lite\"] .sb-panel"))?
     fails = fails + check("panels mirror player bar on safari", std.text.contains(css, "html[data-safari=\"true\"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065)"))?
-    fails = fails + check("--panel defined for dark", std.text.contains(css, "--panel: #121212;"))?
-    fails = fails + check("--panel defined for light", std.text.contains(css, "[data-theme=\"light\"] { --panel: #fffdf9; }"))?
+    fails = fails + check("--panel defined for dark", std.text.contains(css, "--panel: #181818;"))?
+    fails = fails + check("--panel defined for light", std.text.contains(css, "[data-theme=\"light\"] { --panel: #ffffff; }"))?
     fails = fails + check("--panel defined for pure-black", std.text.contains(css, "[data-pure-black=\"true\"] { --panel: #121212; }"))?
 
     // Transport alignment: controls centred, progress pinned to the edge.
