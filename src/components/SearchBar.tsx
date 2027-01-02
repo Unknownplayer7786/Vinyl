@@ -17,6 +17,10 @@ export default function SearchBar() {
 
   useEffect(() => { setValue(route.query.get('q') || ''); }, [route.query]);
 
+  // Keyboard/palette navigation changes the route without an outside
+  // mousedown, so the dropdown would otherwise linger over the new page.
+  useEffect(() => { setOpen(false); }, [route.path]);
+
   const fetchSugg = useRef(debounce(async (q: string) => {
     if (!q.trim()) { setSugg([]); return; }
     const s = await suggestions(q);

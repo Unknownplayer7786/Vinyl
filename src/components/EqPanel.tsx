@@ -116,7 +116,7 @@ export default function EqPanel() {
           <input
             className="input"
             style={{ flex: 1 }}
-            placeholder="Search8000+ headphones in the AutoEQ catalog…"
+            placeholder="Search 8000+ headphones in the AutoEQ catalog…"
             aria-label="Search AutoEQ headphone catalog"
             value={catalogQuery}
             onChange={(e) => setCatalogQuery(e.target.value)}
