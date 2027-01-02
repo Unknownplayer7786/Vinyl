@@ -25,6 +25,12 @@ import {
  * The reliable FLAC coverage today comes from the built-in sources at the
  * bottom of this file — GDStudio/NetEase, Instable (Qobuz), Wikimedia
  * Commons and archive.org — which need no instance configuration at all.
+ * Re-verified against the hourly community probe registry (kipavy's
+ * spotube-plugin-lossless-sources): Monochrome's index now answers 410 and
+ * every public hifi-api (Tidal) instance reports its shared accounts
+ * revoked — playable_count is zero — so no community instance is seeded by
+ * default; the built-in pull sources plus user-added mirrors are the pool,
+ * and the connection panel lists and probes every one of them.
  * Users can still add self-hosted `lossless-extension` / `flac-relay` URLs
  * or direct Monochrome servers in Settings -> Network & sources.
  */

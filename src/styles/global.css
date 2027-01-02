@@ -2705,7 +2705,7 @@ html[data-animations="false"] .hero-spinner { animation-play-state: paused; }
 .net-dot[data-online="true"] { background: #47d18a; box-shadow: 0 0 0 3px rgba(71,209,138,.16); }
 .net-dot[data-online="false"] { background: #ff5d5d; box-shadow: 0 0 0 3px rgba(255,93,93,.16); }
 .net-muted { color: var(--muted); font-size: var(--fs-sm); }
-.net-mirrors { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+.net-mirrors { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 300px; overflow-y: auto; align-content: start; padding-right: 2px; }
 .net-mirror { display: flex; align-items: center; gap: 7px; font-size: var(--fs-meta); color: var(--muted); padding: 5px 8px; border-radius: var(--r-sm); background: var(--surface3); min-width: 0; }
 .net-mirror-label { color: var(--text); font-weight: 600; flex-shrink: 0; }
 .net-mirror-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }

@@ -3,9 +3,13 @@ import { cleanTitle, guessArtist } from './format';
 import { chartQueriesFor, isChartSong, isCatalogSong, interleaveTracks } from './charts';
 import { DEFAULT_SAAVN_INSTANCES, buildSaavnQuery, canPlayMime, decodeHtml, matchSaavnSong } from './saavn';
 import {
+  ARCHIVE_BASE,
   DEFAULT_LOSSLESS_INSTANCES,
   GDSTUDIO_BASE,
   INSTABLE_BASE,
+  commonsSearchUrl,
+  gdSearchUrl,
+  instableSearchUrl,
   buildLosslessQuery,
   formatLosslessLabel,
   isLosslessCorsSafe,
@@ -1345,23 +1349,76 @@ export async function calibrateStartupNetwork(maxWaitMs = 950): Promise<StartupC
  * is never skipped while it is actually healthy.
  */
 export async function refreshMirrorHealth(): Promise<void> {
-  const { recordMirrorHealth, setHealthRunning, markHealthChecked } = await import('./network');
+  const { recordMirrorHealth, pruneMirrorHealth, setHealthRunning, markHealthChecked } = await import('./network');
   // The whole check is bounded (see the gather timeout below), so the panel can
   // never be left claiming it is "Checking…" after the probes have settled.
   setHealthRunning(true);
   try {
-    await runMirrorProbes(recordMirrorHealth);
+    await runMirrorProbes(recordMirrorHealth, pruneMirrorHealth);
   } finally {
     markHealthChecked();
   }
 }
 
-async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, rttMs: number, ok: boolean) => void): Promise<void> {
+async function runMirrorProbes(
+  recordMirrorHealth: (key: string, label: string, rttMs: number, ok: boolean) => void,
+  pruneMirrorHealth: (keepKeys: Set<string>) => void,
+): Promise<void> {
+  // Every configured source gets a row — custom instances included, with no
+  // slice caps — plus the built-in pull sources playback actually uses, so
+  // the connection panel is a truthful map of where songs can come from.
+  // (It used to probe only the first three of each list and never prune:
+  // added sources past the cap never appeared, removed ones haunted the
+  // panel forever, and no built-in FLAC source was listed at all.)
+  interface ProbeJob { label: string; key: string; url: string; headers?: Record<string, string>; routed?: boolean }
+  const jobs: ProbeJob[] = [];
+  const seenKeys = new Set<string>();
+  const add = (label: string, key: string, url: string, extra?: Partial<ProbeJob>) => {
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    jobs.push({ label, key, url, ...extra });
+  };
+  for (const raw of ctx.losslessInstances.filter(Boolean)) {
+    const base = raw.replace(/\/$/, '');
+    add('FLAC', `lossless:${base}`, `${base}/search?q=daft&limit=1`);
+  }
+  for (const raw of ctx.saavnInstances.filter(Boolean)) {
+    const base = raw.replace(/\/$/, '');
+    add('JioSaavn', `saavn:${base}`, `${base}/api/search/songs?query=daft&limit=1`);
+  }
+  for (const raw of ctx.pipedInstances.filter(Boolean)) {
+    const base = raw.replace(/\/$/, '');
+    add('Piped', `stream:${base}`, `${base}/trending?region=${ctx.country || 'IN'}`);
+  }
+  for (const raw of (ctx.invidiousInstances || []).filter(Boolean)) {
+    const base = raw.replace(/\/$/, '');
+    // Probe the capability the resolver actually uses: `videos?local=true`
+    // (instance-proxied audio). `trending` is DB-backed on some instances and
+    // reports healthy-capable hosts as down.
+    add('Invidious', `stream:${base}`, `${base}/api/v1/videos/aqz-KE-bpKQ?local=true`);
+  }
+  // Built-in sources need no configuration, but they are very much part of
+  // the pool — FLAC paydirt lives here now that the public Monochrome/hifi
+  // instances are gone. GDStudio/Wikimedia/Instable route exactly like the
+  // resolver fetches them (user proxy when configured).
+  add('FLAC · NetEase', `lossless:${GDSTUDIO_BASE}`, gdSearchUrl('daft', 1), { routed: true });
+  add('FLAC · Archive', 'lossless:https://archive.org', `${ARCHIVE_BASE}/advancedsearch.php?q=daft&fl%5B%5D=identifier&rows=1&page=1&output=json`);
+  add('FLAC · Wikimedia', 'lossless:https://commons.wikimedia.org', commonsSearchUrl('daft', 1), { routed: true });
+  add('FLAC · Qobuz', `lossless:${INSTABLE_BASE}`, instableSearchUrl('daft'), {
+    routed: true,
+    headers: { Accept: 'application/json', Authorization: 'Bearer instable-public' },
+  });
+  add('Audius', 'audius:https://api.audius.co', 'https://api.audius.co/v1/tracks/search?query=daft&app_name=Vinyl&limit=1');
+
+  // Removed sources leave the panel immediately — even on a slow link, where
+  // probing itself is skipped below.
+  pruneMirrorHealth(new Set(jobs.map((j) => j.key)));
+
   // On a slow (2G-class) link the whole point of the tier is to stop touching
   // FLAC infrastructure — background mirror pings would burn metered bytes
   // for zero playback benefit. The next tick after recovery re-probes.
   if (networkMonitor.getSnapshot().tier === 'slow') return;
-  const probe = async (label: string, key: string, url: string) => {
+  const probe = async (job: ProbeJob) => {
     // Re-check per probe: a tick that started on a fast link but is still
     // launching jobs when the link drops to slow must not fire the rest.
     if (networkMonitor.getSnapshot().tier === 'slow') return;
@@ -1369,48 +1426,28 @@ async function runMirrorProbes(recordMirrorHealth: (key: string, label: string, 
     const timer = setTimeout(() => c.abort(), 3000);
     const t0 = Date.now();
     try {
-      const res = await fetch(url, { method: 'GET', signal: c.signal, cache: 'no-store' });
+      const res = await fetch(job.routed ? proxied(job.url) : job.url, { method: 'GET', signal: c.signal, cache: 'no-store', headers: job.headers });
       const rtt = Math.max(1, Date.now() - t0);
       if (res.ok || res.status === 400 || res.status === 404) {
-        noteSuccess(key);
-        recordMirrorHealth(key, label, rtt, true);
+        noteSuccess(job.key);
+        recordMirrorHealth(job.key, job.label, rtt, true);
         return;
       }
-      noteFailure(key);
-      recordMirrorHealth(key, label, rtt, false);
+      noteFailure(job.key);
+      recordMirrorHealth(job.key, job.label, rtt, false);
     } catch {
-      noteFailure(key);
-      recordMirrorHealth(key, label, 0, false);
+      noteFailure(job.key);
+      recordMirrorHealth(job.key, job.label, 0, false);
     } finally {
       clearTimeout(timer);
     }
   };
-  const jobs: Promise<void>[] = [];
-  for (const raw of ctx.losslessInstances.slice(0, 3)) {
-    const base = raw.replace(/\/$/, '');
-    jobs.push(probe('FLAC', `lossless:${base}`, `${base}/search?q=daft&limit=1`));
-  }
-  for (const raw of ctx.saavnInstances.slice(0, 3)) {
-    const base = raw.replace(/\/$/, '');
-    jobs.push(probe('JioSaavn', `saavn:${base}`, `${base}/api/search/songs?query=daft&limit=1`));
-  }
-  for (const raw of ctx.pipedInstances.slice(0, 3)) {
-    const base = raw.replace(/\/$/, '');
-    jobs.push(probe('Piped', `stream:${base}`, `${base}/trending?region=${ctx.country || 'IN'}`));
-  }
-  for (const raw of invidiousDirectPool().slice(0, 2)) {
-    const base = raw.replace(/\/$/, '');
-    // Probe the capability the resolver actually uses: `videos?local=true`
-    // (instance-proxied audio). `trending` is DB-backed on some instances and
-    // reports healthy-capable hosts as down.
-    jobs.push(probe('Invidious', `stream:${base}`, `${base}/api/v1/videos/aqz-KE-bpKQ?local=true`));
-  }
   // A mirror that never answers must not hold the whole check (and the
   // "Checking…" label) open: each probe is already aborted at 3 s, this is the
   // belt-and-braces deadline for the whole batch.
   await Promise.race([
-    Promise.all(jobs),
-    new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+    Promise.all(jobs.map(probe)),
+    new Promise<void>((resolve) => setTimeout(resolve, 6000)),
   ]);
 }
 

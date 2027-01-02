@@ -274,6 +274,19 @@ export function recordMirrorHealth(key: string, label: string, rttMs: number, ok
   publishMirrors();
 }
 
+/**
+ * Drop every entry whose key is not in `keepKeys`. Source lists are user-editable:
+ * a removed instance must leave the connection panel immediately, not haunt it
+ * until the next reload (the map otherwise only ever grows).
+ */
+export function pruneMirrorHealth(keepKeys: Set<string>) {
+  let removed = false;
+  for (const key of Array.from(mirrorState.keys())) {
+    if (!keepKeys.has(key)) { mirrorState.delete(key); removed = true; }
+  }
+  if (removed) publishMirrors();
+}
+
 export function subscribeMirrors(fn: () => void) {
   mirrorListeners.add(fn);
   return () => { mirrorListeners.delete(fn); };

@@ -99,9 +99,29 @@ class LibraryStore {
 
   private set(patch: Partial<LibraryState>) {
     for (const k in patch) this.dirtyKeys.add(k);
+    if (patch.settings) {
+      // Source-list edits must reach the connection-testing window straight
+      // away (added sources appear, removed ones are pruned) instead of
+      // waiting for the 90 s background loop. Settings arrive here merged
+      // (updateSettings / backup import), so compare the four instance lists.
+      const sig = (s: Settings) => [s.losslessInstances, s.saavnInstances, s.pipedInstances, s.invidiousInstances]
+        .map((l) => (l || []).join('|')).join(';;');
+      if (sig(this.state.settings) !== sig(patch.settings)) this.scheduleMirrorRefresh();
+    }
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((fn) => fn());
     this.scheduleSave();
+  }
+
+  private mirrorRefreshTimer: any = null;
+
+  /** Debounced connection-panel re-check after a source-list edit. */
+  private scheduleMirrorRefresh() {
+    if (this.mirrorRefreshTimer) clearTimeout(this.mirrorRefreshTimer);
+    this.mirrorRefreshTimer = setTimeout(() => {
+      this.mirrorRefreshTimer = null;
+      void import('../lib/api').then((m) => m.refreshMirrorHealth()).catch(() => {});
+    }, 500);
   }
 
   private scheduleSave() {

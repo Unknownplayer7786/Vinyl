@@ -243,7 +243,7 @@ export default function Settings() {
 
       <div className="settings-section">
         <h3><SlidersHorizontal size={17} /> Playback</h3>
-        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. Built-in FLAC sources (no setup needed): GDStudio/NetEase (full commercial catalogue, br=999 verified), the Internet Archive (live tapes, bootlegs, netlabels), Wikimedia Commons (public-domain recordings), and Instable/Qobuz hi-res when a custom proxy is set below — plus community lossless mirrors you can add in Network & sources. Coverage varies by song and source, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served).">
+        <Row label="Lossless FLAC" info="The source order is always FLAC → JioSaavn → Piped/Invidious → YT Music. Turning this on starts every song at FLAC. Built-in FLAC sources (no setup needed): GDStudio/NetEase (full commercial catalogue, br=999 verified), the Internet Archive (live tapes, bootlegs, netlabels), Wikimedia Commons (public-domain recordings), and Instable/Qobuz hi-res when a custom proxy is set below — plus community lossless mirrors you can add in Network & sources. Coverage varies by song and source, and the codec badge only claims FLAC when the file itself was verified (otherwise it shows the honest format it was served). Every source — built-in or added below — is listed in the connection panel above and re-checked the moment the list changes.">
           <Toggle
             checked={s.preferLossless && !s.lowDataMode}
             onChange={(v) => {
@@ -374,11 +374,11 @@ export default function Settings() {
             </button>
           </div>
           <div className="net-muted" style={{ marginBottom: 8 }}>
-            {mirrors.lastAt ? `Mirrors checked ${formatRelative(mirrors.lastAt)} · re-checked every 90s in the background` : 'Checking mirrors…'}
+            {mirrors.lastAt ? `Mirrors checked ${formatRelative(mirrors.lastAt)} · re-checked every 90s in the background · source edits re-check instantly` : 'Checking mirrors…'}
           </div>
           {mirrors.entries.length > 0 && (
             <div className="net-mirrors">
-              {mirrors.entries.slice(0, 9).map((m) => (
+              {mirrors.entries.map((m) => (
                 <div key={m.key} className={`net-mirror ${m.ok ? 'ok' : 'bad'}`}>
                   <span className="net-dot" data-online={m.ok} />
                   <span className="net-mirror-label">{m.label}</span>
