@@ -120,6 +120,9 @@ a { color: var(--accent); text-decoration: none; }
 }
 
 .sidebar-pl img { width: 34px; height: 34px; border-radius: var(--r-sm); object-fit: cover; background: var(--surface2); }
+/* Icon rows (16px glyphs) centre in the same 34px slot as playlist thumbs,
+   so every lower-panel label starts on one text column. */
+.sidebar-pl > svg { flex: none; margin-inline: 9px; }
 .sidebar-footer { padding: 12px 16px; border-top: 1px solid var(--border); font-size: var(--fs-sm); color: var(--faint); }
 
 /* Topbar */
@@ -482,6 +485,9 @@ html[data-full-player="true"] .toasts { top: calc(var(--topbar-h) + 12px) !impor
 /* Misc */
 .empty { text-align: center; padding: 60px 20px; color: var(--muted); }
 .empty svg { margin-bottom: 14px; opacity: .5; }
+/* Text blocks inside empty states are max-width blocks: centre the block
+   itself, not just its (inherited) text alignment. */
+.empty > div { margin-inline: auto; }
 .spinner { width: 22px; height: 22px; border: 2.5px solid var(--surface3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 .loading-wrap { display: flex; align-items: center; justify-content: center; padding: 50px; gap: 12px; color: var(--muted); }
 .badge { font-size: var(--fs-meta); padding: 2px 8px; border-radius: var(--r-xs); background: var(--surface3); color: var(--muted); font-weight: 600; letter-spacing: 0.01em; }
