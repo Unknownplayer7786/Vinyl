@@ -44,7 +44,7 @@ pub fn audit(css: str) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } 
     fails = fails + check("player bar uses flat --panel tint surface (last word)", std.text.starts_with(bar_seg, "background: color-mix(in srgb, var(--panel) 88%, transparent);"))?
     fails = fails + check("no stale player-bar --bg surface", count_occurrences(css, ".player-bar { background: var(--bg); }") == 0)?
     fails = fails + check("panels mirror player bar on ios/android/lite", std.text.contains(css, "[data-platform=\"ios\"] .sb-panel") && std.text.contains(css, "html[data-perf=\"lite\"] .sb-panel"))?
-    fails = fails + check("panels mirror player bar on safari", std.text.contains(css, "html[data-safari=\"true\"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065)"))?
+    fails = fails + check("panels flat tint on safari (no per-panel gradient)", std.text.contains(css, "html[data-safari=\"true\"] .sb-panel { background: var(--bg2) !important; }"))?
     fails = fails + check("--panel defined for dark", std.text.contains(css, "--panel: #181818;"))?
     fails = fails + check("--panel defined for light", std.text.contains(css, "[data-theme=\"light\"] { --panel: #ffffff; }"))?
     fails = fails + check("--panel defined for pure-black", std.text.contains(css, "[data-pure-black=\"true\"] { --panel: #121212; }"))?

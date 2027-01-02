@@ -2757,8 +2757,8 @@ html[data-perf="lite"] .floating-pip {
 /* Sidebar panels mirror the player bar's no-blur surface exactly, so the
    left panels and the bottom bar stay the same material on every tier
    (the !important tier rules above would otherwise override --panel). */
-[data-platform="ios"] .sb-panel, [data-platform="android"] .sb-panel, html[data-perf="lite"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065), rgba(255,255,255,.016)), var(--bg2) !important; }
-html[data-safari="true"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.065), rgba(255,255,255,.016)), var(--bg2) !important; }
+[data-platform="ios"] .sb-panel, [data-platform="android"] .sb-panel, html[data-perf="lite"] .sb-panel { background: var(--bg2) !important; }
+html[data-safari="true"] .sb-panel { background: var(--bg2) !important; }
 [data-platform="ios"] .mobile-nav, [data-platform="android"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.012)), var(--bg2) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
 [data-platform="ios"] .topbar, [data-platform="android"] .topbar, html[data-perf="lite"] .topbar { background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.01)), var(--bg) !important; box-shadow: var(--glass-shadow-lift), inset 0 -1px 0 rgba(255,255,255,.08); }
 [data-platform="ios"] .floating-pip, [data-platform="android"] .floating-pip, html[data-perf="lite"] .floating-pip { background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.014)), var(--bg2) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 14px 36px -14px rgba(0,0,0,.62); }
@@ -2771,7 +2771,7 @@ html[data-safari="true"] .sb-panel { background: linear-gradient(180deg, rgba(25
 [data-platform="ios"] .mobile-nav, [data-platform="android"] .mobile-nav, html[data-perf="lite"] .mobile-nav { background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.04) 36%, rgba(255,255,255,0) 58%), linear-gradient(115deg, rgba(255,255,255,.07), rgba(255,255,255,0) 42%), var(--bg2) !important; }
 [data-platform="ios"] .topbar, [data-platform="android"] .topbar, html[data-perf="lite"] .topbar { background: linear-gradient(180deg, rgba(255,255,255,.11), rgba(255,255,255,.03) 40%, rgba(255,255,255,0) 62%), var(--bg) !important; }
 [data-platform="ios"] .floating-pip, [data-platform="android"] .floating-pip, html[data-perf="lite"] .floating-pip { background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.045) 36%, rgba(255,255,255,0) 58%), linear-gradient(115deg, rgba(255,255,255,.07), rgba(255,255,255,0) 42%), var(--bg2) !important; }
-[data-platform="ios"] .sb-panel, [data-platform="android"] .sb-panel, html[data-perf="lite"] .sb-panel, html[data-safari="true"] .sb-panel { background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.04) 36%, rgba(255,255,255,0) 58%), var(--bg2) !important; }
+[data-platform="ios"] .sb-panel, [data-platform="android"] .sb-panel, html[data-perf="lite"] .sb-panel, html[data-safari="true"] .sb-panel { background: var(--bg2) !important; }
 /* macOS Safari (MacBook) is WebKit with the same compositor limits as iOS:
    live backdrop blurs over the animated ambient layers repaint every frame
    and flicker/glitch — worst once a song is playing and moving content sits
