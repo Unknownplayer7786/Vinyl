@@ -388,8 +388,15 @@ async function auditElements(page, routeLabel) {
       // instead of reporting it as unreachable on every route.
       if (el.classList.contains('skip-link')) {
         el.focus();
-        await new Promise((r) => setTimeout(r, 300));
-        const sr = el.getBoundingClientRect();
+        // Poll for the reveal instead of sampling at a fixed 300ms: the
+        // slide-in transition is still mid-flight then on a loaded headless
+        // WebKit (reads @[-60..-2]), which failed every WebKit route cell.
+        const t0 = Date.now();
+        let sr = el.getBoundingClientRect();
+        while (sr.top < 0 && Date.now() - t0 < 2500) {
+          await new Promise((r) => setTimeout(r, 100));
+          sr = el.getBoundingClientRect();
+        }
         const shown = sr.top >= 0 && sr.left >= 0 && sr.width > 0 && document.activeElement === el;
         el.blur();
         return shown ? null : `skip link did not reveal on focus @[${Math.round(sr.left)},${Math.round(sr.top)}]`;
